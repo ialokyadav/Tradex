@@ -5,7 +5,10 @@ from math import isfinite
 from django.core.cache import cache
 from unittest.mock import patch
 
-from .engine import analyze_market_structure, backtest_order_block_retests, calculate_indicators, normalize_candles
+from .engine import (
+    _dealing_range, _equal_liquidity_pools, analyze_market_structure,
+    backtest_order_block_retests, calculate_indicators, normalize_candles,
+)
 from .services import scan_market
 from .models import SavedSMCScan
 
@@ -245,3 +248,37 @@ class SavedSMCScanAPITests(TestCase):
         client.force_authenticate(user=other)
         response = client.delete(f"/api/smc/saved-scans/{created.data['id']}/")
         self.assertEqual(response.status_code, 404)
+
+
+
+class LiquidityContextTests(SimpleTestCase):
+    def test_equal_highs_are_grouped_and_marked_as_a_liquidity_pool(self):
+        rows, _ = normalize_candles(sample_candles())
+        pivots = [
+            {"price": 110.0, "index": 10, "confirmed_at": 13, "time": 10},
+            {"price": 110.04, "index": 22, "confirmed_at": 25, "time": 22},
+            {"price": 130.0, "index": 40, "confirmed_at": 43, "time": 40},
+        ]
+        pools = _equal_liquidity_pools(pivots, rows, "buy-side", 0.1)
+        self.assertEqual(len(pools), 1)
+        self.assertEqual(pools[0]["type"], "EQUAL_HIGHS")
+        self.assertEqual(pools[0]["side"], "buy-side")
+        self.assertEqual(pools[0]["touches"], 2)
+        self.assertIn(pools[0]["status"], ("resting", "swept"))
+
+    def test_dealing_range_reports_bounded_premium_discount_position(self):
+        rows, _ = normalize_candles(sample_candles())
+        highs = [{"price": 150, "index": 60, "confirmed_at": 63, "time": 60}]
+        lows = [{"price": 80, "index": 50, "confirmed_at": 53, "time": 50}]
+        result = _dealing_range(rows, highs, lows)
+        self.assertEqual(result["high"], 150)
+        self.assertEqual(result["low"], 80)
+        self.assertGreaterEqual(result["position_pct"], 0)
+        self.assertLessEqual(result["position_pct"], 100)
+        self.assertIn(result["zone"], ("premium", "discount", "equilibrium"))
+
+    def test_analysis_exposes_liquidity_pools_and_dealing_range(self):
+        result = analyze_market_structure(sample_candles())
+        self.assertIn("liquidity_pools", result)
+        self.assertIn("dealing_range", result)
+        self.assertIn(result["dealing_range"]["zone"], ("premium", "discount", "equilibrium", "unavailable"))
