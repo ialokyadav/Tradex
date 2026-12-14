@@ -10,7 +10,7 @@ from .engine import (
     backtest_order_block_retests, calculate_indicators, normalize_candles,
 )
 from .services import scan_market
-from .models import SavedSMCScan
+from .models import SMCReview, SavedSMCScan
 
 
 def sample_candles():
@@ -400,3 +400,137 @@ class CostAwareSMCBacktestTests(SimpleTestCase):
         self.assertEqual(backtest_mock.call_args.args[9], 5000)
         self.assertEqual(backtest_mock.call_args.args[10], 2)
         self.assertEqual(backtest_mock.call_args.args[11], 25)
+
+
+from django.utils import timezone as django_timezone
+from market.services import MarketDataError
+
+
+
+class SMCReviewJournalAPITests(TestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(username='smc-review-owner', password='test-password-123')
+        self.client = APIClient()
+        self.client.force_authenticate(user=self.user)
+        self.snapshot = {
+            'provider': 'upstox',
+            'symbol': 'NIFTY 50',
+            'interval': '15min',
+            'candle_count': 240,
+            'method': 'confirmed pivots + displacement',
+            'summary': {
+                'bias': 'bullish',
+                'trend': 'bullish',
+                'setup_score': 78,
+                'last_price': 25125.5,
+                'support': 24900,
+                'resistance': 25300,
+                'relative_volume': 1.8,
+                'valid_candles': 240,
+            },
+            'order_blocks': [{'side': 'bullish', 'low': 24950, 'high': 25000, 'status': 'fresh'}],
+            'structure_breaks': [{'type': 'BOS', 'side': 'bullish', 'level': 25100}],
+            'fair_value_gaps': [{'side': 'bullish', 'low': 25050, 'high': 25080, 'status': 'open'}],
+            'liquidity_sweeps': [{'side': 'sell-side', 'level': 24900}],
+            'liquidity_pools': [],
+        }
+
+    def _create(self, **overrides):
+        payload = {
+            'symbol': 'NIFTY 50',
+            'provider': 'upstox',
+            'interval': '15min',
+            'thesis': 'Bullish BOS with fresh demand zone and aligned 1h structure.',
+            'invalidation_condition': 'Close below 24900 support.',
+            'tags': ['BOS', 'demand', 'intraday'],
+        }
+        payload.update(overrides)
+        with patch('smc.views.analyze_symbol', return_value=self.snapshot) as analyze:
+            response = self.client.post('/api/smc/review-journal/', payload, format='json')
+        return response, analyze
+
+    def test_create_review_captures_server_provider_analysis_and_user_thesis(self):
+        response, analyze = self._create()
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.data['symbol'], 'NIFTY 50')
+        self.assertEqual(response.data['bias'], 'bullish')
+        self.assertEqual(response.data['setup_score'], 78)
+        self.assertEqual(response.data['reference_price'], 25125.5)
+        self.assertEqual(response.data['support'], 24900)
+        self.assertEqual(response.data['resistance'], 25300)
+        self.assertEqual(response.data['thesis'], 'Bullish BOS with fresh demand zone and aligned 1h structure.')
+        self.assertEqual(response.data['event_snapshot']['order_blocks'][0]['status'], 'fresh')
+        self.assertEqual(response.data['outcome'], 'PENDING')
+        self.assertEqual(response.data['status'], 'OPEN')
+        analyze.assert_called_once_with('NIFTY 50', 'upstox', '15min', 240)
+        self.assertEqual(SMCReview.objects.filter(user=self.user).count(), 1)
+
+    def test_list_filters_and_summary_are_user_scoped(self):
+        created, _ = self._create()
+        self.assertEqual(created.status_code, 201)
+        other = get_user_model().objects.create_user(username='smc-review-other', password='test-password-123')
+        SMCReview.objects.create(
+            user=other,
+            symbol='TCS',
+            provider='yahoo',
+            interval='1day',
+            bias='bearish',
+            captured_at=django_timezone.now(),
+        )
+        response = self.client.get('/api/smc/review-journal/?symbol=NIFTY%2050&status=OPEN')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['count'], 1)
+        self.assertEqual(response.data['summary']['total'], 1)
+        self.assertEqual(response.data['results'][0]['symbol'], 'NIFTY 50')
+
+    def test_patch_records_outcome_review_note_and_status(self):
+        created, _ = self._create()
+        review_id = created.data['id']
+        response = self.client.patch(f'/api/smc/review-journal/{review_id}/', {
+            'status': 'REVIEWED',
+            'outcome': 'WORKED',
+            'review_note': 'Price respected the zone and continued higher; journal entry remains separate.',
+            'tags': ['follow-through', 'BOS'],
+        }, format='json')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['status'], 'REVIEWED')
+        self.assertEqual(response.data['outcome'], 'WORKED')
+        self.assertIsNotNone(response.data['reviewed_at'])
+        self.assertEqual(response.data['tags'], ['follow-through', 'BOS'])
+
+    def test_invalid_fields_outcomes_and_oversized_notes_are_rejected(self):
+        created, _ = self._create()
+        review_id = created.data['id']
+        unknown = self.client.patch(f'/api/smc/review-journal/{review_id}/', {'reference_price': 100}, format='json')
+        invalid = self.client.patch(f'/api/smc/review-journal/{review_id}/', {'outcome': 'PROFITABLE'}, format='json')
+        long_note = self.client.patch(f'/api/smc/review-journal/{review_id}/', {'review_note': 'x' * 5001}, format='json')
+        self.assertEqual(unknown.status_code, 400)
+        self.assertEqual(invalid.status_code, 400)
+        self.assertEqual(long_note.status_code, 400)
+
+    def test_review_crud_is_authenticated_and_owner_scoped(self):
+        self.client.force_authenticate(user=None)
+        self.assertEqual(self.client.get('/api/smc/review-journal/').status_code, 401)
+        self.client.force_authenticate(user=self.user)
+        created, _ = self._create()
+        review_id = created.data['id']
+        other = get_user_model().objects.create_user(username='smc-review-third', password='test-password-123')
+        other_client = APIClient()
+        other_client.force_authenticate(user=other)
+        self.assertEqual(other_client.patch(f'/api/smc/review-journal/{review_id}/', {'outcome': 'FAILED'}, format='json').status_code, 404)
+        self.assertEqual(other_client.delete(f'/api/smc/review-journal/{review_id}/').status_code, 404)
+        self.assertEqual(self.client.delete(f'/api/smc/review-journal/{review_id}/').status_code, 204)
+
+    def test_unavailable_provider_data_does_not_create_empty_review(self):
+        with patch('smc.views.analyze_symbol', side_effect=MarketDataError('No candles available.')):
+            response = self.client.post('/api/smc/review-journal/', {
+                'symbol': 'NIFTY 50', 'provider': 'upstox', 'interval': '15min',
+            }, format='json')
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(SMCReview.objects.filter(user=self.user).count(), 0)
+
+    def test_review_creation_validates_tags_and_symbol(self):
+        bad_symbol, _ = self._create(symbol='NIFTY 50!')
+        bad_tags, _ = self._create(tags=['x' * 33])
+        self.assertEqual(bad_symbol.status_code, 400)
+        self.assertEqual(bad_tags.status_code, 400)
