@@ -497,7 +497,7 @@ class NSECalendarTests(SimpleTestCase):
     def test_calendar_contains_official_2026_holidays_only(self):
         payload = market_calendar(2026, today=date(2026, 12, 15))
         self.assertEqual(payload['status'], 'AVAILABLE')
-        self.assertEqual(len(payload['holidays']), 15)
+        self.assertEqual(len(payload['holidays']), 16)
         christmas = next(item for item in payload['holidays'] if item['date'] == '2026-12-25')
         self.assertEqual(christmas['status'], 'UPCOMING')
         self.assertIn('EQUITY', christmas['segments'])
@@ -508,6 +508,17 @@ class NSECalendarTests(SimpleTestCase):
         self.assertEqual(payload['status'], 'NOT_PUBLISHED_IN_THIS_DATASET')
         self.assertEqual(payload['holidays'], [])
         self.assertIn(2026, payload['available_years'])
+
+
+
+
+    def test_cash_equity_only_addendum_does_not_close_fo_segment(self):
+        moment = datetime(2026, 1, 15, 10, 0, tzinfo=ZoneInfo('Asia/Kolkata'))
+        result = nse_session_status(moment)
+        self.assertEqual(result['segment_status']['EQUITY']['status'], 'CLOSED')
+        self.assertEqual(result['segment_status']['F&O']['status'], 'OPEN')
+        self.assertEqual(result['segment_status']['EQUITY']['holiday']['circular'], 'NSE/CMTR/72260 dated 2026-01-12')
+        self.assertIsNone(result['segment_status']['F&O']['holiday'])
 
     def test_nse_session_status_respects_weekends_and_holidays(self):
         weekend = datetime(2026, 12, 19, 11, 0, tzinfo=ZoneInfo('Asia/Kolkata'))
