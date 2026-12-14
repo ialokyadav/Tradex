@@ -68,7 +68,6 @@ def calculate_position_risk(
     if quantity == 0 and not warnings:
         warnings.append('Risk budget is too small for one complete lot.')
 
-    direction = 1 if side == 'BUY' else -1
     return {
         'risk_budget': round(budget, 2),
         'risk_per_unit': round(per_unit, 2),
@@ -77,7 +76,7 @@ def calculate_position_risk(
         'lots': quantity // int(lot_size),
         'max_loss_at_stop': round(quantity * per_unit, 2),
         'max_profit_targets': [
-            round(quantity * per_unit * direction * multiple, 2)
+            round(quantity * per_unit * multiple, 2)
             for multiple in (1, 2, 3)
         ],
         'side': side,
