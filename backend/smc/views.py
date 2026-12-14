@@ -2,6 +2,7 @@ import math
 import re
 from decimal import Decimal, InvalidOperation
 
+from django.db.models import Q
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.permissions import AllowAny, IsAuthenticated
@@ -11,6 +12,7 @@ from rest_framework.views import APIView
 from market.services import MarketDataError
 from .models import SMCReview, SavedSMCScan
 from .services import ALLOWED_INTERVALS, analyze_multi_timeframe, analyze_symbol, backtest_symbol, scan_market
+from .reviews import evaluate_smc_review
 
 
 class SMCAnalyzeView(APIView):
@@ -131,6 +133,15 @@ def _smc_review_payload(item):
         'status': item.status,
         'outcome': item.outcome,
         'review_note': item.review_note,
+        'tracking_horizon_bars': item.tracking_horizon_bars,
+        'observed_bars': item.observed_bars,
+        'baseline_candle_time': item.baseline_candle_time,
+        'last_candle_time': item.last_candle_time,
+        'latest_price': float(item.latest_price) if item.latest_price is not None else None,
+        'price_change_percent': float(item.price_change_percent) if item.price_change_percent is not None else None,
+        'market_followthrough': item.market_followthrough,
+        'tracking_last_error': item.tracking_last_error or None,
+        'tracking_completed_at': item.tracking_completed_at,
         'captured_at': item.captured_at,
         'reviewed_at': item.reviewed_at,
         'created_at': item.created_at,
@@ -169,6 +180,9 @@ class SMCReviewJournalView(APIView):
             'reviewed': SMCReview.objects.filter(user=request.user, status='REVIEWED').count(),
             'archived': SMCReview.objects.filter(user=request.user, status='ARCHIVED').count(),
             'pending_outcome': SMCReview.objects.filter(user=request.user, outcome='PENDING').count(),
+            'pending_followthrough': SMCReview.objects.filter(user=request.user, market_followthrough='PENDING').count(),
+            'favourable_followthrough': SMCReview.objects.filter(user=request.user, market_followthrough='FAVOURABLE').count(),
+            'adverse_followthrough': SMCReview.objects.filter(user=request.user, market_followthrough='ADVERSE').count(),
         }
         return Response({
             'count': len(records),
@@ -184,7 +198,13 @@ class SMCReviewJournalView(APIView):
         thesis = str(request.data.get('thesis', '')).strip()
         invalidation = str(request.data.get('invalidation_condition', '')).strip()
         tags = request.data.get('tags') or []
+        try:
+            tracking_horizon = int(request.data.get('tracking_horizon_bars', 8))
+        except (TypeError, ValueError):
+            return Response({'detail': 'tracking_horizon_bars must be a whole number.'}, status=status.HTTP_400_BAD_REQUEST)
 
+        if not 1 <= tracking_horizon <= 50:
+            return Response({'detail': 'tracking_horizon_bars must be between 1 and 50.'}, status=status.HTTP_400_BAD_REQUEST)
         if not re.fullmatch(r'[A-Z0-9&._ -]{1,24}', symbol):
             return Response({'detail': 'Enter a valid market symbol (1–24 letters, digits or . _ & - characters).'}, status=status.HTTP_400_BAD_REQUEST)
         if provider not in ('upstox', 'yahoo') or interval not in ALLOWED_INTERVALS:
@@ -203,6 +223,11 @@ class SMCReviewJournalView(APIView):
             return Response({'detail': str(exc), 'status': 'DATA_UNAVAILABLE'}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
 
         summary = analysis.get('summary') or {}
+        candles = analysis.get('candles') or []
+        baseline_candle_time = str((candles[-1] or {}).get('time') or (candles[-1] or {}).get('timestamp') or '')
+        if not baseline_candle_time:
+            return Response({'detail': 'Latest provider candle has no usable timestamp; this review cannot be anchored safely.'}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+        bias = str(summary.get('bias') or 'unknown')[:12]
         events = {
             'order_blocks': [
                 {key: zone.get(key) for key in ('side', 'low', 'high', 'status', 'index', 'break_index')}
@@ -246,7 +271,7 @@ class SMCReviewJournalView(APIView):
             symbol=symbol,
             provider=provider,
             interval=interval,
-            bias=str(summary.get('bias') or 'unknown')[:12],
+            bias=bias,
             setup_score=score,
             reference_price=decimal_or_none(summary.get('last_price')),
             support=decimal_or_none(summary.get('support')),
@@ -266,9 +291,42 @@ class SMCReviewJournalView(APIView):
             thesis=thesis,
             invalidation_condition=invalidation,
             tags=tags,
+            tracking_horizon_bars=tracking_horizon,
+            baseline_candle_time=baseline_candle_time,
+            last_candle_time=baseline_candle_time,
+            market_followthrough='PENDING' if bias in ('bullish', 'bearish') else 'NOT_DIRECTIONAL',
+            tracking_completed_at=timezone.now() if bias not in ('bullish', 'bearish') else None,
             captured_at=timezone.now(),
         )
         return Response(_smc_review_payload(item), status=status.HTTP_201_CREATED)
+
+
+class SMCReviewJournalEvaluateView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        pending = SMCReview.objects.filter(
+            user=request.user,
+            market_followthrough='PENDING',
+        ).order_by('created_at')[:100]
+        results = []
+        for review in pending:
+            try:
+                results.append(evaluate_smc_review(review))
+            except (MarketDataError, ValueError, TypeError) as exc:
+                review.tracking_last_error = str(exc)[:255]
+                review.save(update_fields=['tracking_last_error', 'updated_at'])
+                results.append({
+                    'id': review.id,
+                    'market_followthrough': review.market_followthrough,
+                    'updated': False,
+                    'detail': str(exc),
+                })
+        return Response({
+            'results': results,
+            'count': len(results),
+            'detail': 'Only new completed provider-returned candles after each saved review timestamp are counted. This is underlying price-path context, not realized trade P&L.',
+        })
 
 
 class SMCReviewJournalDetailView(APIView):
