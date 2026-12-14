@@ -232,7 +232,9 @@ class ProviderHealthView(APIView):
 
     def get(self, request):
         from datetime import datetime, timezone as dt_timezone
+        from time import monotonic
 
+        started_at = monotonic()
         provider_name = request.query_params.get('provider')
         interval = request.query_params.get('interval', '15min')
         try:
@@ -257,6 +259,7 @@ class ProviderHealthView(APIView):
                 'instrument': 'NIFTY 50',
                 'interval': interval,
                 'checked_at': datetime.now(dt_timezone.utc).isoformat(),
+                'request_latency_ms': round((monotonic() - started_at) * 1000, 2),
                 'last_candle_at': timestamp,
                 'last_candle_age_seconds': age_seconds,
                 'capabilities': {
@@ -272,6 +275,7 @@ class ProviderHealthView(APIView):
                 'status': 'UNAVAILABLE',
                 'provider': (provider_name or 'configured').lower(),
                 'checked_at': datetime.now(dt_timezone.utc).isoformat(),
+                'request_latency_ms': round((monotonic() - started_at) * 1000, 2),
                 'detail': str(exc),
                 'capabilities': {
                     'historical_candles': False,
