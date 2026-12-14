@@ -865,3 +865,22 @@ class StructuredRequestLoggingTests(SimpleTestCase):
         event = json.loads(rendered)
         self.assertEqual(event['exception_type'], 'TimeoutError')
         self.assertEqual(event['request_id'], 'safe-id')
+
+
+class ReadinessProbeTests(SimpleTestCase):
+    def test_readiness_checks_database_and_cache_without_calling_market_provider(self):
+        with patch('market.views.get_provider') as provider:
+            response = APIClient().get('/api/health/ready/')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['status'], 'READY')
+        self.assertTrue(response.data['components']['database'])
+        self.assertTrue(response.data['components']['cache'])
+        provider.assert_not_called()
+
+    def test_readiness_returns_503_when_cache_is_unavailable(self):
+        with patch('market.views.cache.add', side_effect=RuntimeError('cache unavailable')):
+            response = APIClient().get('/api/health/ready/')
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.data['status'], 'NOT_READY')
+        self.assertFalse(response.data['components']['cache'])
+        self.assertTrue(response.data['components']['database'])
