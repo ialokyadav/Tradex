@@ -18,11 +18,13 @@ class UpstoxMarketDataProvider:
     name = 'upstox'
     base_url = 'https://api.upstox.com'
     instruments_url = 'https://assets.upstox.com/market-quote/instruments/exchange/complete.json.gz'
+    global_instruments_url = 'https://assets.upstox.com/market-quote/instruments/exchange/global.json.gz'
     index_keys = {
         'NIFTY 50': 'NSE_INDEX|Nifty 50',
         'BANK NIFTY': 'NSE_INDEX|Nifty Bank',
         'SENSEX': 'BSE_INDEX|SENSEX',
         'INDIA VIX': 'NSE_INDEX|India VIX',
+        'GIFT NIFTY': 'GLOBAL_INDEX|SGX NIFTY',
     }
 
     def __init__(self):
@@ -58,7 +60,7 @@ class UpstoxMarketDataProvider:
     def _instruments(self):
         from django.core.cache import cache
 
-        cached = cache.get('tradex_upstox_instrument_keys')
+        cached = cache.get('tradex_upstox_instrument_keys_v2')
         if cached is not None:
             return cached
         try:
@@ -81,7 +83,55 @@ class UpstoxMarketDataProvider:
                 by_symbol['SENSEX'] = key
             elif segment == 'NSE_INDEX':
                 by_symbol[row.get('trading_symbol', '').upper()] = key
-        cache.set('tradex_upstox_instrument_keys', by_symbol, timeout=60 * 60 * 12)
+
+        global_meta = []
+        try:
+            global_response = requests.get(
+                self.global_instruments_url,
+                timeout=max(self.timeout, 30),
+            )
+            global_response.raise_for_status()
+            global_payload = global_response.content
+            try:
+                global_rows = json.loads(gzip.decompress(global_payload))
+            except OSError:
+                global_rows = json.loads(global_payload)
+            for row in global_rows:
+                if row.get('segment') != 'GLOBAL_INDEX' or not row.get('instrument_key'):
+                    continue
+                name = str(row.get('name') or row.get('trading_symbol') or '').strip()
+                symbol = str(row.get('trading_symbol') or '').strip()
+                by_symbol[name.upper()] = row['instrument_key']
+                by_symbol[symbol.upper()] = row['instrument_key']
+                global_meta.append({
+                    'name': name or symbol,
+                    'trading_symbol': symbol,
+                    'instrument_key': row['instrument_key'],
+                    'country': row.get('country') or '',
+                    'latency': row.get('latency') or 'Not specified by provider',
+                    'start_time': row.get('start_time'),
+                    'end_time': row.get('end_time'),
+                    'week_days': row.get('week_days'),
+                })
+        except (requests.RequestException, OSError, ValueError):
+            # The primary NSE/BSE instrument list remains usable even if the
+            # separate optional global-instruments file is temporarily offline.
+            global_meta = []
+
+        if 'GIFT NIFTY' not in by_symbol:
+            by_symbol['GIFT NIFTY'] = self.index_keys['GIFT NIFTY']
+            global_meta.append({
+                'name': 'GIFT NIFTY',
+                'trading_symbol': 'SGX NIFTY',
+                'instrument_key': self.index_keys['GIFT NIFTY'],
+                'country': 'India',
+                'latency': '120 Seconds',
+                'start_time': None,
+                'end_time': None,
+                'week_days': None,
+            })
+        cache.set('tradex_upstox_global_index_meta_v1', global_meta, timeout=60 * 60 * 12)
+        cache.set('tradex_upstox_instrument_keys_v2', by_symbol, timeout=60 * 60 * 12)
         return by_symbol
 
     def _quotes(self, instrument_keys):
@@ -216,6 +266,10 @@ class UpstoxMarketDataProvider:
             label: instruments.get(label, default_key)
             for label, default_key in self.index_keys.items()
         }
+        global_indexes = cache.get('tradex_upstox_global_index_meta_v1', [])
+        for item in global_indexes:
+            if item.get('name') and item.get('instrument_key'):
+                index_keys[item['name'].upper()] = item['instrument_key']
         requested_keys = list(dict.fromkeys(
             [key for key in stock_keys.values() if key]
             + [key for key in index_keys.values() if key]
@@ -260,6 +314,26 @@ class UpstoxMarketDataProvider:
                 'change': round(net_change / close * 100, 2) if close else 0,
             })
 
+        standard_symbols = {base['symbol'].upper() for base in INDEX_UNIVERSE}
+        for item in global_indexes:
+            name = str(item.get('name') or '').upper()
+            if not name or name in standard_symbols:
+                continue
+            quote = self._quote_for(quotes, item.get('instrument_key'))
+            if not quote or not quote.get('last_price'):
+                continue
+            close = float(quote.get('ohlc', {}).get('close') or 0)
+            net_change = float(quote.get('net_change') or 0)
+            indices.append({
+                'symbol': item.get('name') or item.get('trading_symbol'),
+                'label': 'GLOBAL',
+                'value': float(quote['last_price']),
+                'change': round(net_change / close * 100, 2) if close else 0,
+                'country': item.get('country'),
+                'source_latency': item.get('latency'),
+                'instrument_key': item.get('instrument_key'),
+            })
+
         groups = {}
         for stock in stocks:
             groups.setdefault(stock['sector'], []).append(stock)
@@ -278,7 +352,7 @@ class UpstoxMarketDataProvider:
             'indices': indices,
             'stocks': stocks,
             'sectors': sorted(sectors, key=lambda sector: sector['change'], reverse=True),
-            'disclaimer': 'Quotes are provided by Upstox. Sector changes are averages of tracked stocks; strength and market-side labels are price-movement heuristics, not institutional activity or trading advice.',
+            'disclaimer': 'Quotes are provided by Upstox. Global indices are fetched from Upstox Global Instruments and include the provider-published update cadence; they are not guaranteed tick-by-tick feeds. Sector changes are averages of tracked stocks; strength and market-side labels are price-movement heuristics, not institutional activity or trading advice.',
         }
         cache.set('tradex_upstox_overview', payload, timeout=30)
         return payload
