@@ -1311,9 +1311,9 @@ def _validate_option_trade_evidence(uploaded_file):
 
     header = uploaded_file.read(12)
     uploaded_file.seek(0)
-    if header.startswith(b'\\x89PNG\\r\\n\\x1a\\n'):
+    if header.startswith(b'\x89PNG\r\n\x1a\n'):
         allowed_format, content_type, extension = 'PNG', 'image/png', '.png'
-    elif header.startswith(b'\\xff\\xd8\\xff'):
+    elif header.startswith(b'\xff\xd8\xff'):
         allowed_format, content_type, extension = 'JPEG', 'image/jpeg', '.jpg'
     elif len(header) >= 12 and header[:4] == b'RIFF' and header[8:12] == b'WEBP':
         allowed_format, content_type, extension = 'WEBP', 'image/webp', '.webp'
