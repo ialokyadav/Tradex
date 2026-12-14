@@ -1473,6 +1473,179 @@ class BrokerPortfolioSnapshotView(APIView):
         return Response(snapshot)
 
 
+class BrokerPortfolioGreeksView(APIView):
+    """Build model-based Greeks from actual, read-only Upstox NIFTY option positions."""
+    permission_classes = [IsAuthenticated, IsBrokerAccountUser]
+
+    def get(self, request):
+        try:
+            snapshot = get_provider('upstox').portfolio_snapshot()
+            raw_positions = snapshot.get('positions') or []
+            active = []
+            skipped = []
+            for row in raw_positions:
+                if not isinstance(row, dict):
+                    skipped.append({'instrument': 'Unknown', 'reason': 'Malformed broker position row.'})
+                    continue
+                instrument_key = str(row.get('instrument_token') or row.get('instrument_key') or '')
+                try:
+                    signed_quantity = float(row.get('quantity') or 0)
+                except (TypeError, ValueError, OverflowError):
+                    skipped.append({'instrument': instrument_key or 'Unknown', 'reason': 'Broker quantity is invalid.'})
+                    continue
+                if not math.isfinite(signed_quantity) or not signed_quantity.is_integer():
+                    skipped.append({'instrument': instrument_key or 'Unknown', 'reason': 'Broker quantity is not a finite whole number.'})
+                    continue
+                if signed_quantity == 0:
+                    continue
+                active.append({
+                    'instrument_key': instrument_key,
+                    'signed_quantity': int(signed_quantity),
+                    'trading_symbol': row.get('trading_symbol') or row.get('tradingsymbol') or instrument_key,
+                })
+
+            if not active:
+                return Response({
+                    'status': 'AVAILABLE',
+                    'source': 'upstox',
+                    'captured_at': snapshot.get('captured_at'),
+                    'positions': [],
+                    'portfolio_greeks': {'delta': 0, 'gamma': 0, 'theta_per_day': 0, 'vega_per_1pct_iv': 0},
+                    'skipped_positions': skipped,
+                    'detail': 'No non-zero open broker positions were returned.',
+                    'disclaimer': 'Read-only broker snapshot. No orders are placed, changed or cancelled.',
+                })
+
+            contract_payload = get_option_contracts('upstox')
+            contract_map = {
+                str(item.get('instrument_key')): item
+                for item in contract_payload.get('contracts', [])
+                if isinstance(item, dict) and item.get('instrument_key')
+            }
+            matched = []
+            for position in active:
+                contract = contract_map.get(position['instrument_key'])
+                if not contract or str(contract.get('underlying_symbol') or '').upper() not in ('NIFTY', 'NIFTY 50'):
+                    skipped.append({
+                        'instrument': position['trading_symbol'],
+                        'reason': 'Not a current NIFTY CE/PE contract in the broker contract master.',
+                    })
+                    continue
+                if str(contract.get('instrument_type') or '').upper() not in ('CE', 'PE'):
+                    skipped.append({'instrument': position['trading_symbol'], 'reason': 'Only NIFTY CE/PE positions are included.'})
+                    continue
+                matched.append((position, contract))
+
+            if not matched:
+                return Response({
+                    'status': 'NO_ELIGIBLE_NIFTY_OPTIONS',
+                    'source': 'upstox',
+                    'captured_at': snapshot.get('captured_at'),
+                    'positions': [],
+                    'portfolio_greeks': {'delta': 0, 'gamma': 0, 'theta_per_day': 0, 'vega_per_1pct_iv': 0},
+                    'skipped_positions': skipped,
+                    'detail': 'No open NIFTY CE/PE positions could be matched to the current Upstox contract master.',
+                    'disclaimer': 'Only current broker-returned positions are inspected. This endpoint is read-only.',
+                })
+
+            from datetime import datetime
+            from zoneinfo import ZoneInfo
+            market_tz = ZoneInfo('Asia/Kolkata')
+            now = datetime.now(market_tz)
+            by_expiry = {}
+            for position, contract in matched:
+                by_expiry.setdefault(str(contract['expiry']), []).append((position, contract))
+
+            totals = {'delta': 0.0, 'gamma': 0.0, 'theta_per_day': 0.0, 'vega_per_1pct_iv': 0.0}
+            output = []
+            for expiry, expiry_positions in by_expiry.items():
+                chain = get_option_chain('upstox', expiry)
+                quoted_chain = enrich_option_chain_quotes(chain)
+                quote_map = {}
+                for row in quoted_chain.get('chain') or []:
+                    for kind, field in (('CE', 'call'), ('PE', 'put')):
+                        leg = row.get(field) or {}
+                        if leg.get('instrument_key'):
+                            quote_map[str(leg['instrument_key'])] = (row, leg, kind)
+
+                expiry_close = datetime.combine(
+                    date.fromisoformat(expiry),
+                    datetime.strptime('15:30', '%H:%M').time(),
+                    tzinfo=market_tz,
+                )
+                days = (expiry_close - now).total_seconds() / 86400
+                if days <= 0:
+                    for position, contract in expiry_positions:
+                        skipped.append({'instrument': position['trading_symbol'], 'reason': 'Contract expiry has passed; Greeks are not estimated.'})
+                    continue
+
+                for position, contract in expiry_positions:
+                    matched_quote = quote_map.get(position['instrument_key'])
+                    if not matched_quote:
+                        skipped.append({'instrument': position['trading_symbol'], 'reason': 'No matching option-chain quote was returned.'})
+                        continue
+                    chain_row, leg, kind = matched_quote
+                    if leg.get('quote_status') != 'FRESH':
+                        skipped.append({'instrument': position['trading_symbol'], 'reason': 'Quote is missing, stale or has no verifiable exchange timestamp.'})
+                        continue
+                    try:
+                        spot = float(quoted_chain['spot'])
+                        strike = float(contract['strike_price'])
+                        raw_iv = float(leg.get('iv'))
+                        iv = raw_iv / 100 if raw_iv > 1 else raw_iv
+                        ltp = float(leg.get('ltp'))
+                        quantity = abs(int(position['signed_quantity']))
+                        if not all(math.isfinite(value) for value in (spot, strike, iv, ltp)) or min(spot, strike, iv, ltp) <= 0:
+                            raise ValueError('Invalid spot, strike, IV or premium.')
+                        if quantity <= 0:
+                            raise ValueError('Zero net position.')
+                        greeks = black_scholes_greeks(spot, strike, days, 0.07, iv, kind)
+                    except (KeyError, TypeError, ValueError, OverflowError) as exc:
+                        skipped.append({'instrument': position['trading_symbol'], 'reason': f'Unable to calculate Greeks: {exc}'})
+                        continue
+
+                    side = 'BUY' if position['signed_quantity'] > 0 else 'SELL'
+                    sign = 1 if side == 'BUY' else -1
+                    # Upstox position quantity is in underlying units, not number of lots.
+                    scale = sign * quantity
+                    exposure = {key: greeks[key] * scale for key in totals}
+                    for key, value in exposure.items():
+                        totals[key] += value
+                    output.append({
+                        'instrument_key': position['instrument_key'],
+                        'trading_symbol': position['trading_symbol'],
+                        'expiry': expiry,
+                        'type': kind,
+                        'side': side,
+                        'quantity_units': quantity,
+                        'lot_size': contract.get('lot_size'),
+                        'spot': spot,
+                        'strike': strike,
+                        'days_to_expiry': round(days, 4),
+                        'iv_decimal': round(iv, 6),
+                        'last_price': ltp,
+                        'quote_timestamp': leg.get('quote_timestamp'),
+                        'greeks': {key: round(value, 6) for key, value in exposure.items()},
+                    })
+
+            return Response({
+                'status': 'AVAILABLE' if output and not skipped else ('PARTIAL' if output else 'NO_FRESH_ELIGIBLE_QUOTES'),
+                'source': 'upstox',
+                'captured_at': snapshot.get('captured_at'),
+                'quote_source': 'UPSTOX_V3_FULL_MARKET_QUOTES',
+                'positions': output,
+                'portfolio_greeks': {key: round(value, 6) for key, value in totals.items()},
+                'skipped_positions': skipped,
+                'coverage': {'broker_open_positions': len(active), 'eligible_nifty_contracts': len(matched), 'greeks_calculated': len(output), 'skipped': len(skipped)},
+                'assumptions': 'Actual broker net quantities are signed BUY/SELL exposures in underlying units. Greeks are recalculated with Black–Scholes–Merton using Upstox chain IV, 7% risk-free rate, European exercise and no dividends.',
+                'disclaimer': 'Read-only model-based sensitivity aggregation from the current Upstox snapshot and timestamp-validated quotes. It is not broker margin, liquidation value, realized P&L, or a forecast. Stale or unverifiable quotes are excluded; no missing values are synthesized. No broker orders are placed.',
+            })
+        except MarketDataError as exc:
+            return Response({'status': 'UNAVAILABLE', 'source': 'upstox', 'detail': str(exc)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+        except (KeyError, TypeError, ValueError) as exc:
+            return Response({'status': 'UNAVAILABLE', 'source': 'upstox', 'detail': f'Unable to validate broker portfolio risk inputs: {exc}'}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+
+
 class PortfolioCorrelationView(APIView):
     """Measure historical diversification context from provider-returned daily candles."""
     permission_classes = [IsAuthenticated]
