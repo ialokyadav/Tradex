@@ -388,6 +388,23 @@ class UpstoxMarketDataProvider:
         cache.set('tradex_upstox_overview', payload, timeout=30)
         return payload
 
+    def full_market_quotes(self, instrument_keys):
+        """Fetch an exchange-snapshot quote for up to 500 instrument keys (Upstox V3)."""
+        self._require_token()
+        keys = list(dict.fromkeys(
+            str(value).strip()
+            for value in (instrument_keys or [])
+            if str(value).strip()
+        ))
+        if not keys:
+            return {}
+        if len(keys) > 500:
+            raise MarketDataError('Upstox Full Market Quotes V3 accepts at most 500 instrument keys per request.')
+        return self._request(
+            f'{self.base_url}/v3/market-quote/quotes',
+            {'instrument_key': ','.join(keys)},
+        )
+
     def candles(self, symbol, interval='15min', outputsize=60):
         self._require_token()
         instruments = self._instruments()
