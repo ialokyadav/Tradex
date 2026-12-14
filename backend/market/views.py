@@ -488,3 +488,29 @@ class MarketSessionStatusView(APIView):
     def get(self, request):
         from .calendar import nse_session_status
         return Response(nse_session_status())
+
+
+class MarketStreamStatusView(APIView):
+    """Expose upstream streaming-worker heartbeat and the server-side subscription allowlist."""
+    permission_classes = [AllowAny]
+    authentication_classes = []
+
+    def get(self, request):
+        from django.conf import settings
+        from django.core.cache import cache
+        from .streaming import STREAM_STATUS_CACHE_KEY
+
+        payload = cache.get(STREAM_STATUS_CACHE_KEY) or {}
+        return Response({
+            'provider': 'upstox',
+            'status': payload.get('status', 'NOT_RUNNING'),
+            'mode': payload.get('mode'),
+            'instrument_keys': list(getattr(settings, 'TRADEX_STREAM_INSTRUMENT_KEYS', [])),
+            'last_tick_at': payload.get('last_tick_at'),
+            'tick_count': payload.get('tick_count', 0),
+            'reconnect_attempt': payload.get('reconnect_attempt', 0),
+            'last_error': payload.get('last_error'),
+            'worker_detail': payload,
+            'execution': 'DISABLED_READ_ONLY_FEED',
+            'note': 'Status reflects the TradeX worker heartbeat, not an exchange-provided market-status feed. A connected socket may have no new ticks outside active trading.',
+        })
