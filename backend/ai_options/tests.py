@@ -22,3 +22,27 @@ class OptionsAnalyticsTests(SimpleTestCase):
     def test_daily_loss_limit_blocks_new_risk(self):
         result = calculate_position_risk(100000, 1, 100, 75, 25, daily_pnl=-5000, max_daily_loss=5000)
         self.assertEqual(result['quantity_units'], 0)
+
+
+from django.contrib.auth import get_user_model
+from django.test import TestCase
+from rest_framework.test import APIClient
+from .models import SmartAlert
+
+class SmartAlertTests(TestCase):
+    def setUp(self):
+        self.user=get_user_model().objects.create_user(username='trader',password='test-password-123')
+        self.client=APIClient()
+        self.client.force_authenticate(user=self.user)
+    def test_create_price_alert(self):
+        response=self.client.post('/api/options/alerts/',{'alert_type':'PRICE','operator':'ABOVE','threshold':'25000','provider':'upstox','symbol':'NIFTY'},format='json')
+        self.assertEqual(response.status_code,201)
+        self.assertEqual(SmartAlert.objects.filter(user=self.user).count(),1)
+    def test_option_alert_requires_contract(self):
+        response=self.client.post('/api/options/alerts/',{'alert_type':'IV','operator':'ABOVE','threshold':'20','provider':'upstox'},format='json')
+        self.assertEqual(response.status_code,400)
+    def test_alerts_are_user_scoped(self):
+        SmartAlert.objects.create(user=self.user,alert_type='PRICE',operator='ABOVE',threshold='25000')
+        other=get_user_model().objects.create_user(username='other',password='test-password-123')
+        client=APIClient(); client.force_authenticate(user=other)
+        self.assertEqual(client.get('/api/options/alerts/').data,[])
