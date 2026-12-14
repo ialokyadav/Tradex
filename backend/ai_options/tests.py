@@ -2408,7 +2408,7 @@ class BrokerPortfolioGreeksAPITests(TestCase):
         self.assertEqual(response.data['positions'][1]['quantity_units'], 25)
         greeks_mock.assert_has_calls([
             call(25050, 25000, ANY, 0.07, 0.2, 'CE'),
-            call(25050, 25000, unittest.mock.ANY, 0.07, 0.22, 'PE'),
+            call(25050, 25000, ANY, 0.07, 0.22, 'PE'),
         ])
 
     @patch('ai_options.views.enrich_option_chain_quotes')
