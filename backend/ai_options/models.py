@@ -114,3 +114,25 @@ class OptionTrade(models.Model):
         indexes = [
             models.Index(fields=['user', 'entry_at'], name='opt_trade_user_date_idx'),
         ]
+
+
+
+class UserRiskProfile(models.Model):
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name='tradex_options_risk_profile',
+    )
+    risk_percent = models.DecimalField(max_digits=5, decimal_places=2, default=1.0)
+    default_lot_size = models.PositiveIntegerField(default=25)
+    max_daily_loss = models.DecimalField(max_digits=16, decimal_places=2, null=True, blank=True)
+    max_weekly_loss = models.DecimalField(max_digits=16, decimal_places=2, null=True, blank=True)
+    max_trades_per_day = models.PositiveSmallIntegerField(null=True, blank=True)
+    cooldown_minutes = models.PositiveSmallIntegerField(default=0)
+    max_exposure = models.DecimalField(max_digits=16, decimal_places=2, null=True, blank=True)
+    kill_switch_enabled = models.BooleanField(default=False)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = 'User options risk profile'
+        verbose_name_plural = 'User options risk profiles'
