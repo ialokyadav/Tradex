@@ -879,3 +879,111 @@ class UserRiskPolicyTests(TestCase):
             'max_daily_loss': -1,
         }, format='json')
         self.assertEqual(response.status_code, 400)
+
+
+class SMCEventAlertTests(TestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(
+            username='smc-alert-owner',
+            password='test-password-123',
+        )
+        self.client = APIClient()
+        self.client.force_authenticate(user=self.user)
+
+    def _create_alert(self, **overrides):
+        payload = {
+            'alert_type': 'SMC_EVENT',
+            'provider': 'yahoo',
+            'symbol': 'SBIN',
+            'smc_event': 'BOS',
+            'smc_bias': 'BULLISH',
+            'interval': '15min',
+            'email_on_trigger': False,
+        }
+        payload.update(overrides)
+        return self.client.post('/api/options/alerts/', payload, format='json')
+
+    def test_create_smc_alert_without_numeric_threshold(self):
+        response = self._create_alert()
+        self.assertEqual(response.status_code, 201)
+        alert = SmartAlert.objects.get(user=self.user)
+        self.assertEqual(alert.smc_event, 'BOS')
+        self.assertEqual(alert.smc_bias, 'BULLISH')
+        self.assertEqual(alert.interval, '15min')
+        self.assertEqual(alert.threshold, 0)
+
+    def test_smc_alert_triggers_on_new_matching_timestamped_event(self):
+        created = self._create_alert()
+        self.assertEqual(created.status_code, 201)
+        fresh_time = (django_timezone.now() + timedelta(minutes=1)).isoformat()
+        analysis = {
+            'structure_breaks': [{
+                'type': 'BOS',
+                'side': 'bullish',
+                'time': fresh_time,
+                'level': 25010,
+                'index': 99,
+            }],
+            'fair_value_gaps': [],
+            'liquidity_sweeps': [],
+            'order_blocks': [],
+        }
+        with patch('ai_options.views.get_provider', return_value=Mock()), patch(
+            'smc.services.analyze_symbol',
+            return_value=analysis,
+        ) as analyze:
+            response = self.client.post('/api/options/alerts/check/', {}, format='json')
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.data['results'][0]['triggered'])
+        self.assertEqual(response.data['results'][0]['smc_event'], 'BOS')
+        self.assertEqual(analyze.call_args.args[0], 'SBIN')
+        event = SmartAlertEvent.objects.get(user=self.user)
+        self.assertEqual(event.payload['smc_event'], 'BOS')
+        self.assertEqual(event.payload['event']['level'], 25010)
+
+    def test_smc_alert_does_not_fire_on_historical_event_older_than_alert(self):
+        created = self._create_alert()
+        self.assertEqual(created.status_code, 201)
+        old_time = (django_timezone.now() - timedelta(minutes=5)).isoformat()
+        analysis = {
+            'structure_breaks': [{
+                'type': 'BOS',
+                'side': 'bullish',
+                'time': old_time,
+                'level': 25010,
+                'index': 1,
+            }],
+            'fair_value_gaps': [],
+            'liquidity_sweeps': [],
+            'order_blocks': [],
+        }
+        with patch('ai_options.views.get_provider', return_value=Mock()), patch(
+            'smc.services.analyze_symbol',
+            return_value=analysis,
+        ):
+            response = self.client.post('/api/options/alerts/check/', {}, format='json')
+        self.assertFalse(response.data['results'][0]['triggered'])
+        self.assertEqual(response.data['results'][0]['status'], 'NO_NEW_EVENT')
+        self.assertEqual(SmartAlertEvent.objects.filter(user=self.user).count(), 0)
+
+    def test_smc_alert_applies_direction_filter(self):
+        created = self._create_alert(smc_bias='BEARISH')
+        self.assertEqual(created.status_code, 201)
+        fresh_time = (django_timezone.now() + timedelta(minutes=1)).isoformat()
+        analysis = {
+            'structure_breaks': [{
+                'type': 'BOS', 'side': 'bullish', 'time': fresh_time, 'level': 25010,
+            }],
+            'fair_value_gaps': [], 'liquidity_sweeps': [], 'order_blocks': [],
+        }
+        with patch('ai_options.views.get_provider', return_value=Mock()), patch(
+            'smc.services.analyze_symbol',
+            return_value=analysis,
+        ):
+            response = self.client.post('/api/options/alerts/check/', {}, format='json')
+        self.assertFalse(response.data['results'][0]['triggered'])
+        self.assertEqual(SmartAlertEvent.objects.filter(user=self.user).count(), 0)
+
+    def test_smc_alert_rejects_invalid_event_or_interval(self):
+        self.assertEqual(self._create_alert(smc_event='UNKNOWN').status_code, 400)
+        self.assertEqual(self._create_alert(interval='2min').status_code, 400)
