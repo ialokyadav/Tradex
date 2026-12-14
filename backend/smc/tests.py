@@ -6,7 +6,7 @@ from django.core.cache import cache
 from unittest.mock import patch
 
 from .engine import (
-    _dealing_range, _equal_liquidity_pools, analyze_market_structure,
+    _dealing_range, _equal_liquidity_pools, _session_liquidity, analyze_market_structure,
     backtest_order_block_retests, calculate_indicators, normalize_candles,
 )
 from .services import scan_market
@@ -282,3 +282,30 @@ class LiquidityContextTests(SimpleTestCase):
         self.assertIn("liquidity_pools", result)
         self.assertIn("dealing_range", result)
         self.assertIn(result["dealing_range"]["zone"], ("premium", "discount", "equilibrium", "unavailable"))
+
+
+class SessionLiquidityTests(SimpleTestCase):
+    def test_latest_nse_session_reports_range_and_previous_session_sweeps(self):
+        rows = [
+            {"time": "2026-12-14T09:15:00+05:30", "open": 25000, "high": 25100, "low": 24950, "close": 25020, "volume": 10},
+            {"time": "2026-12-14T09:30:00+05:30", "open": 25020, "high": 25080, "low": 24900, "close": 25010, "volume": 10},
+            {"time": "2026-12-15T09:15:00+05:30", "open": 25000, "high": 25060, "low": 24940, "close": 25020, "volume": 10},
+            {"time": "2026-12-15T09:30:00+05:30", "open": 25020, "high": 25150, "low": 24950, "close": 25080, "volume": 10},
+            {"time": "2026-12-15T09:45:00+05:30", "open": 25080, "high": 25090, "low": 24850, "close": 24950, "volume": 10},
+        ]
+        result = _session_liquidity(rows)
+        self.assertEqual(result["status"], "AVAILABLE")
+        self.assertEqual(result["current_session"]["date"], "2026-12-15")
+        self.assertEqual(result["current_session"]["high"], 25150)
+        self.assertEqual(result["previous_session"]["high"], 25100)
+        self.assertEqual(result["opening_range_15m"]["low"], 24940)
+        self.assertEqual(
+            {item["type"] for item in result["previous_session_sweeps"]},
+            {"PREVIOUS_SESSION_HIGH_SWEEP", "PREVIOUS_SESSION_LOW_SWEEP"},
+        )
+
+    def test_session_context_is_unavailable_without_parseable_intraday_timestamps(self):
+        rows, _ = normalize_candles(sample_candles())
+        result = _session_liquidity(rows)
+        self.assertEqual(result["status"], "UNAVAILABLE")
+        self.assertEqual(result["previous_session_sweeps"], [])
