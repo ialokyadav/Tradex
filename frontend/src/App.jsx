@@ -3,7 +3,7 @@ import {
   Activity, ArrowDownRight, ArrowUpRight, BarChart3, Bell, BookOpen, Bookmark,
   ChevronDown, CircleHelp, Clock3, Crosshair, LayoutDashboard, LogIn, Menu, Search,
   Settings2, ShieldCheck, SlidersHorizontal, Sparkles, X, Zap, Home, TrendingUp,
-  Users, BrainCircuit
+  Users, BrainCircuit, CalendarDays
 } from 'lucide-react';
 import PriceChart from './components/PriceChart';
 import StockTable from './components/StockTable';
@@ -17,6 +17,7 @@ const navItems = [
   { id: 'landing', label: 'Website home', icon: Home, group: 'WEBSITE' },
   { id: 'overview', label: 'Overview', icon: LayoutDashboard, group: 'WORKSPACE' },
   { id: 'marketbreadth', label: 'Market Breadth', icon: BarChart3, group: 'WORKSPACE' },
+  { id: 'marketcalendar', label: 'Market Calendar', icon: CalendarDays, group: 'WORKSPACE' },
   { id: 'orderblocks', label: 'Order blocks', icon: Crosshair, group: 'WORKSPACE' },
   { id: 'smc', label: 'Smart Money Engine', icon: BrainCircuit, group: 'WORKSPACE' },
   { id: 'options', label: 'Options Terminal', icon: TrendingUp, group: 'WORKSPACE' },
@@ -224,6 +225,87 @@ function InstitutionalActivityPage() {
       </section>
       <p className="local-note"><ShieldCheck size={14}/> Exchange data is generally published after the market close. Participant positioning is aggregate open interest, and bulk/block disclosures do not reveal an investor’s full portfolio. This is market context, not investment advice.</p>
     </>}
+  </>;
+}
+
+
+
+function MarketCalendarPage() {
+  const [year, setYear] = useState(String(new Date().getFullYear()));
+  const [calendar, setCalendar] = useState(null);
+  const [session, setSession] = useState(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+
+  async function loadCalendar(selectedYear = year) {
+    setLoading(true);
+    setError('');
+    try {
+      const [calendarResponse, sessionResponse] = await Promise.all([
+        fetch(API + '/api/market/calendar/?year=' + encodeURIComponent(selectedYear)),
+        fetch(API + '/api/market/session-status/'),
+      ]);
+      const calendarData = await calendarResponse.json();
+      const sessionData = await sessionResponse.json();
+      if (!calendarResponse.ok && calendarResponse.status !== 404) {
+        throw new Error(calendarData.detail || 'Unable to load the NSE holiday calendar.');
+      }
+      setCalendar(calendarData);
+      setSession(sessionResponse.ok ? sessionData : null);
+    } catch (err) {
+      setError(err.message);
+      setCalendar(null);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => { loadCalendar(year); }, []);
+
+  const statusLabel = session?.status || 'UNAVAILABLE';
+  const statusCopy = {
+    OPEN: 'Regular NSE session window',
+    PRE_OPEN: 'Before regular session',
+    CLOSED: 'Regular session is closed',
+    SPECIAL_SESSION: 'Special exchange session announced',
+    CALENDAR_UNAVAILABLE: 'Published calendar not available',
+  }[statusLabel] || 'Session status unavailable';
+
+  return <>
+    <div className="section-row">
+      <div className="section-caption"><span className="section-number">01</span><div><h2>NSE trading calendar</h2><p>Verified equity and equity-derivatives holidays, special sessions and session estimate</p></div></div>
+      <div className="options-toolbar">
+        <label>Calendar year <select value={year} onChange={e => { setYear(e.target.value); loadCalendar(e.target.value); }}><option value="2026">2026</option><option value="2027">2027</option></select></label>
+        <button className="refresh-btn" onClick={() => loadCalendar()}>Refresh</button>
+      </div>
+    </div>
+    {error && <div className="data-notice sample"><span>CALENDAR ERROR</span>{error}</div>}
+    {loading && <div className="empty-state">Loading published NSE calendar…</div>}
+    {session && <section className="panel institution-panel">
+      <div className="panel-heading"><div><h3>Session estimate · {session.date}</h3><p>{statusCopy} · {session.timezone || 'Asia/Kolkata'} · 09:15–15:30</p></div><b>{statusLabel.replaceAll('_',' ')}</b></div>
+      {session.holiday && <p className="options-empty">Exchange holiday: {session.holiday.name}</p>}
+      {session.special_session && <p className="options-empty">{session.special_session.name}. {session.special_session.note || ''}</p>}
+      <small>{session.note || session.detail || 'Session status from published exchange calendar.'}</small>
+    </section>}
+    {calendar?.status === 'AVAILABLE' && <>
+      <div className="options-kpis">
+        <div><small>YEAR</small><b>{calendar.year}</b></div>
+        <div><small>HOLIDAYS</small><b>{calendar.holidays.length}</b></div>
+        <div><small>SPECIAL SESSIONS</small><b>{calendar.special_sessions?.length || 0}</b></div>
+        <div><small>TIMEZONE</small><b>{calendar.timezone}</b></div>
+      </div>
+      <section className="panel institution-panel">
+        <div className="panel-heading"><div><h3>Published exchange holidays</h3><p>Equity cash and F&amp;O segments</p></div><a className="subtle-link" href={calendar.source?.url} target="_blank" rel="noreferrer">NSE SOURCE <ArrowUpRight size={13}/></a></div>
+        <div className="table-scroll"><table className="stock-table wide-table"><thead><tr><th>DATE</th><th>DAY</th><th>HOLIDAY</th><th>SEGMENTS</th><th>STATUS</th></tr></thead><tbody>{calendar.holidays.map(item=><tr key={item.date}><td className="mono">{item.date}</td><td>{item.weekday}</td><td><b>{item.name}</b></td><td>{item.segments.join(' · ')}</td><td>{item.status}</td></tr>)}</tbody></table></div>
+        <p className="local-note">{calendar.disclaimer}</p>
+      </section>
+      {calendar.special_sessions?.length > 0 && <section className="panel institution-panel">
+        <div className="panel-heading"><div><h3>Special sessions</h3><p>Sessions outside the regular weekly timetable</p></div></div>
+        {calendar.special_sessions.map(item=><div className="options-toolbar" key={item.date}><b>{item.date} · {item.weekday}</b><span>{item.name}</span><span>{item.timings || 'Separate timing notice required'}</span></div>)}
+      </section>}
+      <small>Source circulars: {calendar.source?.equity_circular} and {calendar.source?.fo_circular}. Exchange schedules may be revised by subsequent circular.</small>
+    </>}
+    {calendar?.status === 'NOT_PUBLISHED_IN_THIS_DATASET' && <section className="panel institution-panel"><div className="empty-state"><b>Official holiday list is not loaded for {calendar.year}.</b><p>{calendar.detail}</p><small>Available years: {calendar.available_years?.join(', ') || 'none'}</small></div></section>}
   </>;
 }
 
@@ -439,10 +521,10 @@ function App() {
     <main className="main-content">
       <header className="topbar"><div className="top-left"><button className="mobile-menu" onClick={() => setSidebarOpen(true)}><Menu size={19}/></button><div className="breadcrumbs"><span>TradeX</span><i>/</i><b>{activeTitle}</b></div></div><div className="top-actions"><label className="provider-switch" title="Select market-data provider"><span>DATA SOURCE</span><select value={provider} onChange={event => setProvider(event.target.value)}><option value="upstox">Upstox</option><option value="yahoo">Yahoo Finance</option></select></label><div className={`market-live ${marketSource === 'unavailable' ? 'market-error' : ''}`}><span className="live-dot"/>{marketSource === 'loading' ? 'CONNECTING' : marketSource === 'unavailable' ? 'DATA ERROR' : marketSource === 'yahoo' ? 'YAHOO FINANCE DATA' : marketSource === 'upstox' ? 'UPSTOX DATA' : 'NO DATA'}</div><button className="top-icon" title="Notifications"><Bell size={17}/><i/></button><button className="profile-button" onClick={() => user ? logout() : setShowLogin(true)}><span className="profile-avatar">{user ? user.slice(0, 1).toUpperCase() : 'G'}</span><span>{user || 'Guest'}</span><ChevronDown size={14}/></button></div></header>
       <div className="content-wrap">
-        <div className="page-heading"><div><div className="eyebrow"><span className="eyebrow-line"/> MARKET OVERVIEW <span className="eyebrow-date">{new Date().toLocaleDateString('en-IN', { weekday: 'short', day: '2-digit', month: 'short', year: 'numeric' })}</span></div><h1>{page === 'overview' ? 'Good morning, trader.' : activeTitle}<span className="heading-period">{page === 'overview' ? ' Your edge starts with context.' : ''}</span></h1><p>{page === 'overview' ? 'A clear view of market structure, momentum and liquidity.' : page === 'orderblocks' ? 'Review demand and supply zones across actively tracked names.' : page === 'smc' ? 'Run a dedicated SMC scan, inspect validated zones and test historical retests.' : page === 'marketbreadth' ? 'Check tracked-stock breadth, sector leadership and data-source health.' : page === 'liquidity' ? 'Find the strongest momentum and liquidity conditions at a glance.' : page === 'xray' ? 'See which sectors are leading, lagging and driving the tape.' : page === 'watchlist' ? 'Your shortlist, all in one focused workspace.' : 'Record your decisions, review outcomes and improve your process.'}</p></div><div className="heading-actions"><div className="updated-label"><Clock3 size={13}/> Updated {updatedAt.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}</div><button className="refresh-btn" onClick={refreshMarket}><Activity size={15}/> Refresh</button></div></div>
+        <div className="page-heading"><div><div className="eyebrow"><span className="eyebrow-line"/> MARKET OVERVIEW <span className="eyebrow-date">{new Date().toLocaleDateString('en-IN', { weekday: 'short', day: '2-digit', month: 'short', year: 'numeric' })}</span></div><h1>{page === 'overview' ? 'Good morning, trader.' : activeTitle}<span className="heading-period">{page === 'overview' ? ' Your edge starts with context.' : ''}</span></h1><p>{page === 'overview' ? 'A clear view of market structure, momentum and liquidity.' : page === 'orderblocks' ? 'Review demand and supply zones across actively tracked names.' : page === 'smc' ? 'Run a dedicated SMC scan, inspect validated zones and test historical retests.' : page === 'marketbreadth' ? 'Check tracked-stock breadth, sector leadership and data-source health.' : page === 'marketcalendar' ? 'Plan around published NSE holidays and exchange session timings.' : page === 'liquidity' ? 'Find the strongest momentum and liquidity conditions at a glance.' : page === 'xray' ? 'See which sectors are leading, lagging and driving the tape.' : page === 'watchlist' ? 'Your shortlist, all in one focused workspace.' : 'Record your decisions, review outcomes and improve your process.'}</p></div><div className="heading-actions"><div className="updated-label"><Clock3 size={13}/> Updated {updatedAt.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}</div><button className="refresh-btn" onClick={refreshMarket}><Activity size={15}/> Refresh</button></div></div>
 
-        {page !== 'journal' && page !== 'institutional' && <div className={`data-notice ${marketSource === 'unavailable' ? 'sample' : 'connected'}`}><span>{marketSource === 'loading' ? 'CONNECTING' : marketSource === 'unavailable' ? 'PROVIDER UNAVAILABLE' : provider === 'yahoo' ? 'YAHOO FINANCE DATA' : 'UPSTOX DATA'}</span>{marketSource === 'loading' ? `Connecting to ${provider === 'yahoo' ? 'Yahoo Finance' : 'Upstox'}.` : marketSource === 'unavailable' ? `${marketError} Switch providers above to try the other source. TradeX will not show sample or fabricated market prices.` : provider === 'yahoo' ? 'Quotes and OHLC candles are sourced from Yahoo Finance; intraday data may be delayed, limited or rate-limited. Order-book depth is not available from this provider.' : 'Quotes, OHLC candles and available market depth are sourced from Upstox. Price-action and strength labels are calculated heuristics.'}</div>}
-        {page !== 'journal' && page !== 'institutional' && indices.length > 0 && <div className="index-strip">{indices.map(item => <StatCard key={item.symbol} item={item}/>)}</div>}
+        {page !== 'journal' && page !== 'institutional' && page !== 'marketcalendar' && <div className={`data-notice ${marketSource === 'unavailable' ? 'sample' : 'connected'}`}><span>{marketSource === 'loading' ? 'CONNECTING' : marketSource === 'unavailable' ? 'PROVIDER UNAVAILABLE' : provider === 'yahoo' ? 'YAHOO FINANCE DATA' : 'UPSTOX DATA'}</span>{marketSource === 'loading' ? `Connecting to ${provider === 'yahoo' ? 'Yahoo Finance' : 'Upstox'}.` : marketSource === 'unavailable' ? `${marketError} Switch providers above to try the other source. TradeX will not show sample or fabricated market prices.` : provider === 'yahoo' ? 'Quotes and OHLC candles are sourced from Yahoo Finance; intraday data may be delayed, limited or rate-limited. Order-book depth is not available from this provider.' : 'Quotes, OHLC candles and available market depth are sourced from Upstox. Price-action and strength labels are calculated heuristics.'}</div>}
+        {page !== 'journal' && page !== 'institutional' && page !== 'marketcalendar' && indices.length > 0 && <div className="index-strip">{indices.map(item => <StatCard key={item.symbol} item={item}/>)}</div>}
 
         {page === 'overview' && selected && <>
           <div className="section-row"><div className="section-caption"><span className="section-number">01</span><div><h2>Market structure</h2><p>Tracked names ranked by daily price movement</p></div></div><div className="market-breadth"><span className="breadth-dot green"/>{positiveCount} advancing <i/> <span className="breadth-dot red"/>{stocks.length - positiveCount} declining</div></div>
@@ -464,9 +546,10 @@ function App() {
 
         {page === 'xray' && sectors.length > 0 && <><div className="section-row"><div className="section-caption"><span className="section-number">01</span><div><h2>Tracked-stock sector averages</h2><p>Daily average price change of tracked stocks in each sector</p></div></div><span className="data-stamp">{marketSource === 'upstox' ? 'UPSTOX QUOTES' : 'YAHOO FINANCE QUOTES'}</span></div><div className="xray-grid">{sectors.map((s,i) => <div className="panel xray-card" key={s.name}><div className="xray-card-top"><span className="xray-index">0{i+1}</span><span className={`sector-change ${s.change >= 0 ? 'up' : 'down'}`}>{signed(s.change)}</span></div><h3>{s.name}</h3><div className="xray-strength"><span>Price-movement score</span><b>{s.strength}<small>/100</small></b></div><div className="sector-track large"><i className={s.change >= 0 ? 'positive' : 'negative'} style={{width:`${s.strength}%`}}/></div><p>Tracked names</p><strong>{s.leaders}</strong></div>)}</div><SectorCards sectors={sectors}/></>}
 
-        {!selected && !['journal', 'institutional', 'landing', 'smc'].includes(page) && <section className="panel provider-empty"><div className="empty-state"><b>{marketSource === 'loading' ? 'Connecting to your selected provider…' : 'No market data available'}</b><p>{marketSource === 'unavailable' ? marketError : 'Choose Upstox or Yahoo Finance above. TradeX does not fill missing prices with sample data.'}</p></div></section>}
+        {!selected && !['journal', 'institutional', 'marketcalendar', 'landing', 'smc'].includes(page) && <section className="panel provider-empty"><div className="empty-state"><b>{marketSource === 'loading' ? 'Connecting to your selected provider…' : 'No market data available'}</b><p>{marketSource === 'unavailable' ? marketError : 'Choose Upstox or Yahoo Finance above. TradeX does not fill missing prices with sample data.'}</p></div></section>}
 
         {page === 'institutional' && <InstitutionalActivityPage/>}
+        {page === 'marketcalendar' && <MarketCalendarPage/>}
 
         {page === 'watchlist' && <><div className="section-row"><div className="section-caption"><span className="section-number">01</span><div><h2>Your shortlist</h2><p>{watchStocks.length} symbols saved on this device</p></div></div><div className="search-box"><Search size={15}/><input value={query} onChange={e => setQuery(e.target.value)} placeholder="Find a symbol…"/></div></div><section className="panel full-table-panel"><div className="table-scroll"><table className="stock-table wide-table"><thead><tr><th>SYMBOL</th><th>LAST PRICE</th><th>CHANGE</th><th>MARKET SIDE</th><th>STRENGTH</th><th>SECTOR</th><th></th></tr></thead><tbody>{watchStocks.filter(s => `${s.symbol} ${s.name}`.toLowerCase().includes(query.toLowerCase())).map(s => <tr key={s.symbol} onClick={() => {setSelected(s);setPage('orderblocks');}}><td><div className="stock-name"><span className="stock-mini-mark">{s.symbol.slice(0,1)}</span><div><b>{s.symbol}</b><small>{s.name}</small></div></div></td><td className="mono">{money(s.price)}</td><td><span className={`change ${s.change >= 0 ? 'up' : 'down'}`}>{signed(s.change)}</span></td><td><span className={`side-pill ${s.side}`}>{s.side}</span></td><td><div className="strength-cell"><div className="strength-track"><i style={{width:`${s.strength}%`}}/></div><small>{s.strength}</small></div></td><td>{s.sector}</td><td><button className="row-save saved" title="Remove" onClick={e => {e.stopPropagation();addWatch(s.symbol);}}><X size={15}/></button></td></tr>)}</tbody></table>{watchStocks.length === 0 && <div className="empty-state">Your watchlist is empty. Add symbols from the market boards.</div>}</div></section><p className="local-note"><ShieldCheck size={14}/> Watchlist is stored locally in this browser. Sign-in sync is not enabled in this starter build.</p></>}
 
