@@ -207,3 +207,25 @@ class PaperSignal(models.Model):
         indexes = [
             models.Index(fields=['user', 'outcome', 'created_at'], name='paper_signal_user_idx'),
         ]
+
+
+class RiskPreset(models.Model):
+    """Named, user-owned snapshot of validated options risk-policy settings."""
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name='tradex_risk_presets',
+    )
+    name = models.CharField(max_length=48)
+    settings = models.JSONField(default=dict)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['name', 'id']
+        constraints = [
+            models.UniqueConstraint(fields=['user', 'name'], name='uniq_user_risk_preset_name'),
+        ]
+        indexes = [
+            models.Index(fields=['user', 'name'], name='risk_preset_user_name_idx'),
+        ]
