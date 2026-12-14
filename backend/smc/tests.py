@@ -1,4 +1,5 @@
 from django.test import SimpleTestCase
+from math import isfinite
 from django.core.cache import cache
 from unittest.mock import patch
 
