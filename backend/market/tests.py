@@ -1,0 +1,117 @@
+import os
+from unittest.mock import patch
+
+from django.core.cache import cache
+from django.test import SimpleTestCase
+from rest_framework.test import APIClient
+
+from .institutional import _participant_positions
+from .services import MarketDataError, UpstoxMarketDataProvider, get_provider
+
+
+class UpstoxMarketDataTests(SimpleTestCase):
+    def setUp(self):
+        cache.clear()
+        get_provider.cache_clear()
+
+    def tearDown(self):
+        cache.clear()
+        get_provider.cache_clear()
+
+    def test_missing_access_token_is_an_explicit_provider_error(self):
+        with patch.dict(os.environ, {'UPSTOX_ACCESS_TOKEN': ''}):
+            provider = UpstoxMarketDataProvider()
+            with self.assertRaisesMessage(MarketDataError, 'UPSTOX_ACCESS_TOKEN is not configured.'):
+                provider._request('https://api.upstox.com/v2/market-quote/quotes')
+
+    def test_overview_uses_provider_quotes_instead_of_sample_prices(self):
+        provider = UpstoxMarketDataProvider()
+        instrument_keys = {
+            'SBIN': 'NSE_EQ|SBIN',
+            'NIFTY 50': 'NSE_INDEX|Nifty 50',
+            'BANK NIFTY': 'NSE_INDEX|Nifty Bank',
+            'SENSEX': 'BSE_INDEX|SENSEX',
+            'INDIA VIX': 'NSE_INDEX|India VIX',
+        }
+        provider._instruments = lambda: instrument_keys
+        provider._quotes = lambda keys: {
+            'NSE_EQ:SBIN': {
+                'instrument_token': 'NSE_EQ|SBIN',
+                'last_price': 100.0,
+                'net_change': 2.0,
+                'volume': 1500,
+                'ohlc': {'close': 98.0, 'high': 101.0, 'low': 97.0},
+            },
+            'NSE_INDEX:Nifty 50': {
+                'instrument_token': 'NSE_INDEX|Nifty 50',
+                'last_price': 25000,
+                'net_change': 250,
+                'ohlc': {'close': 24750},
+            },
+        }
+
+        with patch.dict(os.environ, {'UPSTOX_ACCESS_TOKEN': 'test-token'}):
+            provider.access_token = 'test-token'
+            payload = provider.overview()
+
+        self.assertEqual(payload['source'], 'upstox')
+        self.assertEqual(payload['stocks'][0]['symbol'], 'SBIN')
+        self.assertEqual(payload['stocks'][0]['price'], 100.0)
+        self.assertEqual(payload['stocks'][0]['change'], 2.04)
+        self.assertEqual(payload['indices'][0]['value'], 25000)
+        self.assertTrue(payload['sectors'])
+        self.assertIn('averages of tracked stocks', payload['disclaimer'])
+
+    def test_overview_endpoint_does_not_fall_back_to_demo_on_provider_error(self):
+        with patch.dict(os.environ, {'MARKET_DATA_PROVIDER': 'upstox', 'UPSTOX_ACCESS_TOKEN': ''}):
+            response = APIClient().get('/api/market/overview/')
+
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.data['source'], 'upstox')
+        self.assertIn('not configured', response.data['detail'])
+
+    def test_candles_use_historical_provider_data_in_chronological_order(self):
+        provider = UpstoxMarketDataProvider()
+        provider.access_token = 'test-token'
+        provider._instruments = lambda: {'SBIN': 'NSE_EQ|SBIN'}
+        provider._request = lambda url: {
+            'candles': [
+                ['2026-12-14T10:00:00+05:30', 102, 103, 101, 102, 10, 0],
+                ['2026-12-14T09:45:00+05:30', 100, 103, 99, 102, 20, 0],
+            ],
+        }
+
+        candles = provider.candles('SBIN', '15min', 10)
+
+        self.assertEqual([candle['time'] for candle in candles], [
+            '2026-12-14T09:45:00+05:30',
+            '2026-12-14T10:00:00+05:30',
+        ])
+        self.assertEqual(candles[0]['volume'], 20)
+
+
+class NSEParticipantPositionTests(SimpleTestCase):
+    def test_participant_csv_parses_total_long_and_short_contracts(self):
+        report_response = type('Response', (), {
+            'json': lambda self: {
+                'PreviousDay': [{
+                    'fileKey': 'FO-PARTICIPANTWISE-OI',
+                    'fileActlName': 'fao_participant_oi_11122026.csv',
+                    'tradingDate': '11-Dec-2026',
+                }],
+            },
+        })()
+        csv_response = type('Response', (), {
+            'content': (
+                b'"Participant wise Open Interest as on Dec 11, 2026"\n'
+                b'Client Type,Total Long Contracts,Total Short Contracts,Future Index Long,Future Index Short,Future Stock Long,Future Stock Short\n'
+                b'FII,600,400,80,120,200,100\n'
+            ),
+        })()
+        with patch('market.institutional._get', side_effect=[report_response, csv_response]):
+            data = _participant_positions()
+
+        self.assertEqual(data['as_of'], '11-Dec-2026')
+        self.assertEqual(data['rows'][0]['participant'], 'FII')
+        self.assertEqual(data['rows'][0]['net_position'], 200)
+        self.assertEqual(data['rows'][0]['futures_index_short'], 120)

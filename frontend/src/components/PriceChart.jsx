@@ -1,0 +1,60 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import { makeCandles } from '../data';
+
+export default function PriceChart({ stock }) {
+  const [range, setRange] = useState('15m');
+  const [showZones, setShowZones] = useState(true);
+  const API = import.meta.env.VITE_API_BASE || '';
+  const fallbackCandles = useMemo(() => makeCandles(stock.symbol.split('').reduce((a, c) => a + c.charCodeAt(0), 0), stock.price), [stock.symbol, stock.price]);
+  const [candles, setCandles] = useState(fallbackCandles);
+  const [chartSource, setChartSource] = useState('sample');
+  const [orderBlocks, setOrderBlocks] = useState([]);
+  useEffect(() => {
+    let alive = true;
+    const interval = ({ '5m': '5min', '15m': '15min', '1H': '1h', '4H': '4h', '1D': '1day' })[range] || '15min';
+    Promise.allSettled([
+      fetch(`${API}/api/market/candles/${encodeURIComponent(stock.symbol)}/?interval=${interval}&outputsize=60`).then(r => { if (!r.ok) throw new Error('No candle feed'); return r.json(); }),
+      fetch(`${API}/api/market/order-blocks/${encodeURIComponent(stock.symbol)}/?interval=${interval}`).then(r => { if (!r.ok) throw new Error('No zone feed'); return r.json(); }),
+    ]).then(results => {
+      if (!alive) return;
+      const candleResult = results[0];
+      const zoneResult = results[1];
+      if (candleResult.status === 'fulfilled' && candleResult.value.candles?.length > 5) {
+        setCandles(candleResult.value.candles);
+        setChartSource(['upstox', 'twelvedata'].includes(candleResult.value.source) ? 'provider' : 'sample');
+      } else { setCandles(fallbackCandles); setChartSource('sample'); }
+      setOrderBlocks(zoneResult.status === 'fulfilled' ? (zoneResult.value.zones || []) : []);
+    });
+    return () => { alive = false; };
+  }, [stock.symbol, range, fallbackCandles, API]);
+  const w = 760, h = 280, left = 12, right = 58, top = 14, bottom = 25;
+  const levelValues = orderBlocks.flatMap(z => [Number(z.low), Number(z.high)]).filter(Number.isFinite);
+  const min = Math.min(...candles.map(c => c.low), stock.low, ...levelValues) * 0.998;
+  const max = Math.max(...candles.map(c => c.high), stock.high, ...levelValues) * 1.002;
+  const y = v => top + (max - v) / (max - min) * (h - top - bottom);
+  const x = i => left + i * ((w - left - right) / candles.length) + 3;
+  const candleW = Math.max(4, (w - left - right) / candles.length * 0.48);
+  const support = stock.low * 0.999;
+  const last = candles[candles.length - 1].close;
+  const priceLineY = y(last);
+  const labels = Array.from({ length: 5 }, (_, i) => max - (max - min) * i / 4);
+
+  return <div className="chart-wrap">
+    <div className="chart-toolbar">
+      <div className="symbol-meta"><span className="symbol-mark">{stock.symbol.slice(0, 1)}</span><div><strong>{stock.symbol}</strong><small>{stock.name}</small></div></div>
+      <div className="chart-tools">
+        {['5m', '15m', '1H', '4H', '1D'].map(r => <button key={r} onClick={() => setRange(r)} className={`time-btn ${range === r ? 'active' : ''}`}>{r}</button>)}
+        <button className={`icon-tool ${showZones ? 'active' : ''}`} onClick={() => setShowZones(v => !v)} title="Toggle order block zones">OB</button>
+      </div>
+    </div>
+    <div className="chart-legend"><span><i className="dot green"/> Bullish candle</span><span><i className="dot red"/> Bearish candle</span><span><i className="legend-zone"/> Demand zone</span></div>
+    <svg className="price-svg" viewBox={`0 0 ${w} ${h}`} role="img" aria-label={`${stock.symbol} candlestick chart`}>
+      {labels.map((v, i) => <g key={i}><line x1={left} x2={w - right + 4} y1={y(v)} y2={y(v)} stroke="#243040" strokeDasharray="3 5"/><text x={w - right + 9} y={y(v) + 4} fill="#718096" fontSize="10" fontFamily="DM Mono">{v.toFixed(0)}</text></g>)}
+      {showZones && <><line x1={left} x2={w - right} y1={y(stock.high)} y2={y(stock.high)} stroke="#d8a44e" strokeDasharray="5 4" opacity=".7"/><text x={left + 8} y={y(stock.high) - 5} fill="#d8a44e" fontSize="9">REFERENCE HIGH</text><line x1={left} x2={w - right} y1={y(stock.low)} y2={y(stock.low)} stroke="#6e9cff" strokeDasharray="5 4" opacity=".7"/><text x={left + 8} y={y(stock.low) + 13} fill="#83a7ff" fontSize="9">REFERENCE LOW</text>{orderBlocks.slice(0, 2).map((zone, i) => { const up = zone.side === 'bullish'; const color = up ? '#24bf8b' : '#f16d79'; const topY = y(Math.max(zone.high, zone.low)); const bottomY = y(Math.min(zone.high, zone.low)); return <g key={`${zone.side}-${zone.index}-${i}`}><rect x={left} y={topY} width={w - left - right} height={Math.max(5, bottomY - topY)} fill={color} opacity=".13"/><line x1={left} x2={w-right} y1={topY} y2={topY} stroke={color} strokeDasharray="4 4"/><text x={left+8} y={topY-4} fill={color} fontSize="9">{up ? 'DEMAND' : 'SUPPLY'} CANDIDATE</text></g>; })}</>}
+      {candles.map((c, i) => { const up = c.close >= c.open; const color = up ? '#25c991' : '#f16b75'; const bodyY = Math.min(y(c.open), y(c.close)); const bodyH = Math.max(2, Math.abs(y(c.open) - y(c.close))); return <g key={i}><line x1={x(i) + candleW / 2} x2={x(i) + candleW / 2} y1={y(c.high)} y2={y(c.low)} stroke={color} strokeWidth="1.2"/><rect x={x(i)} y={bodyY} width={candleW} height={bodyH} rx="1" fill={color}/></g>; })}
+      <line x1={left} x2={w - right} y1={priceLineY} y2={priceLineY} stroke="#6e9cff" strokeDasharray="3 4" opacity=".85"/><rect x={w - right + 4} y={priceLineY - 10} width="53" height="20" rx="4" fill="#537ee7"/><text x={w - right + 30} y={priceLineY + 4} textAnchor="middle" fill="white" fontSize="10" fontFamily="DM Mono">{last.toFixed(2)}</text>
+      {['09:15', '10:00', '11:00', '12:00', '13:00', '14:00', '15:30'].map((t, i) => <text key={t} x={left + i * ((w - left - right) / 6)} y={h - 5} fill="#64748b" fontSize="10" fontFamily="DM Mono">{t}</text>)}
+    </svg>
+    <div className="chart-foot"><span>{chartSource === 'provider' ? 'Provider OHLC data' : 'Illustrative sample price action'} · {range} view</span><span>Last close <b>₹{stock.price.toLocaleString('en-IN', { maximumFractionDigits: 2 })}</b></span></div>
+  </div>;
+}
