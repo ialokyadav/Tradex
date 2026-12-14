@@ -48,9 +48,9 @@ class SmartAlertTests(TestCase):
         self.assertEqual(client.get('/api/options/alerts/').data,[])
 
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from .analytics import STRATEGY_PRESETS, calculate_option_charges
-from .data import _annualized_atm_iv
+from .data import _annualized_atm_iv, archive_option_chain
 from .expiry import expiry_analytics
 from .models import OptionChainSnapshot
 
@@ -97,14 +97,20 @@ class OptionsHistoryAndAdvancedToolsTests(TestCase):
 
     def test_iv_rank_and_percentile_use_archived_history(self):
         chain = self._chain(15)
-        result = expiry_analytics(chain, [], [0.10, 0.20])
+        history = [
+            (0.10, datetime(2026, 12, 1 + index // 4, 10, 0, tzinfo=timezone.utc))
+            for index in range(20)
+        ]
+        result = expiry_analytics(chain, [], history)
         self.assertEqual(result['iv_rank'], 50)
         self.assertEqual(result['iv_percentile'], 50)
-        self.assertEqual(result['iv_history_observations'], 2)
-        self.assertEqual(result['iv_rank_status'], 'CALCULATED_FROM_ARCHIVED_SNAPSHOTS')
+        self.assertEqual(result['iv_history_observations'], 20)
+        self.assertEqual(result['iv_history_dates'], 5)
+        self.assertEqual(result['iv_rank_status'], 'CALCULATED_FROM_ARCHIVED_EXPIRY_OBSERVATIONS')
 
     def test_iv_rank_is_not_claimed_without_history(self):
-        result = expiry_analytics(self._chain(15), [], [])
+        insufficient = [(0.10, datetime(2026, 12, 1 + index, 10, 0, tzinfo=timezone.utc)) for index in range(2)]
+        result = expiry_analytics(self._chain(15), [], insufficient)
         self.assertIsNone(result['iv_rank'])
         self.assertEqual(result['iv_rank_status'], 'INSUFFICIENT_HISTORY')
 
@@ -412,3 +418,34 @@ class RiskAndGreeksInputValidationTests(SimpleTestCase):
                     black_scholes_greeks(100, 100, 30, .07, value, 'CE')
         with self.assertRaisesMessage(ValueError, 'option_type must be'):
             black_scholes_greeks(100, 100, 30, .07, .2, 'CALL')
+
+
+class OptionChainArchiveDeduplicationTests(TestCase):
+    def test_repeated_reads_within_window_do_not_duplicate_history_samples(self):
+        expiry = (date.today() + timedelta(days=14)).isoformat()
+        payload = {
+            'source': 'upstox',
+            'underlying': 'NIFTY',
+            'expiry': expiry,
+            'spot': 25000,
+            'chain': [{
+                'strike': 25000,
+                'call': {'iv': 15, 'ltp': 100},
+                'put': {'iv': 16, 'ltp': 105},
+            }],
+        }
+        first = archive_option_chain(payload)
+        second = archive_option_chain(payload)
+        self.assertEqual(first.pk, second.pk)
+        self.assertEqual(OptionChainSnapshot.objects.count(), 1)
+
+    def test_yahoo_chain_payload_is_never_archived(self):
+        payload = {
+            'source': 'yahoo',
+            'underlying': 'NIFTY',
+            'expiry': (date.today() + timedelta(days=14)).isoformat(),
+            'spot': 25000,
+            'chain': [{'strike': 25000}],
+        }
+        self.assertIsNone(archive_option_chain(payload))
+        self.assertEqual(OptionChainSnapshot.objects.count(), 0)
