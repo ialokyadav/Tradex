@@ -1,3 +1,4 @@
+import unittest
 import os
 from unittest.mock import patch
 
@@ -641,3 +642,85 @@ class MarketTickConsumerTests(TransactionTestCase):
             await communicator.disconnect()
 
         async_to_sync(scenario)()
+
+
+class UpstoxV3ProtobufDecoderTests(SimpleTestCase):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        try:
+            from upstox_client.feeder.proto import MarketDataFeedV3_pb2
+        except ImportError as exc:
+            raise unittest.SkipTest('Install backend/requirements-streaming.txt to run Upstox V3 Protobuf tests.') from exc
+        cls.proto = MarketDataFeedV3_pb2
+
+    def test_decoder_normalizes_index_ltpc_tick(self):
+        response = self.proto.FeedResponse()
+        feed = response.feeds['NSE_INDEX|Nifty 50']
+        feed.ltpc.ltp = 25123.5
+        feed.ltpc.cp = 25000.0
+        feed.ltpc.ltt = 1797313500000
+        feed.ltpc.ltq = 1
+        response.currentTs = 1797313501000
+
+        from .streaming import decode_upstox_feed
+        ticks = decode_upstox_feed(response.SerializeToString())
+
+        self.assertEqual(len(ticks), 1)
+        tick = ticks[0]
+        self.assertEqual(tick['instrument_key'], 'NSE_INDEX|Nifty 50')
+        self.assertEqual(tick['ltp'], 25123.5)
+        self.assertEqual(tick['close_price'], 25000.0)
+        self.assertEqual(tick['last_trade_quantity'], 1)
+        self.assertEqual(tick['mode'], 'ltpc')
+        self.assertTrue(tick['exchange_timestamp'])
+
+    def test_decoder_normalizes_full_feed_depth_greeks_and_ohlc(self):
+        response = self.proto.FeedResponse()
+        feed = response.feeds['NSE_FO|NIFTY_TEST']
+        full = feed.fullFeed.marketFF
+        full.ltpc.ltp = 112.5
+        full.ltpc.cp = 108.0
+        full.ltpc.ltt = 1797313500000
+        full.vtt = 120000
+        full.oi = 450000
+        full.iv = 0.18
+        full.optionGreeks.delta = 0.52
+        full.optionGreeks.gamma = 0.001
+        full.optionGreeks.theta = -4.2
+        full.optionGreeks.vega = 8.5
+        quote = full.marketLevel.bidAskQuote.add()
+        quote.bidQ = 100
+        quote.bidP = 112.0
+        quote.askQ = 80
+        quote.askP = 113.0
+        candle = full.marketOHLC.ohlc.add()
+        candle.interval = '1d'
+        candle.open = 110
+        candle.high = 115
+        candle.low = 109
+        candle.close = 112.5
+        candle.vol = 120000
+        candle.ts = 1797313500000
+        response.currentTs = 1797313501000
+
+        from .streaming import decode_upstox_feed
+        ticks = decode_upstox_feed(response.SerializeToString())
+
+        self.assertEqual(len(ticks), 1)
+        tick = ticks[0]
+        self.assertEqual(tick['mode'], 'full')
+        self.assertEqual(tick['total_traded_volume'], 120000)
+        self.assertEqual(tick['open_interest'], 450000)
+        self.assertAlmostEqual(tick['implied_volatility'], 0.18)
+        self.assertEqual(tick['greeks']['delta'], 0.52)
+        self.assertEqual(tick['market_depth'][0]['bid_quantity'], 100)
+        self.assertEqual(tick['market_depth'][0]['ask_price'], 113.0)
+        self.assertEqual(tick['ohlc'][0]['interval'], '1d')
+        self.assertEqual(tick['ohlc'][0]['volume'], 120000)
+
+    def test_decoder_ignores_market_info_packet_without_instrument_feeds(self):
+        response = self.proto.FeedResponse()
+        response.marketInfo.segmentStatus['NSE_INDEX'] = self.proto.NORMAL_OPEN
+        from .streaming import decode_upstox_feed
+        self.assertEqual(decode_upstox_feed(response.SerializeToString()), [])
