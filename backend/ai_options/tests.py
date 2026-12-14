@@ -1718,8 +1718,12 @@ class TimestampedOptionQuoteEnrichmentTests(SimpleTestCase):
 from .paper import evaluate_paper_signal
 
 
+from django.core.cache import cache
+
+
 class PaperSignalPremiumTrackingTests(TestCase):
     def setUp(self):
+        cache.clear()
         self.user = get_user_model().objects.create_user(username='premium-paper-user', password='safe-password-123')
         self.signal = PaperSignal.objects.create(
             user=self.user,
@@ -1771,6 +1775,7 @@ class PaperSignalPremiumTrackingTests(TestCase):
             self.assertEqual(self.signal.premium_status, 'PENDING')
             self.assertEqual(self.signal.latest_option_bid, Decimal('110'))
             self.assertEqual(self.signal.premium_return_percent, Decimal('10.0000'))
+            cache.clear()  # Force the second evaluation to read its distinct exchange quote snapshot.
 
             second = evaluate_paper_signal(self.signal)
             self.signal.refresh_from_db()
@@ -1796,7 +1801,7 @@ class PaperSignalPremiumTrackingTests(TestCase):
         self.assertEqual(result['premium_status'], 'PENDING')
 
     def test_quote_not_newer_than_signal_creation_is_not_counted(self):
-        old_time = django_timezone.now() - timedelta(minutes=5)
+        old_time = self.signal.created_at - timedelta(minutes=5)
         chain = self._chain(110, old_time)
         with patch('ai_options.paper.get_option_chain', return_value=chain),              patch('ai_options.paper.enrich_option_chain_quotes', side_effect=lambda value: value):
             evaluate_paper_signal(self.signal)
