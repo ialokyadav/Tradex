@@ -134,6 +134,10 @@ function SmartMoneyPanel({ stock }) {
             <div className="depth-pressure-row"><span>Bid quantity</span><strong>{Number(flow.total_bid_quantity || 0).toLocaleString('en-IN')}</strong></div>
             <div className="depth-pressure-track"><i style={{ width: bidShare + '%' }}/></div>
             <div className="depth-pressure-row"><span>Ask quantity</span><strong>{Number(flow.total_ask_quantity || 0).toLocaleString('en-IN')}</strong></div>
+            <div className="depth-ladder">
+              <div><b>BID LEVELS</b>{(flow.buy_levels || []).map((level, i) => <p key={"bid-" + i}><span>{money(level.price)}</span><strong>{Number(level.quantity).toLocaleString('en-IN')}</strong></p>)}</div>
+              <div><b>ASK LEVELS</b>{(flow.sell_levels || []).map((level, i) => <p key={"ask-" + i}><span>{money(level.price)}</span><strong>{Number(level.quantity).toLocaleString('en-IN')}</strong></p>)}</div>
+            </div>
             <p className="depth-interpretation">{flow.interpretation} · {flow.depth_imbalance_percent == null ? '—' : flow.depth_imbalance_percent + '%'}</p>
             <small>Volume: {Number(flow.volume || 0).toLocaleString('en-IN')} · OI change: {flow.open_interest_change == null ? 'Not available for this instrument' : Number(flow.open_interest_change).toLocaleString('en-IN')}</small>
           </> : <small>{flowError || 'Waiting for the first order-book snapshot…'}</small>}
