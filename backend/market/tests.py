@@ -540,7 +540,7 @@ from django.test import TransactionTestCase, override_settings
 from rest_framework.authtoken.models import Token
 
 from config.asgi import application
-from .streaming import market_tick_group_name, subscription_message
+from .streaming import market_tick_group_name, subscription_message, upstox_websocket_headers
 
 
 class MarketStreamingProtocolTests(SimpleTestCase):
@@ -561,6 +561,16 @@ class MarketStreamingProtocolTests(SimpleTestCase):
         second = market_tick_group_name('NSE_INDEX|Nifty 50')
         self.assertEqual(first, second)
         self.assertRegex(first, r'^tradex_market_tick_[a-f0-9]{32}$')
+
+
+    def test_upstox_websocket_headers_include_bearer_and_accept(self):
+        headers = upstox_websocket_headers('read-only-test-token')
+        self.assertIn('Authorization: Bearer read-only-test-token', headers)
+        self.assertIn('Accept: */*', headers)
+
+    def test_websocket_headers_reject_empty_credentials(self):
+        with self.assertRaises(ValueError):
+            upstox_websocket_headers('')
 
 
 @override_settings(TRADEX_STREAM_INSTRUMENT_KEYS=['NSE_INDEX|Nifty 50'])
