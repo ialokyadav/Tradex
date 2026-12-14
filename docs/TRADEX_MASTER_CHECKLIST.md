@@ -29,7 +29,8 @@ Legend:
 - [x] Internals report requested/received/eligible/failed coverage and do not estimate missing symbols.
 - [~] Index board includes NIFTY 50, BANK NIFTY, SENSEX, INDIA VIX and a provider-resolved GIFT/global-index feed where available; complete FINNIFTY/MIDCPNIFTY/global coverage remains dependent on provider instrument support.
 - [ ] Add exchange-wide official breadth, new highs/lows and volume breadth across the full NSE universe.
-- [ ] Add exchange trading calendar, official holidays, expiry calendar and event calendar from a verified source.
+- [x] Add official 2026 NSE equity/F&O holiday list, Muhurat special-session marker, and timezone-aware calendar-based session estimate.
+- [~] Future years are shown unavailable until their official NSE circular is incorporated; automatic holiday updates, F&O expiry calendar and broader event calendar remain pending.
 - [~] Watchlist CRUD and symbol-price alert foundation exist; configurable sorting, columns and dedicated watchlist alert workflow remain.
 - [ ] Add a configurable intraday market dashboard with per-widget refresh policy and consistent stale-feed indicators.
 
@@ -139,7 +140,7 @@ Legend:
 ## Next implementation priorities
 
 1. Streaming market-data gateway and WebSocket lifecycle, with explicit provider capability checks.
-2. Exchange calendar plus full-universe market breadth using an entitled source.
+2. Extend calendar support when new official NSE circulars are published; add full-universe market breadth using an entitled source.
 3. Remaining strategy presets and portfolio stress / max-loss analytics.
 4. SMC event-alert workflows and richer backtest cost/position sizing model.
 5. Expand paper-signal review into option-premium outcome attribution; add model registry and drift monitoring.
