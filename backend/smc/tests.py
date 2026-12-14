@@ -4,6 +4,7 @@ from django.core.cache import cache
 from unittest.mock import patch
 
 from .engine import analyze_market_structure, backtest_order_block_retests, calculate_indicators, normalize_candles
+from .services import scan_market
 
 
 def sample_candles():
@@ -132,3 +133,57 @@ class ExpandedTechnicalIndicatorTests(SimpleTestCase):
         self.assertIsNone(result['vwap'])
         self.assertEqual(result['stochastic_k_14'], 50)
         self.assertEqual(result['volume_profile_high_volume_nodes'], [])
+
+
+class ConfigurableScannerTests(SimpleTestCase):
+    class Provider:
+        name = 'yahoo'
+
+    @patch('smc.services.get_provider')
+    @patch('smc.services.analyze_symbol')
+    def test_scan_filters_and_score_weights_are_applied(self, analyze, get_provider_mock):
+        get_provider_mock.return_value = self.Provider()
+
+        def analysis_for(symbol, *args):
+            bullish = symbol == 'AAA'
+            return {
+                'interval': '15min',
+                'summary': {
+                    'bias': 'bullish' if bullish else 'bearish',
+                    'trend': 'bullish' if bullish else 'bearish',
+                    'setup_score': 60,
+                    'score_components': {
+                        'structure': 35 if bullish else 0,
+                        'momentum': 20,
+                        'volume': 10,
+                        'indicator_alignment': 20 if bullish else 0,
+                    },
+                    'last_price': 100 if bullish else 90,
+                    'relative_volume': 2 if bullish else 0.5,
+                },
+                'order_blocks': [{'status': 'fresh'}] if bullish else [],
+                'structure_breaks': [],
+            }
+
+        analyze.side_effect = analysis_for
+        result = scan_market(
+            'yahoo',
+            '15min',
+            'AAA,BBB',
+            10,
+            filters={'bias': 'bullish', 'min_score': 50, 'min_relative_volume': 1, 'require_fresh_ob': True},
+            weights={'structure': 50, 'momentum': 20, 'volume': 10, 'indicator_alignment': 20},
+        )
+        self.assertEqual(result['universe_count'], 2)
+        self.assertEqual(result['count'], 1)
+        self.assertEqual(result['results'][0]['symbol'], 'AAA')
+        self.assertEqual(result['weights']['structure'], 50)
+        self.assertEqual(result['filters']['bias'], 'bullish')
+
+    @patch('smc.services.get_provider')
+    def test_scan_rejects_negative_weights_and_invalid_bias(self, get_provider_mock):
+        get_provider_mock.return_value = self.Provider()
+        with self.assertRaisesMessage(ValueError, 'bias must be any'):
+            scan_market('yahoo', '15min', 'AAA', 10, filters={'bias': 'sideways'})
+        with self.assertRaisesMessage(ValueError, 'cannot be negative'):
+            scan_market('yahoo', '15min', 'AAA', 10, weights={'structure': -1})
