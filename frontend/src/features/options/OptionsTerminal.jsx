@@ -35,7 +35,7 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
   const [portfolioResult, setPortfolioResult] = useState(null);
   const [alertResults, setAlertResults] = useState([]);
   const [alertForm, setAlertForm] = useState({ alert_type: 'PRICE', operator: 'ABOVE', threshold: '', symbol: 'NIFTY', option_type: 'CE', strike: '' });
-  const [riskForm, setRiskForm] = useState({ capital: '100000', risk_percent: '1', entry: '100', stop_loss: '75', lot_size: '25', daily_pnl: '0', max_daily_loss: '3000' });
+  const [riskForm, setRiskForm] = useState({ side: 'BUY', capital: '100000', risk_percent: '1', entry: '100', stop_loss: '75', lot_size: '25', daily_pnl: '0', max_daily_loss: '3000' });
   const [legs, setLegs] = useState([{ type: 'CE', side: 'BUY', strike: '', premium: '', quantity: '1' }]);
   const [scenario, setScenario] = useState('');
 
@@ -327,7 +327,7 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
 
   async function calculateRisk() {
     setRiskResult(null); setError('');
-    try { const response = await fetch(`${API}/api/options/risk/calculate/`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(Object.fromEntries(Object.entries(riskForm).map(([key,value]) => [key, Number(value)]))) }); const data = await response.json(); if (!response.ok) throw new Error(data.detail || 'Risk calculation failed.'); setRiskResult(data); } catch (err) { setError(err.message); }
+    try { const response = await fetch(`${API}/api/options/risk/calculate/`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(Object.fromEntries(Object.entries(riskForm).map(([key,value]) => [key, key === 'side' ? value : Number(value)]))) }); const data = await response.json(); if (!response.ok) throw new Error(data.detail || 'Risk calculation failed.'); setRiskResult(data); } catch (err) { setError(err.message); }
   }
 
   async function calculatePayoff() {
@@ -492,10 +492,10 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
 
     {tab === 'risk' && <>
       <div className="options-toolbar strategy-inputs">
-        {Object.entries(riskForm).map(([key,value]) => <label key={key}>{key.replaceAll('_',' ')}<input type="number" value={value} onChange={e => setRiskForm({...riskForm,[key]:e.target.value})}/></label>)}
+        {Object.entries(riskForm).map(([key,value]) => <label key={key}>{key.replaceAll('_',' ')}{key === 'side' ? <select value={value} onChange={e=>setRiskForm({...riskForm,side:e.target.value})}><option value="BUY">BUY / LONG</option><option value="SELL">SELL / SHORT</option></select> : <input type="number" value={value} onChange={e => setRiskForm({...riskForm,[key]:e.target.value})}/>}</label>)}
         <button onClick={calculateRisk}>Calculate position risk</button>
       </div>
-      {riskResult && <><div className="options-kpis"><div><small>RISK BUDGET</small><b>{money(riskResult.risk_budget)}</b></div><div><small>QUANTITY</small><b>{fmt(riskResult.quantity_units)}</b></div><div><small>LOTS</small><b>{fmt(riskResult.lots)}</b></div><div><small>LOSS AT STOP</small><b>{money(riskResult.max_loss_at_stop)}</b></div><div><small>STATUS</small><b>{riskResult.status}</b></div></div>{riskResult.warnings.map((warning,index)=><div className="options-error" key={index}>{warning}</div>)}</>}
+      {riskResult && <><div className="options-kpis"><div><small>RISK BUDGET</small><b>{money(riskResult.risk_budget)}</b></div><div><small>QUANTITY</small><b>{fmt(riskResult.quantity_units)}</b></div><div><small>LOTS</small><b>{fmt(riskResult.lots)}</b></div><div><small>LOSS AT STOP</small><b>{money(riskResult.max_loss_at_stop)}</b></div><div><small>1R / 2R / 3R PROFIT</small><b>{riskResult.max_profit_targets.map(value=>money(value)).join(' / ')}</b></div><div><small>STATUS</small><b>{riskResult.status}</b></div></div>{riskResult.warnings.map((warning,index)=><div className="options-error" key={index}>{warning}</div>)}</>}
     </>}
 
     {tab === 'journal' && <>
