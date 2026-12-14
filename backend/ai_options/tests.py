@@ -1344,6 +1344,12 @@ class OptionRecommendationLiquidityGateTests(SimpleTestCase):
             'ask_qty': 60,
             'volume': 1200,
             'oi': 15000,
+            'iv': 18.5,
+            'delta': 0.54,
+            'gamma': 0.0012,
+            'theta': -3.8,
+            'vega': 8.4,
+            'quote_timestamp': datetime.now(timezone.utc).isoformat(),
         }
         item.update(overrides)
         return item
@@ -1366,7 +1372,7 @@ class OptionRecommendationLiquidityGateTests(SimpleTestCase):
              patch('ai_options.signals.shap_explanation', return_value=[]):
             return build_recommendation([], chain, 'upstox', '15min')
 
-    def test_eligible_contract_uses_ask_and_reports_spread_depth_and_unverifiable_quote_time(self):
+    def test_eligible_contract_requires_fresh_exchange_quote_and_complete_greeks(self):
         result = self._recommend(self._chain(self._leg()))
         self.assertEqual(result['signal'], 'CE')
         self.assertEqual(result['status'], 'RECOMMENDATION_ONLY')
@@ -1374,7 +1380,13 @@ class OptionRecommendationLiquidityGateTests(SimpleTestCase):
         self.assertAlmostEqual(result['option']['spread_percent'], 2.0, places=3)
         self.assertEqual(result['option']['bid_qty'], 50)
         self.assertEqual(result['option']['ask_qty'], 60)
-        self.assertEqual(result['option']['quote_timestamp_status'], 'NOT_SUPPLIED_BY_OPTION_CHAIN_ENDPOINT')
+        self.assertEqual(result['option']['quote_timestamp_status'], 'FRESH')
+        self.assertLessEqual(result['option']['quote_age_seconds'], 60)
+        self.assertEqual(result['option']['iv'], 18.5)
+        self.assertEqual(result['option']['delta'], 0.54)
+        self.assertEqual(result['option']['gamma'], 0.0012)
+        self.assertEqual(result['option']['theta'], -3.8)
+        self.assertEqual(result['option']['vega'], 8.4)
         self.assertEqual(len(result['targets']), 3)
         self.assertEqual(result['execution'], 'DISABLED_RECOMMENDATION_ONLY')
 
@@ -1382,7 +1394,7 @@ class OptionRecommendationLiquidityGateTests(SimpleTestCase):
         result = self._recommend(self._chain(self._leg(bid=None, ask=None)))
         self.assertEqual(result['signal'], 'NO TRADE')
         self.assertEqual(result['status'], 'INSUFFICIENT_LIQUIDITY')
-        self.assertIn('Two-sided bid and ask prices are not both available.', result['liquidity']['rejection_reasons'])
+        self.assertIn('Timestamped two-sided bid and ask prices are not both available.', result['liquidity']['rejection_reasons'])
 
     def test_excessive_spread_forces_no_trade(self):
         result = self._recommend(self._chain(self._leg(bid=90, ask=110)))
@@ -1408,6 +1420,33 @@ class OptionRecommendationLiquidityGateTests(SimpleTestCase):
         self.assertEqual(result['option']['instrument_key'], 'NSE_FO|LIQUID')
         self.assertEqual(result['liquidity']['rejected_contracts'], 1)
         self.assertEqual(result['liquidity']['eligible_contracts'], 1)
+
+    def test_stale_exchange_snapshot_forces_no_trade(self):
+        stale = self._leg(quote_timestamp=(datetime.now(timezone.utc) - timedelta(seconds=180)).isoformat())
+        result = self._recommend(self._chain(stale))
+        self.assertEqual(result['signal'], 'NO TRADE')
+        self.assertEqual(result['status'], 'INSUFFICIENT_LIQUIDITY')
+        self.assertIn('STALE', result['liquidity']['rejection_reasons'][0].upper())
+        self.assertTrue(any('configured maximum' in reason for reason in result['liquidity']['rejection_reasons']))
+
+    def test_missing_exchange_quote_timestamp_forces_no_trade(self):
+        result = self._recommend(self._chain(self._leg(quote_timestamp=None)))
+        self.assertEqual(result['signal'], 'NO TRADE')
+        self.assertTrue(any('timestamped exchange quote snapshot is unavailable' in reason for reason in result['liquidity']['rejection_reasons']))
+
+    def test_incomplete_or_invalid_greeks_force_no_trade(self):
+        for overrides, expected in (
+            ({'iv': None}, 'Implied volatility'),
+            ({'delta': None}, 'Delta'),
+            ({'gamma': None}, 'Gamma'),
+            ({'theta': None}, 'Theta'),
+            ({'vega': None}, 'Vega'),
+            ({'delta': 1.4}, 'Delta'),
+        ):
+            with self.subTest(overrides=overrides):
+                result = self._recommend(self._chain(self._leg(**overrides)))
+                self.assertEqual(result['signal'], 'NO TRADE')
+                self.assertTrue(any(expected in reason for reason in result['liquidity']['rejection_reasons']))
 
     def test_contract_quality_rejects_crossed_quote_and_missing_depth(self):
         crossed = _contract_quality(self._leg(bid=102, ask=101))
