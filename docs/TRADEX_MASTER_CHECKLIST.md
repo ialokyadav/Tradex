@@ -19,7 +19,7 @@ Legend:
 - [~] Yahoo Finance now has bounded retries, explicit unavailable errors and a process-local circuit breaker with a single half-open recovery probe; provider-wide request budgets and distributed circuit state remain pending.
 - [x] Add environment-driven PostgreSQL DATABASE_URL and Redis cache configuration; SQLite and LocMem remain local defaults.
 - [~] Managed secrets, production host/reverse-proxy configuration, external database provisioning and deployment runbooks remain operator-managed.
-- [~] Structured JSON request logs now include request ID, method, path, status and duration without query strings or request bodies; durable audit logs, metrics, tracing and operational health dashboard remain pending.
+- [~] Structured JSON request logs include request ID, method, path, status and duration without query strings or request bodies; database/cache readiness endpoint is implemented. Durable audit logs, metrics, distributed tracing and a full operational dashboard remain pending.
 
 ## 2. Market overview and market breadth
 - [x] Provider-backed index and equity quotes, historical OHLCV candles, sector averages and watchlist.
@@ -158,7 +158,7 @@ Legend:
 - [x] Add API and evaluator tests for paper-signal capture, user scoping, abstention behavior, new-candle gating and outcome labels.
 - [x] Add SMC review-journal API tests for provider snapshot capture, user scoping, manual outcome updates, and bullish/bearish/neutral candle follow-through.
 - [x] Deterministic tests cover provider behavior, SMC analytics, options analytics/risk, journal/alerts, market internals calculations and Upstox retry policy.
-- [~] Backend/frontend CI and security workflows are being rerun after advanced scanner, Yahoo resilience, structured logging and journal review changes; latest-head results must pass before merge.
+- [~] Backend/frontend CI and security workflows are being rerun after advanced scanner, Yahoo resilience, structured logging, readiness and journal review changes; latest-head results must pass before merge.
 - [ ] Add frontend component/integration tests and browser-based end-to-end workflows.
 - [ ] Add opt-in live Upstox smoke tests that never store credentials in CI.
 - [ ] Add load, timeout, retry, concurrency, reconnect and stale-data tests.
