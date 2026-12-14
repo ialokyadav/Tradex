@@ -580,19 +580,102 @@ class SmartAlertCheckView(APIView):
         results = []
         overview_cache = {}
         chain_cache = {}
+        smc_cache = {}
+
         for alert in SmartAlert.objects.filter(user=request.user, is_active=True):
             try:
                 provider = get_provider(alert.provider)
+                smc_event_payload = None
+
                 if alert.alert_type == SmartAlert.PRICE:
                     if alert.provider not in overview_cache:
                         overview_cache[alert.provider] = provider.overview()
                     overview = overview_cache[alert.provider]
                     target = alert.symbol.upper()
                     candidates = overview.get('indices', []) + overview.get('stocks', [])
-                    item = next((row for row in candidates if str(row.get('symbol', '')).upper() in (target, 'NIFTY 50' if target == 'NIFTY' else target)), None)
+                    item = next((
+                        row for row in candidates
+                        if str(row.get('symbol', '')).upper()
+                        in (target, 'NIFTY 50' if target == 'NIFTY' else target)
+                    ), None)
                     if not item:
                         raise MarketDataError('Selected underlying is not present in the provider overview response.')
                     value = float(item.get('value', item.get('price')))
+                    triggered = (
+                        value >= float(alert.threshold)
+                        if alert.operator == SmartAlert.ABOVE
+                        else value <= float(alert.threshold)
+                    )
+
+                elif alert.alert_type == SmartAlert.SMC_EVENT:
+                    from smc.services import ALLOWED_INTERVALS, analyze_symbol
+
+                    interval = alert.interval if alert.interval in ALLOWED_INTERVALS else '15min'
+                    cache_key = (alert.provider, alert.symbol.upper(), interval)
+                    if cache_key not in smc_cache:
+                        smc_cache[cache_key] = analyze_symbol(
+                            alert.symbol,
+                            alert.provider,
+                            interval,
+                            240,
+                        )
+                    analysis = smc_cache[cache_key]
+
+                    if alert.smc_event in ('BOS', 'CHOCH'):
+                        candidates = [
+                            event for event in analysis.get('structure_breaks', [])
+                            if event.get('type') == alert.smc_event
+                        ]
+                    elif alert.smc_event == 'FVG':
+                        candidates = analysis.get('fair_value_gaps', [])
+                    elif alert.smc_event == 'LIQUIDITY_SWEEP':
+                        candidates = analysis.get('liquidity_sweeps', [])
+                    elif alert.smc_event == 'FRESH_ORDER_BLOCK':
+                        candidates = [
+                            zone for zone in analysis.get('order_blocks', [])
+                            if zone.get('status') == 'fresh'
+                        ]
+                    else:
+                        candidates = []
+
+                    matching = []
+                    for candidate in candidates:
+                        event_time = parse_datetime(str(candidate.get('time', '')))
+                        if event_time is None:
+                            continue
+                        if timezone.is_naive(event_time):
+                            event_time = timezone.make_aware(event_time, timezone.get_current_timezone())
+                        if event_time < alert.created_at:
+                            continue
+
+                        direction = str(candidate.get('side', '')).lower()
+                        if alert.smc_event == 'LIQUIDITY_SWEEP':
+                            direction = 'bearish' if 'buy-side' in direction else 'bullish'
+                        if alert.smc_bias != 'ANY' and direction != alert.smc_bias.lower():
+                            continue
+                        matching.append((event_time, candidate, direction))
+
+                    if not matching:
+                        results.append({
+                            'id': alert.id,
+                            'triggered': False,
+                            'status': 'NO_NEW_EVENT',
+                            'symbol': alert.symbol,
+                            'alert_type': alert.alert_type,
+                            'smc_event': alert.smc_event,
+                            'detail': 'No matching provider-timestamped SMC event has occurred since this alert was created.',
+                        })
+                        continue
+
+                    _, smc_event_payload, direction = max(matching, key=lambda item: item[0])
+                    if 'level' in smc_event_payload:
+                        value = float(smc_event_payload['level'])
+                    elif 'low' in smc_event_payload and 'high' in smc_event_payload:
+                        value = (float(smc_event_payload['low']) + float(smc_event_payload['high'])) / 2
+                    else:
+                        raise MarketDataError('The matched SMC event has no usable price level.')
+                    triggered = True
+
                 else:
                     if alert.provider not in chain_cache:
                         chain_cache[alert.provider] = get_option_chain(alert.provider)
@@ -601,7 +684,10 @@ class SmartAlertCheckView(APIView):
                     if alert.alert_type == SmartAlert.PCR:
                         value = option_analytics(chain).get('pcr')
                     else:
-                        row = next((item for item in chain['chain'] if alert.strike is not None and float(item['strike']) == float(alert.strike)), None)
+                        row = next((
+                            item for item in chain['chain']
+                            if alert.strike is not None and float(item['strike']) == float(alert.strike)
+                        ), None)
                         if not row:
                             raise MarketDataError('Selected strike is not present in the current option chain.')
                         leg = row['call' if alert.option_type == 'CE' else 'put']
@@ -611,15 +697,34 @@ class SmartAlertCheckView(APIView):
                             SmartAlert.IV: 'iv',
                         }[alert.alert_type]
                         value = leg.get(field)
-                if value is None:
-                    raise MarketDataError('The selected data field is unavailable from the provider.')
-                triggered = float(value) >= float(alert.threshold) if alert.operator == SmartAlert.ABOVE else float(value) <= float(alert.threshold)
+                    if value is None:
+                        raise MarketDataError('The selected data field is unavailable from the provider.')
+                    value = float(value)
+                    triggered = (
+                        value >= float(alert.threshold)
+                        if alert.operator == SmartAlert.ABOVE
+                        else value <= float(alert.threshold)
+                    )
+
                 alert.last_value = Decimal(str(value))
                 if triggered:
                     alert.is_active = False
                     alert.triggered_at = timezone.now()
                 alert.save(update_fields=['last_value', 'is_active', 'triggered_at'])
+
                 if triggered:
+                    event_payload = {
+                        'operator': alert.operator,
+                        'option_type': alert.option_type,
+                        'strike': str(alert.strike) if alert.strike is not None else None,
+                    }
+                    if smc_event_payload is not None:
+                        event_payload.update({
+                            'smc_event': alert.smc_event,
+                            'smc_bias': alert.smc_bias,
+                            'interval': alert.interval,
+                            'event': smc_event_payload,
+                        })
                     SmartAlertEvent.objects.create(
                         user=request.user,
                         alert=alert,
@@ -628,9 +733,10 @@ class SmartAlertCheckView(APIView):
                         provider=alert.provider,
                         value=Decimal(str(value)),
                         threshold=alert.threshold,
-                        payload={'operator': alert.operator, 'option_type': alert.option_type, 'strike': str(alert.strike) if alert.strike is not None else None},
+                        payload=event_payload,
                         email_status='PENDING' if alert.email_on_trigger else 'NOT_REQUESTED',
                     )
+
                 results.append({
                     'id': alert.id,
                     'triggered': triggered,
@@ -638,10 +744,17 @@ class SmartAlertCheckView(APIView):
                     'threshold': float(alert.threshold),
                     'symbol': alert.symbol,
                     'alert_type': alert.alert_type,
+                    'smc_event': alert.smc_event or None,
+                    'event': smc_event_payload,
                     'triggered_at': alert.triggered_at,
                 })
-            except (MarketDataError, ValueError, TypeError) as exc:
-                results.append({'id': alert.id, 'triggered': False, 'status': 'UNAVAILABLE', 'detail': str(exc)})
+            except (MarketDataError, ValueError, TypeError, KeyError) as exc:
+                results.append({
+                    'id': alert.id,
+                    'triggered': False,
+                    'status': 'UNAVAILABLE',
+                    'detail': str(exc),
+                })
         return Response({'checked': len(results), 'results': results})
 
 
