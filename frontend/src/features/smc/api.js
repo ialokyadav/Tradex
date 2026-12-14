@@ -26,3 +26,8 @@ export function scanSMC({ provider, interval = '15min', symbols = [], limit = 40
 export function backtestSMC(symbol, { provider, interval = '15min', outputsize = 300, reward_risk = 2, max_hold = 30, signal } = {}) {
   return request('/api/smc/backtest/' + encodeURIComponent(symbol) + '/?' + query({ provider, interval, outputsize, reward_risk, max_hold }), signal);
 }
+
+
+export function getSMCMultiTimeframe(symbol, { provider, intervals = ['5min', '15min', '1h', '4h'], outputsize = 180, signal } = {}) {
+  return request('/api/smc/multi-timeframe/' + encodeURIComponent(symbol) + '/?' + query({ provider, intervals: intervals.join(','), outputsize }), signal);
+}
