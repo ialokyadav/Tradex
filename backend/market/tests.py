@@ -57,3 +57,11 @@ class YahooRetryAndCircuitBreakerTests(SimpleTestCase):
 
         self.assertEqual(provider._failure_count, 0)
         self.assertEqual(provider._circuit_open_until, 0)
+
+
+    def test_half_open_circuit_allows_only_one_recovery_probe(self):
+        provider = YahooFinanceProvider()
+        provider._circuit_open_until = 1.0
+        provider._circuit_probe_in_flight = True
+        with self.assertRaisesMessage(MarketDataError, 'recovery probe is already running'):
+            provider._history('SBIN.NS')
