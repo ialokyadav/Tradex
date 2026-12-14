@@ -125,7 +125,7 @@ class UpstoxMarketDataProvider:
         except ValueError as exc:
             raise MarketDataError('Upstox returned an invalid margin response.') from exc
 
-        if payload.get('status') != 'success' or not isinstance(payload.get('data'), dict):
+        if not isinstance(payload, dict) or payload.get('status') != 'success' or not isinstance(payload.get('data'), dict):
             raise MarketDataError('Upstox did not return a valid margin estimate.')
         return payload['data']
 
