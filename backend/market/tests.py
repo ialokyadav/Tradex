@@ -259,3 +259,53 @@ class YahooFinanceProviderTests(SimpleTestCase):
         self.assertEqual(response.status_code, 501)
         self.assertFalse(response.data['supported'])
         self.assertIn('does not provide', response.data['detail'])
+
+
+from unittest.mock import Mock
+
+
+class MarketBreadthAndDiagnosticsTests(SimpleTestCase):
+    def setUp(self):
+        self.provider = Mock()
+        self.provider.name = 'upstox'
+        self.provider.candles.return_value = [
+            {'time': '2026-12-14T10:15:00+05:30', 'close': 25010},
+        ]
+        self.provider.overview.return_value = {
+            'source': 'upstox',
+            'updated_at': '2026-12-14T10:15:00+05:30',
+            'stocks': [
+                {'symbol': 'A', 'sector': 'IT', 'change': 2.0},
+                {'symbol': 'B', 'sector': 'IT', 'change': -1.0},
+                {'symbol': 'C', 'sector': 'Banks', 'change': 0.0},
+            ],
+        }
+
+    @patch('market.views.get_provider')
+    def test_provider_health_reports_provider_timestamp_and_capabilities(self, get_provider_mock):
+        get_provider_mock.return_value = self.provider
+        response = APIClient().get('/api/market/provider-health/?provider=upstox')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['status'], 'CONNECTED')
+        self.assertEqual(response.data['last_candle_at'], '2026-12-14T10:15:00+05:30')
+        self.assertFalse(response.data['capabilities']['order_execution'])
+
+    @patch('market.views.get_provider')
+    def test_market_breadth_is_limited_to_returned_universe(self, get_provider_mock):
+        get_provider_mock.return_value = self.provider
+        response = APIClient().get('/api/market/breadth/?provider=upstox')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['universe_size'], 3)
+        self.assertEqual(response.data['advancers'], 1)
+        self.assertEqual(response.data['decliners'], 1)
+        self.assertEqual(response.data['unchanged'], 1)
+
+    @patch('market.views.get_provider')
+    def test_sector_heatmap_computes_constituent_breadth(self, get_provider_mock):
+        get_provider_mock.return_value = self.provider
+        response = APIClient().get('/api/market/sector-heatmap/?provider=upstox')
+        self.assertEqual(response.status_code, 200)
+        it = next(item for item in response.data['sectors'] if item['sector'] == 'IT')
+        self.assertEqual(it['constituent_count'], 2)
+        self.assertEqual(it['advancers'], 1)
+        self.assertEqual(it['decliners'], 1)
