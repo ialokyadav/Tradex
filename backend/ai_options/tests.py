@@ -46,3 +46,111 @@ class SmartAlertTests(TestCase):
         other=get_user_model().objects.create_user(username='other',password='test-password-123')
         client=APIClient(); client.force_authenticate(user=other)
         self.assertEqual(client.get('/api/options/alerts/').data,[])
+
+
+from datetime import date, timedelta
+from .analytics import STRATEGY_PRESETS, calculate_option_charges
+from .data import _annualized_atm_iv
+from .expiry import expiry_analytics
+from .models import OptionChainSnapshot
+
+
+class OptionsHistoryAndAdvancedToolsTests(TestCase):
+    def _chain(self, iv=15):
+        expiry = (date.today() + timedelta(days=14)).isoformat()
+        return {
+            'underlying': 'NIFTY',
+            'spot': 25000,
+            'expiry': expiry,
+            'source': 'upstox',
+            'chain': [{
+                'strike': 25000,
+                'call': {'iv': iv, 'ltp': 120, 'oi': 100},
+                'put': {'iv': iv, 'ltp': 110, 'oi': 120},
+            }],
+        }
+
+    def test_atm_iv_is_normalized_to_annual_decimal(self):
+        self.assertAlmostEqual(_annualized_atm_iv(self._chain(15)), 0.15)
+        self.assertAlmostEqual(_annualized_atm_iv(self._chain(0.2)), 0.2)
+
+    def test_chain_history_endpoint_returns_archived_contract_marks(self):
+        for premium in (100, 105):
+            OptionChainSnapshot.objects.create(
+                provider='upstox',
+                underlying='NIFTY',
+                expiry=(date.today() + timedelta(days=14)).isoformat(),
+                spot='25000',
+                atm_iv='0.15',
+                chain=[{
+                    'strike': 25000,
+                    'call': {'ltp': premium, 'iv': 15, 'oi': 100},
+                    'put': {'ltp': 110, 'iv': 15, 'oi': 120},
+                }],
+            )
+        response = APIClient().get(
+            '/api/options/history/?provider=upstox&strike=25000&option_type=CE'
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['kind'], 'CONTRACT_HISTORY')
+        self.assertEqual([point['premium'] for point in response.data['points']], [100, 105])
+
+    def test_iv_rank_and_percentile_use_archived_history(self):
+        chain = self._chain(15)
+        result = expiry_analytics(chain, [], [0.10, 0.20])
+        self.assertEqual(result['iv_rank'], 50)
+        self.assertEqual(result['iv_percentile'], 50)
+        self.assertEqual(result['iv_history_observations'], 2)
+        self.assertEqual(result['iv_rank_status'], 'CALCULATED_FROM_ARCHIVED_SNAPSHOTS')
+
+    def test_iv_rank_is_not_claimed_without_history(self):
+        result = expiry_analytics(self._chain(15), [], [])
+        self.assertIsNone(result['iv_rank'])
+        self.assertEqual(result['iv_rank_status'], 'INSUFFICIENT_HISTORY')
+
+    def test_strategy_presets_cover_common_defined_and_long_volatility_structures(self):
+        ids = {item['id'] for item in STRATEGY_PRESETS}
+        self.assertIn('iron_condor', ids)
+        self.assertIn('long_straddle', ids)
+        self.assertIn('bull_call_spread', ids)
+
+    def test_charges_use_only_the_user_supplied_schedule(self):
+        result = calculate_option_charges(
+            [
+                {'side': 'BUY', 'premium': 100, 'quantity': 25},
+                {'side': 'SELL', 'premium': 80, 'quantity': 25},
+            ],
+            {
+                'brokerage_per_order': 20,
+                'exchange_transaction_percent': 0.05,
+                'stt_percent': 0.1,
+                'gst_percent': 18,
+                'sebi_per_crore': 10,
+                'stamp_duty_percent': 0.003,
+            },
+        )
+        self.assertEqual(result['buy_premium_turnover'], 2500)
+        self.assertEqual(result['sell_premium_turnover'], 2000)
+        self.assertEqual(result['brokerage'], 40)
+        self.assertGreater(result['total_estimated_charges'], 40)
+
+    def test_charge_calculator_rejects_negative_rates(self):
+        with self.assertRaises(ValueError):
+            calculate_option_charges(
+                [{'side': 'BUY', 'premium': 100, 'quantity': 1}],
+                {'stt_percent': -0.1},
+            )
+
+    def test_greeks_surface_endpoint_is_bounded_and_returns_scenario_matrix(self):
+        response = APIClient().get(
+            '/api/options/greeks/surface/?spot=25000&strike=25000&days=7&iv=0.2&type=CE&points=3'
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(len(response.data['spot_scenarios']), 3)
+        self.assertEqual(len(response.data['surface']), 3)
+        self.assertEqual(len(response.data['surface'][0]['values']), 3)
+
+    def test_strategy_presets_endpoint_is_public_and_read_only(self):
+        response = APIClient().get('/api/options/strategy/presets/')
+        self.assertEqual(response.status_code, 200)
+        self.assertGreaterEqual(len(response.data['presets']), 8)
