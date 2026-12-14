@@ -599,3 +599,69 @@ class StrategyRiskProfileAPITests(SimpleTestCase):
         self.assertEqual(response.data['risk_profile']['breakeven_points'], [106.0])
         self.assertEqual(response.data['risk_profile']['maximum_profit'], 14)
         self.assertEqual(len(response.data['scenarios']), 4)
+
+
+class PortfolioStressTests(TestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(
+            username='stress-trader',
+            password='test-password-123',
+        )
+        self.client = APIClient()
+        self.client.force_authenticate(user=self.user)
+
+    def _position(self, mark=None):
+        model_mark = black_scholes_greeks(25000, 25000, 30, 0.07, 0.2, 'CE')['theoretical_price']
+        return {
+            'spot': 25000,
+            'strike': 25000,
+            'days': 30,
+            'iv': 0.2,
+            'rate': 0.07,
+            'type': 'CE',
+            'side': 'BUY',
+            'quantity': 1,
+            'contract_multiplier': 25,
+            'mark_premium': model_mark if mark is None else mark,
+        }
+
+    def test_base_scenario_revalues_against_user_mark(self):
+        response = self.client.post('/api/options/portfolio/stress/', {
+            'positions': [self._position()],
+            'spot_shocks': [0],
+            'iv_shocks': [0],
+            'time_decay_days': [0],
+        }, format='json')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['scenario_count'], 1)
+        self.assertAlmostEqual(response.data['scenarios'][0]['portfolio_pnl'], 0, places=2)
+
+    def test_stress_grid_reports_best_and_worst_tested_scenario(self):
+        response = self.client.post('/api/options/portfolio/stress/', {
+            'positions': [self._position()],
+            'spot_shocks': [-0.05, 0.05],
+            'iv_shocks': [-0.05, 0.05],
+            'time_decay_days': [0, 5],
+        }, format='json')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['scenario_count'], 8)
+        self.assertLessEqual(
+            response.data['worst_tested_scenario']['portfolio_pnl'],
+            response.data['best_tested_scenario']['portfolio_pnl'],
+        )
+
+    def test_stress_requires_current_mark_premium(self):
+        position = self._position()
+        position.pop('mark_premium')
+        response = self.client.post('/api/options/portfolio/stress/', {
+            'positions': [position],
+        }, format='json')
+        self.assertEqual(response.status_code, 400)
+        self.assertIn('mark_premium', response.data['detail'])
+
+    def test_stress_endpoint_requires_authentication(self):
+        self.client.force_authenticate(user=None)
+        response = self.client.post('/api/options/portfolio/stress/', {
+            'positions': [self._position()],
+        }, format='json')
+        self.assertEqual(response.status_code, 401)
