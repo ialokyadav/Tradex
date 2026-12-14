@@ -22,6 +22,8 @@ TradeX is a personal market-analysis workspace for Indian equities. It combines 
 - The SMC engine consumes the currently selected Upstox or Yahoo Finance provider through the shared market-data service; it does not create a second broker connection or fabricate fallback candles.
 - Upstox bid/ask depth snapshots; Yahoo Finance does not provide an equivalent order-book feed through this adapter.
 
+For personal local operation, backup/restore and security guidance, see [Private Workstation Operations](docs/LOCAL_PRIVATE_WORKSTATION.md).
+
 ## Run locally
 
 Prerequisites: Node.js 20+ and Python 3.10+.
