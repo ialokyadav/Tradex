@@ -36,8 +36,9 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
   const [journalData, setJournalData] = useState(null);
   const [journalForm, setJournalForm] = useState({ expiry: '', strike: '', option_type: 'CE', side: 'BUY', quantity: '1', entry_premium: '', charges: '0', setup: '', entry_notes: '' });
   const [exitPremiums, setExitPremiums] = useState({});
-  const [portfolioPositions, setPortfolioPositions] = useState([{ spot: '', strike: '', days: '', iv: '', type: 'CE', side: 'BUY', quantity: '1', contract_multiplier: '1' }]);
+  const [portfolioPositions, setPortfolioPositions] = useState([{ spot: '', strike: '', days: '', iv: '', mark_premium: '', type: 'CE', side: 'BUY', quantity: '1', contract_multiplier: '1' }]);
   const [portfolioResult, setPortfolioResult] = useState(null);
+  const [portfolioStress, setPortfolioStress] = useState(null);
   const [alertResults, setAlertResults] = useState([]);
   const [alertForm, setAlertForm] = useState({ alert_type: 'PRICE', operator: 'ABOVE', threshold: '', symbol: 'NIFTY', option_type: 'CE', strike: '' });
   const [riskForm, setRiskForm] = useState({ side: 'BUY', capital: '100000', risk_percent: '1', entry: '100', stop_loss: '75', lot_size: '25', daily_pnl: '0', max_daily_loss: '3000' });
@@ -168,6 +169,28 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
       const data = await response.json();
       if (!response.ok) throw new Error(data.detail || 'Portfolio Greeks calculation failed.');
       setPortfolioResult(data);
+    } catch (err) { setError(err.message); }
+  }
+
+  async function calculatePortfolioStress() {
+    const token = localStorage.getItem('tradex_token');
+    if (!token) { setError('Sign in to run portfolio stress scenarios.'); return; }
+    setPortfolioStress(null); setError('');
+    try {
+      const positions = portfolioPositions.map(item => ({
+        ...item,
+        spot: Number(item.spot), strike: Number(item.strike), days: Number(item.days),
+        iv: Number(item.iv), mark_premium: Number(item.mark_premium),
+        quantity: Number(item.quantity), contract_multiplier: Number(item.contract_multiplier),
+      }));
+      const response = await fetch(`${API}/api/options/portfolio/stress/`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Token ${token}` },
+        body: JSON.stringify({ positions }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Portfolio stress calculation failed.');
+      setPortfolioStress(data);
     } catch (err) { setError(err.message); }
   }
 
@@ -533,14 +556,28 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
         <label>Strike <input type="number" value={position.strike} onChange={e=>setPortfolioPositions(portfolioPositions.map((item,i)=>i===index?{...item,strike:e.target.value}:item))}/></label>
         <label>Days <input type="number" value={position.days} onChange={e=>setPortfolioPositions(portfolioPositions.map((item,i)=>i===index?{...item,days:e.target.value}:item))}/></label>
         <label>IV (decimal) <input type="number" step="any" value={position.iv} onChange={e=>setPortfolioPositions(portfolioPositions.map((item,i)=>i===index?{...item,iv:e.target.value}:item))}/></label>
+        <label>Current mark premium <input type="number" step="any" value={position.mark_premium} onChange={e=>setPortfolioPositions(portfolioPositions.map((item,i)=>i===index?{...item,mark_premium:e.target.value}:item))}/></label>
         <label>Type <select value={position.type} onChange={e=>setPortfolioPositions(portfolioPositions.map((item,i)=>i===index?{...item,type:e.target.value}:item))}><option>CE</option><option>PE</option></select></label>
         <label>Side <select value={position.side} onChange={e=>setPortfolioPositions(portfolioPositions.map((item,i)=>i===index?{...item,side:e.target.value}:item))}><option>BUY</option><option>SELL</option></select></label>
         <label>Qty <input type="number" min="1" value={position.quantity} onChange={e=>setPortfolioPositions(portfolioPositions.map((item,i)=>i===index?{...item,quantity:e.target.value}:item))}/></label>
         <label>Contract multiplier <input type="number" min="1" value={position.contract_multiplier} onChange={e=>setPortfolioPositions(portfolioPositions.map((item,i)=>i===index?{...item,contract_multiplier:e.target.value}:item))}/></label>
         {portfolioPositions.length>1 && <button onClick={()=>setPortfolioPositions(portfolioPositions.filter((_,i)=>i!==index))}>Remove</button>}
       </div>)}
-      <div className="options-toolbar"><button onClick={()=>setPortfolioPositions([...portfolioPositions,{spot:'',strike:'',days:'',iv:'',type:'CE',side:'BUY',quantity:'1',contract_multiplier:'1'}])} disabled={portfolioPositions.length>=50}>Add position</button><button onClick={calculatePortfolioGreeks}>Aggregate portfolio Greeks</button></div>
+      <div className="options-toolbar"><button onClick={()=>setPortfolioPositions([...portfolioPositions,{spot:'',strike:'',days:'',iv:'',mark_premium:'',type:'CE',side:'BUY',quantity:'1',contract_multiplier:'1'}])} disabled={portfolioPositions.length>=50}>Add position</button><button onClick={calculatePortfolioGreeks}>Aggregate portfolio Greeks</button><button onClick={calculatePortfolioStress}>Run portfolio stress tests</button></div>
       {portfolioResult && <><div className="options-kpis"><div><small>NET DELTA</small><b>{fmt(portfolioResult.portfolio_greeks.delta)}</b></div><div><small>NET GAMMA</small><b>{fmt(portfolioResult.portfolio_greeks.gamma)}</b></div><div><small>NET THETA / DAY</small><b>{fmt(portfolioResult.portfolio_greeks.theta_per_day)}</b></div><div><small>NET VEGA / 1% IV</small><b>{fmt(portfolioResult.portfolio_greeks.vega_per_1pct_iv)}</b></div></div><p className="options-footnote">{portfolioResult.disclaimer}</p></>}
+
+      {portfolioStress && <>
+        <div className="options-kpis">
+          <div><small>WORST TESTED P&L</small><b className={portfolioStress.worst_tested_scenario.portfolio_pnl>=0?'positive':'negative'}>{money(portfolioStress.worst_tested_scenario.portfolio_pnl)}</b></div>
+          <div><small>BEST TESTED P&L</small><b className={portfolioStress.best_tested_scenario.portfolio_pnl>=0?'positive':'negative'}>{money(portfolioStress.best_tested_scenario.portfolio_pnl)}</b></div>
+          <div><small>SCENARIOS</small><b>{portfolioStress.scenario_count}</b></div>
+        </div>
+        <div className="options-table-wrap options-stress-table"><table className="options-table"><thead><tr><th>SPOT MOVE</th><th>IV MOVE</th><th>TIME DECAY</th><th>PORTFOLIO P&L</th></tr></thead><tbody>
+          {portfolioStress.scenarios.map((item,index)=><tr key={index}><td>{item.spot_shock_percent>0?'+':''}{fmt(item.spot_shock_percent)}%</td><td>{item.iv_shock_points>0?'+':''}{fmt(item.iv_shock_points)} pts</td><td>{fmt(item.time_decay_days)} days</td><td className={item.portfolio_pnl>=0?'positive':'negative'}>{money(item.portfolio_pnl)}</td></tr>)}
+        </tbody></table></div>
+        <p className="options-footnote">{portfolioStress.method} {portfolioStress.assumptions} {portfolioStress.disclaimer}</p>
+      </>}
+
     </>}
 
     {tab === 'risk' && <>
