@@ -67,6 +67,12 @@ export default function SmartMoneyScanner({ provider, stocks = [], onOpenChart }
   const [reviewInvalidation, setReviewInvalidation] = useState('');
   const [reviewTags, setReviewTags] = useState('');
   const [reviewTrackingHorizon, setReviewTrackingHorizon] = useState('8');
+  const [reviewAnnotations, setReviewAnnotations] = useState([]);
+  const [reviewAnnotationKind, setReviewAnnotationKind] = useState('ENTRY');
+  const [reviewAnnotationPrice, setReviewAnnotationPrice] = useState('');
+  const [reviewAnnotationLabel, setReviewAnnotationLabel] = useState('');
+  const [reviewAnnotationNote, setReviewAnnotationNote] = useState('');
+
   const [reviewDrafts, setReviewDrafts] = useState({});
 
 
@@ -171,6 +177,35 @@ export default function SmartMoneyScanner({ provider, stocks = [], onOpenChart }
     }
   }
 
+  function addReviewAnnotation() {
+    const price = Number(reviewAnnotationPrice);
+    if (!Number.isFinite(price) || price <= 0) {
+      setReviewError('Enter a positive price for the annotation.');
+      return;
+    }
+    if (reviewAnnotations.length >= 20) {
+      setReviewError('A review can contain at most 20 price annotations.');
+      return;
+    }
+    const kind = reviewAnnotationKind;
+    const label = reviewAnnotationLabel.trim() || kind.replaceAll('_', ' ');
+    const note = reviewAnnotationNote.trim();
+    if (label.length > 32 || note.length > 120) {
+      setReviewError('Annotation label is limited to 32 characters and note to 120.');
+      return;
+    }
+    setReviewAnnotations(current => [...current, {
+      kind,
+      price: Number(price.toFixed(4)),
+      label,
+      note,
+    }]);
+    setReviewAnnotationPrice('');
+    setReviewAnnotationLabel('');
+    setReviewAnnotationNote('');
+    setReviewError('');
+  }
+
   async function saveCurrentReview() {
     const token = localStorage.getItem('tradex_token');
     if (!token) { setReviewError('Sign in to save a personal SMC review.'); return; }
@@ -186,10 +221,12 @@ export default function SmartMoneyScanner({ provider, stocks = [], onOpenChart }
         invalidation_condition: reviewInvalidation,
         tags: reviewTags.split(',').map(value => value.trim()).filter(Boolean),
         tracking_horizon_bars: Number(reviewTrackingHorizon),
+        annotations: reviewAnnotations,
       }, token);
       setReviewThesis('');
       setReviewInvalidation('');
       setReviewTags('');
+      setReviewAnnotations([]);
       await loadReviewJournal();
     } catch (err) {
       setReviewError(err.message);
@@ -511,6 +548,17 @@ export default function SmartMoneyScanner({ provider, stocks = [], onOpenChart }
         <label>Trade thesis / context<textarea rows="3" maxLength="5000" value={reviewThesis} onChange={event=>setReviewThesis(event.target.value)} placeholder="Why does this setup matter? What confluence supports it?"/></label>
         <label>Invalidation condition<textarea rows="2" maxLength="2000" value={reviewInvalidation} onChange={event=>setReviewInvalidation(event.target.value)} placeholder="What price action or structure would invalidate the idea?"/></label>
         <label>Follow-through horizon<select className="select-dark" value={reviewTrackingHorizon} onChange={event=>setReviewTrackingHorizon(event.target.value)}><option value="2">2 candles</option><option value="4">4 candles</option><option value="8">8 candles</option><option value="12">12 candles</option><option value="20">20 candles</option><option value="30">30 candles</option><option value="50">50 candles</option></select></label>
+        <div className="smc-review-annotation-builder">
+          <b>Price annotations (optional)</b>
+          <div className="smc-review-annotation-inputs">
+            <label>Type<select className="select-dark" value={reviewAnnotationKind} onChange={event=>setReviewAnnotationKind(event.target.value)}><option value="ENTRY">Entry</option><option value="INVALIDATION">Invalidation</option><option value="SUPPORT">Support</option><option value="RESISTANCE">Resistance</option><option value="TARGET">Target</option><option value="NOTE">Note level</option></select></label>
+            <label>Price<input type="number" min="0.01" step="any" value={reviewAnnotationPrice} onChange={event=>setReviewAnnotationPrice(event.target.value)} placeholder="e.g. 25150"/></label>
+            <label>Label<input value={reviewAnnotationLabel} onChange={event=>setReviewAnnotationLabel(event.target.value)} maxLength="32" placeholder="Optional"/></label>
+            <label>Note<input value={reviewAnnotationNote} onChange={event=>setReviewAnnotationNote(event.target.value)} maxLength="120" placeholder="Optional note"/></label>
+            <button type="button" className="control-btn" onClick={addReviewAnnotation} disabled={reviewAnnotations.length >= 20}>Add level</button>
+          </div>
+          {reviewAnnotations.length > 0 && <div className="smc-review-tags">{reviewAnnotations.map((item,index)=><button type="button" key={index} onClick={()=>setReviewAnnotations(current=>current.filter((_,i)=>i!==index))}>{item.kind} · {money(item.price)} ×</button>)}</div>}
+        </div>
         <label>Tags (comma-separated)<input value={reviewTags} onChange={event=>setReviewTags(event.target.value)} placeholder="BOS, demand, opening-range"/></label>
         <button className="refresh-btn" onClick={saveCurrentReview} disabled={reviewSaving || !analysis}>{reviewSaving ? 'Saving…' : 'Save analysis to review journal'}</button>
       </div>
@@ -540,6 +588,11 @@ export default function SmartMoneyScanner({ provider, stocks = [], onOpenChart }
               <span>Sweeps {snapshot.liquidity_sweeps?.length || 0}</span>
             </div>
             {item.tags?.length > 0 && <div className="smc-review-tags">{item.tags.map(tag=><span key={tag}>{tag}</span>)}</div>}
+            {item.annotations?.length > 0 && <div className="smc-review-annotations">
+              {item.annotations.map((annotation,index)=><span key={index} className={'smc-annotation-' + annotation.kind.toLowerCase()}>
+                <b>{annotation.kind}</b> · {money(annotation.price)} {annotation.label !== annotation.kind ? '· ' + annotation.label : ''}{annotation.note ? ' · ' + annotation.note : ''}
+              </span>)}
+            </div>}
             <div className="smc-review-edit">
               <label>Status<select className="select-dark" value={draft.status} onChange={event=>setReviewDrafts(current=>({...current,[item.id]:{...draft,status:event.target.value}}))}><option value="OPEN">Open</option><option value="REVIEWED">Reviewed</option><option value="ARCHIVED">Archived</option></select></label>
               <label>Outcome<select className="select-dark" value={draft.outcome} onChange={event=>setReviewDrafts(current=>({...current,[item.id]:{...draft,outcome:event.target.value}}))}><option value="PENDING">Not reviewed</option><option value="WORKED">Worked as expected</option><option value="FAILED">Invalidated / failed</option><option value="UNCLEAR">Unclear</option><option value="NOT_TAKEN">Not traded</option></select></label>
