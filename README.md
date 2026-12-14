@@ -16,8 +16,9 @@ TradeX is an original dark-mode trading analytics starter inspired by the *produ
 ### Backend (`backend/`)
 - Django + Django REST Framework API.
 - Token registration/login/logout.
-- Public market overview, stock list, candle and heuristic order-block endpoints.
-- Upstox market quotes/candles and an exchange-published institutional activity view.
+- Public market overview, stock list, candle, order-block and market-structure endpoints.
+- Upstox V3 quotes/candles plus bid/ask depth snapshots and exchange-published institutional activity.
+- Smart-money price-action overlays: candidate order blocks, BOS/CHoCH, fair-value gaps and liquidity sweeps.
 - Authenticated watchlist and trading-journal endpoints backed by SQLite by default.
 - Upstox market data by default; demo and Twelve Data providers are also available.
 
@@ -62,14 +63,14 @@ Vite proxies `/api` requests to the Django server. If the backend is not running
 
 ### 3. Configure live market data
 
-Create an Upstox API app and obtain an access token through its OAuth flow. Keep the token private and store it only in the root `.env` file:
+For this personal, read-only market-analysis build, generate an **Analytics Token** in Upstox Developer Apps → Analytics. The official Analytics Token is free, read-only and valid for one year. It supports market quotes, historical data and WebSocket market data without a static IP. It cannot place, modify or cancel orders. Keep it private and store it only in the root `.env` file:
 
 ```dotenv
 MARKET_DATA_PROVIDER=upstox
-UPSTOX_ACCESS_TOKEN=your_upstox_access_token
+UPSTOX_ACCESS_TOKEN=your_upstox_analytics_token
 ```
 
-Upstox access tokens expire at 3:30 AM the following day. Update the token and restart Django when it expires. TradeX uses Upstox for supported stock/index quotes and intraday candles. Sector changes are averages over the tracked stock universe, and strength labels are price-movement heuristics.
+A regular OAuth access token is a separate credential type and normally expires at 3:30 AM the following day. TradeX currently uses Upstox V3 full market quotes and V3 historical candles for supported instruments. Sector changes are averages over the tracked stock universe, and strength labels are price-movement heuristics.
 
 The Institutional flow page uses NSE-published daily FII/DII cash flows, participant-wise F&O open interest, and bulk/block deal disclosures. These are exchange-wide or disclosed daily figures, not a real-time feed of any one institution’s complete portfolio.
 
@@ -93,7 +94,9 @@ Restart Django after changing the provider or token. If Upstox credentials are m
 | GET | `/api/market/institutional/` | Public | NSE FII/DII flows, participant positions, and bulk/block deals |
 | GET | `/api/market/stocks/?side=bullish&q=sbi` | Public | Filtered stock list |
 | GET | `/api/market/candles/SBIN/?interval=15min&outputsize=60` | Public | OHLC candle series |
-| GET | `/api/market/order-blocks/SBIN/` | Public | Candidate zones from a simple heuristic |
+| GET | `/api/market/order-blocks/SBIN/` | Public | Candidate order-block zones |
+| GET | `/api/market/structure/SBIN/` | Public | Order blocks, BOS/CHoCH, FVG and liquidity-sweep candidates |
+| GET | `/api/market/order-flow/SBIN/` | Public | Upstox bid/ask depth snapshot and displayed-depth imbalance |
 | POST | `/api/auth/register/` | Public | Create account; returns token |
 | POST | `/api/auth/login/` | Public | Login; returns token |
 | POST | `/api/auth/logout/` | Token | Revoke current token |
@@ -114,4 +117,4 @@ Pass the token as `Authorization: Token <token>` for authenticated routes.
 
 ## Analytics and risk note
 
-The built-in order-block detector is an educational heuristic: it looks for an opposite-colour candle followed by a two-candle move above a fixed percentage threshold. It does **not** identify actual institutional orders, guarantee future price movement or constitute investment advice. The frontend's sample zones are illustrative. Do not use this starter as a live execution or trade recommendation system without validating the analytics and data pipeline independently.
+The market-structure engine uses OHLC price-action heuristics to propose candidate order blocks, swing breaks, fair-value gaps and liquidity sweeps. The order-flow endpoint summarizes visible bid/ask depth; displayed orders can be changed or cancelled and do not reveal the participant or beneficial owner. These features do **not** identify actual institutional orders, guarantee future price movement or constitute investment advice. The frontend's sample zones are illustrative. Do not use this starter as a live execution or trade recommendation system without validating the analytics and data pipeline independently.
