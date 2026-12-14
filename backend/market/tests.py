@@ -485,3 +485,48 @@ class UpstoxRetryPolicyTests(SimpleTestCase):
         with patch.object(provider.session, 'get', return_value=response):
             with self.assertRaisesMessage(MarketDataError, 'rate limit reached after bounded retries'):
                 provider._request('https://api.upstox.com/test')
+
+
+from datetime import date, datetime
+from zoneinfo import ZoneInfo
+from .calendar import market_calendar, nse_session_status
+
+
+class NSECalendarTests(SimpleTestCase):
+    def test_calendar_contains_official_2026_holidays_only(self):
+        payload = market_calendar(2026, today=date(2026, 12, 15))
+        self.assertEqual(payload['status'], 'AVAILABLE')
+        self.assertEqual(len(payload['holidays']), 15)
+        christmas = next(item for item in payload['holidays'] if item['date'] == '2026-12-25')
+        self.assertEqual(christmas['status'], 'UPCOMING')
+        self.assertIn('EQUITY', christmas['segments'])
+        self.assertIn('F&O', christmas['segments'])
+
+    def test_calendar_does_not_invent_2027_holidays(self):
+        payload = market_calendar(2027, today=date(2026, 12, 15))
+        self.assertEqual(payload['status'], 'NOT_PUBLISHED_IN_THIS_DATASET')
+        self.assertEqual(payload['holidays'], [])
+        self.assertIn(2026, payload['available_years'])
+
+    def test_nse_session_status_respects_weekends_and_holidays(self):
+        weekend = datetime(2026, 12, 19, 11, 0, tzinfo=ZoneInfo('Asia/Kolkata'))
+        self.assertEqual(nse_session_status(weekend)['status'], 'CLOSED')
+        holiday = datetime(2026, 12, 25, 11, 0, tzinfo=ZoneInfo('Asia/Kolkata'))
+        self.assertEqual(nse_session_status(holiday)['status'], 'CLOSED')
+
+    def test_nse_session_status_handles_regular_session_and_special_session(self):
+        regular = datetime(2026, 12, 15, 10, 0, tzinfo=ZoneInfo('Asia/Kolkata'))
+        self.assertEqual(nse_session_status(regular)['status'], 'OPEN')
+        muhurat = datetime(2026, 11, 8, 10, 0, tzinfo=ZoneInfo('Asia/Kolkata'))
+        self.assertEqual(nse_session_status(muhurat)['status'], 'SPECIAL_SESSION')
+
+    def test_calendar_api_returns_available_year_and_unknown_year_explicitly(self):
+        client = APIClient()
+        available = client.get('/api/market/calendar/?year=2026')
+        self.assertEqual(available.status_code, 200)
+        self.assertEqual(available.data['year'], 2026)
+        unknown = client.get('/api/market/calendar/?year=2027')
+        self.assertEqual(unknown.status_code, 404)
+        self.assertEqual(unknown.data['status'], 'NOT_PUBLISHED_IN_THIS_DATASET')
+        invalid = client.get('/api/market/calendar/?year=not-a-year')
+        self.assertEqual(invalid.status_code, 400)
