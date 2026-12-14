@@ -1,10 +1,11 @@
 from rest_framework import status
-from rest_framework.permissions import AllowAny
+from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from market.services import MarketDataError
-from .services import analyze_multi_timeframe, analyze_symbol, backtest_symbol, scan_market
+from .models import SavedSMCScan
+from .services import ALLOWED_INTERVALS, analyze_multi_timeframe, analyze_symbol, backtest_symbol, scan_market
 
 
 class SMCAnalyzeView(APIView):
@@ -92,3 +93,99 @@ class SMCMultiTimeframeView(APIView):
             return Response(payload)
         except (MarketDataError, ValueError, TypeError) as exc:
             return Response({"detail": str(exc)}, status=status.HTTP_502_BAD_GATEWAY)
+
+
+class SavedSMCScanListCreateView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        scans = SavedSMCScan.objects.filter(user=request.user)
+        return Response([{
+            'id': scan.id,
+            'name': scan.name,
+            'provider': scan.provider,
+            'interval': scan.interval,
+            'symbols': scan.symbols,
+            'filters': scan.filters,
+            'weights': scan.weights,
+            'updated_at': scan.updated_at,
+        } for scan in scans])
+
+    def post(self, request):
+        data = request.data
+        name = str(data.get('name', '')).strip()
+        provider = str(data.get('provider', '')).lower()
+        interval = str(data.get('interval', '15min'))
+        symbols = data.get('symbols') or []
+        filters = data.get('filters') or {}
+        weights = data.get('weights') or {}
+        if not name or len(name) > 80:
+            return Response({'detail': 'Scan name is required and must be at most 80 characters.'}, status=status.HTTP_400_BAD_REQUEST)
+        if provider not in ('upstox', 'yahoo') or interval not in ALLOWED_INTERVALS:
+            return Response({'detail': 'Choose a supported provider and timeframe.'}, status=status.HTTP_400_BAD_REQUEST)
+        if isinstance(symbols, str):
+            symbols = [value.strip().upper() for value in symbols.split(',') if value.strip()]
+        if not isinstance(symbols, list) or len(symbols) > 50:
+            return Response({'detail': 'symbols must be a list of at most 50 symbols.'}, status=status.HTTP_400_BAD_REQUEST)
+        symbols = [str(value).strip().upper() for value in symbols if str(value).strip()]
+        if any(len(value) > 24 for value in symbols):
+            return Response({'detail': 'Each symbol must be at most 24 characters.'}, status=status.HTTP_400_BAD_REQUEST)
+        if not isinstance(filters, dict) or not isinstance(weights, dict):
+            return Response({'detail': 'filters and weights must be objects.'}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            min_score = float(filters.get('min_score', 0))
+            min_volume = filters.get('min_relative_volume')
+            min_volume = float(min_volume) if min_volume not in (None, '') else None
+            normalized_weights = {
+                'structure': float(weights.get('structure', 35)),
+                'momentum': float(weights.get('momentum', 25)),
+                'volume': float(weights.get('volume', 20)),
+                'indicator_alignment': float(weights.get('indicator_alignment', 20)),
+            }
+            bias = str(filters.get('bias', 'any')).lower()
+            if bias not in ('any', 'bullish', 'bearish', 'neutral') or not 0 <= min_score <= 100:
+                raise ValueError
+            if min_volume is not None and min_volume < 0:
+                raise ValueError
+            if any(value < 0 for value in normalized_weights.values()) or sum(normalized_weights.values()) <= 0:
+                raise ValueError
+        except (TypeError, ValueError):
+            return Response({'detail': 'Invalid scan filters or non-negative score weights.'}, status=status.HTTP_400_BAD_REQUEST)
+        normalized_filters = {
+            'bias': bias,
+            'min_score': min_score,
+            'min_relative_volume': min_volume,
+            'require_fresh_ob': bool(filters.get('require_fresh_ob', False)),
+        }
+        scan, created = SavedSMCScan.objects.update_or_create(
+            user=request.user,
+            name=name,
+            defaults={
+                'provider': provider,
+                'interval': interval,
+                'symbols': symbols,
+                'filters': normalized_filters,
+                'weights': normalized_weights,
+            },
+        )
+        return Response({
+            'id': scan.id,
+            'name': scan.name,
+            'provider': scan.provider,
+            'interval': scan.interval,
+            'symbols': scan.symbols,
+            'filters': scan.filters,
+            'weights': scan.weights,
+            'created': created,
+            'detail': 'Saved scanner configuration.',
+        }, status=status.HTTP_201_CREATED if created else status.HTTP_200_OK)
+
+
+class SavedSMCScanDeleteView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def delete(self, request, scan_id):
+        deleted, _ = SavedSMCScan.objects.filter(user=request.user, id=scan_id).delete()
+        if not deleted:
+            return Response({'detail': 'Saved scan not found.'}, status=status.HTTP_404_NOT_FOUND)
+        return Response(status=status.HTTP_204_NO_CONTENT)
