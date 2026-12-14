@@ -3,6 +3,7 @@ import math
 import re
 from decimal import Decimal, InvalidOperation
 
+from django.db.models import Q
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
@@ -1359,6 +1360,16 @@ def _paper_signal_payload(signal):
         'observed_bars': signal.observed_bars,
         'outcome': signal.outcome,
         'outcome_basis': 'UNDERLYING_DIRECTION_ONLY',
+        'latest_option_bid': float(signal.latest_option_bid) if signal.latest_option_bid is not None else None,
+        'premium_return_percent': float(signal.premium_return_percent) if signal.premium_return_percent is not None else None,
+        'premium_horizon_observations': signal.premium_horizon_observations,
+        'premium_observations': signal.premium_observations,
+        'premium_status': signal.premium_status,
+        'premium_quote_timestamp': signal.premium_quote_timestamp or None,
+        'premium_last_checked_at': signal.premium_last_checked_at,
+        'premium_resolved_at': signal.premium_resolved_at,
+        'premium_last_error': signal.premium_last_error or None,
+        'premium_basis': 'CAPTURED_ENTRY_ASK_VS_LATER_FRESH_EXCHANGE_BID',
         'recommendation': signal.recommendation,
         'created_at': signal.created_at,
         'updated_at': signal.updated_at,
@@ -1382,11 +1393,16 @@ class PaperSignalListCreateView(APIView):
             key: PaperSignal.objects.filter(user=request.user, outcome=key).count()
             for key, _ in PaperSignal.OUTCOMES
         }
+        premium_counts = {
+            key: PaperSignal.objects.filter(user=request.user, premium_status=key).count()
+            for key in ('PENDING', 'POSITIVE', 'NEGATIVE', 'FLAT', 'UNAVAILABLE')
+        }
         return Response({
             'count': len(rows),
             'results': [_paper_signal_payload(item) for item in rows],
             'outcome_counts': counts,
-            'scope_note': 'Signal quality is scored only against subsequent NIFTY underlying direction. No option exit price or realized P&L is inferred.',
+            'premium_counts': premium_counts,
+            'scope_note': 'Underlying direction and option-premium mark changes are tracked separately. Premium change compares the captured entry ask with later fresh V3 exchange bid snapshots; it is not a fill, net P&L or realized return.',
         })
 
     def post(self, request):
@@ -1444,12 +1460,14 @@ class PaperSignalListCreateView(APIView):
             horizon_bars=horizon,
             baseline_candle_time=baseline_time,
             last_candle_time=baseline_time,
+            premium_horizon_observations=horizon,
+            premium_status='PENDING' if option.get('instrument_key') and recommendation.get('entry') else 'UNAVAILABLE',
             recommendation=recommendation,
         )
         return Response({
             'recorded': True,
             'result': _paper_signal_payload(item),
-            'detail': 'Paper signal saved. Its outcome will be measured against NIFTY spot movement after the configured number of new candles.',
+            'detail': 'Paper signal saved. Underlying outcome uses new NIFTY candles; premium outcome uses distinct fresh exchange bid snapshots after the saved entry ask.',
         }, status=status.HTTP_201_CREATED)
 
 
@@ -1457,7 +1475,7 @@ class PaperSignalEvaluateView(APIView):
     permission_classes = [IsAuthenticated]
 
     def post(self, request):
-        pending = PaperSignal.objects.filter(user=request.user, outcome='PENDING').order_by('created_at')[:100]
+        pending = PaperSignal.objects.filter(user=request.user).filter(Q(outcome='PENDING') | Q(premium_status='PENDING')).order_by('created_at')[:100]
         results = []
         for signal in pending:
             try:
@@ -1467,5 +1485,5 @@ class PaperSignalEvaluateView(APIView):
         return Response({
             'results': results,
             'count': len(results),
-            'detail': 'Only new completed underlying candles are counted. Outcomes are directional research metrics, not option P&L.',
+            'detail': 'Only new completed underlying candles and distinct post-signal fresh option quote snapshots are counted. Premium marks are not fills or realized net P&L.',
         })
