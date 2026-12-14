@@ -2,6 +2,7 @@ from django.test import SimpleTestCase, TestCase
 from django.contrib.auth import get_user_model
 from rest_framework.test import APIClient
 from math import isfinite
+from decimal import Decimal
 from django.core.cache import cache
 from unittest.mock import patch
 
