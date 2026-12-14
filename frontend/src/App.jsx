@@ -50,6 +50,63 @@ function ZoneCard({ stock }) {
   </div>;
 }
 
+function SmartMoneyPanel({ stock }) {
+  const [analysis, setAnalysis] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    setError('');
+    fetch(API + "/api/market/structure/" + encodeURIComponent(stock.symbol) + "/?interval=15min")
+      .then(async response => {
+        const payload = await response.json();
+        if (!response.ok) throw new Error(payload.detail || 'Market structure feed unavailable.');
+        return payload;
+      })
+      .then(payload => { if (active) setAnalysis(payload); })
+      .catch(requestError => { if (active) setError(requestError.message); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [stock.symbol]);
+
+  const zones = analysis?.order_blocks || [];
+  const breaks = (analysis?.structure_breaks || []).slice(-4).reverse();
+  const gaps = (analysis?.fair_value_gaps || []).slice(-4).reverse();
+  const sweeps = (analysis?.liquidity_sweeps || []).slice(-4).reverse();
+  const price = value => money(value);
+
+  return <section className="panel smart-money-panel">
+    <div className="panel-heading">
+      <div><h3>Smart Money Map · {stock.symbol}</h3><p>Price-action evidence from the selected 15-minute candle feed</p></div>
+      <span className="smart-trend">{loading ? 'ANALYSING' : (analysis?.summary?.trend || 'UNKNOWN').toUpperCase()}</span>
+    </div>
+    {error && <div className="data-notice sample"><span>STRUCTURE FEED</span>{error}</div>}
+    {loading && !analysis ? <div className="empty-state">Calculating order blocks and market structure…</div> : analysis && <>
+      <div className="smart-money-grid">
+        <article className="smart-signal-card">
+          <div><b>ORDER BLOCKS</b><span>{zones.length} candidates</span></div>
+          {zones.length ? zones.slice(-3).reverse().map((zone, i) => <p key={"ob-" + zone.index + "-" + i}><i className={zone.side === 'bullish' ? 'smart-bull-dot' : 'smart-bear-dot'}/><strong>{zone.side.toUpperCase()}</strong><span>{price(zone.low)} – {price(zone.high)}</span><em>{zone.status}</em></p>) : <small>No qualifying zones in this candle window.</small>}
+        </article>
+        <article className="smart-signal-card">
+          <div><b>STRUCTURE BREAKS</b><span>BOS / CHoCH</span></div>
+          {breaks.length ? breaks.map((event, i) => <p key={"br-" + event.index + "-" + i}><i className={event.side === 'bullish' ? 'smart-bull-dot' : 'smart-bear-dot'}/><strong>{event.type}</strong><span>{price(event.level)}</span><em>{event.side}</em></p>) : <small>No confirmed swing break in this candle window.</small>}
+        </article>
+        <article className="smart-signal-card">
+          <div><b>FAIR VALUE GAPS</b><span>3-candle imbalance</span></div>
+          {gaps.length ? gaps.map((gap, i) => <p key={"gap-" + gap.index + "-" + i}><i className="smart-gap-dot"/><strong>{gap.side.toUpperCase()}</strong><span>{price(gap.low)} – {price(gap.high)}</span><em>FVG</em></p>) : <small>No gaps detected in this candle window.</small>}
+        </article>
+        <article className="smart-signal-card">
+          <div><b>LIQUIDITY SWEEPS</b><span>Wick through and close back</span></div>
+          {sweeps.length ? sweeps.map((event, i) => <p key={"sw-" + event.index + "-" + i}><i className="smart-sweep-dot"/><strong>{event.side.includes('buy') ? 'BSL' : 'SSL'}</strong><span>{price(event.level)}</span><em>SWEEP</em></p>) : <small>No qualifying liquidity sweep in this candle window.</small>}
+        </article>
+      </div>
+      <p className="smart-money-disclaimer"><Sparkles size={13}/> {analysis.disclaimer} This is not a live institutional order tape.</p>
+    </>}
+  </section>;
+}
+
 function InstitutionalActivityPage() {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -291,7 +348,7 @@ function App() {
           <SectorCards sectors={sectors}/>
         </>}
 
-        {page === 'orderblocks' && <><div className="section-row"><div className="section-caption"><span className="section-number">01</span><div><h2>Order-block scanner</h2><p>Candidate zones inferred from the selected candle feed</p></div></div><div className="filter-pills"><button className={filter === 'all' ? 'active' : ''} onClick={() => setFilter('all')}>All</button><button className={filter === 'bullish' ? 'active' : ''} onClick={() => setFilter('bullish')}>Bullish</button><button className={filter === 'bearish' ? 'active' : ''} onClick={() => setFilter('bearish')}>Bearish</button></div></div><div className="analysis-grid full-analysis"><section className="panel chart-panel"><div className="panel-heading"><div><h3>Market structure chart</h3><p>{selected.symbol} · Price zones overlay</p></div><select className="select-dark" value={selected.symbol} onChange={e => setSelected(stocks.find(s => s.symbol === e.target.value) || selected)}>{stocks.map(s => <option value={s.symbol} key={s.symbol}>{s.symbol}</option>)}</select></div><PriceChart stock={selected}/></section><ZoneCard stock={selected}/></div><div className="zone-list">{stocks.filter(s => filter === 'all' || s.side === filter).sort((a,b) => b.strength-a.strength).map(s => <button key={s.symbol} onClick={() => setSelected(s)} className={`zone-row ${selected.symbol === s.symbol ? 'chosen' : ''}`}><span className={`zone-dot ${s.side}`}/><b>{s.symbol}</b><span>{s.signal}</span><span className={s.change >= 0 ? 'up' : 'down'}>{signed(s.change)}</span><strong>{s.strength}/100</strong></button>)}</div></>}
+        {page === 'orderblocks' && <><div className="section-row"><div className="section-caption"><span className="section-number">01</span><div><h2>Order-block scanner</h2><p>Candidate zones inferred from the selected candle feed</p></div></div><div className="filter-pills"><button className={filter === 'all' ? 'active' : ''} onClick={() => setFilter('all')}>All</button><button className={filter === 'bullish' ? 'active' : ''} onClick={() => setFilter('bullish')}>Bullish</button><button className={filter === 'bearish' ? 'active' : ''} onClick={() => setFilter('bearish')}>Bearish</button></div></div><div className="analysis-grid full-analysis"><section className="panel chart-panel"><div className="panel-heading"><div><h3>Market structure chart</h3><p>{selected.symbol} · Price zones overlay</p></div><select className="select-dark" value={selected.symbol} onChange={e => setSelected(stocks.find(s => s.symbol === e.target.value) || selected)}>{stocks.map(s => <option value={s.symbol} key={s.symbol}>{s.symbol}</option>)}</select></div><PriceChart stock={selected}/></section><ZoneCard stock={selected}/></div><SmartMoneyPanel stock={selected}/><div className="zone-list">{stocks.filter(s => filter === 'all' || s.side === filter).sort((a,b) => b.strength-a.strength).map(s => <button key={s.symbol} onClick={() => setSelected(s)} className={`zone-row ${selected.symbol === s.symbol ? 'chosen' : ''}`}><span className={`zone-dot ${s.side}`}/><b>{s.symbol}</b><span>{s.signal}</span><span className={s.change >= 0 ? 'up' : 'down'}>{signed(s.change)}</span><strong>{s.strength}/100</strong></button>)}</div></>}
 
         {page === 'liquidity' && <><div className="section-row"><div className="section-caption"><span className="section-number">01</span><div><h2>Liquidity board</h2><p>Ranked stock universe · strongest conditions first</p></div></div><div className="board-controls"><div className="search-box"><Search size={15}/><input value={query} onChange={e => setQuery(e.target.value)} placeholder="Search symbol or sector…"/></div><button className="control-btn" onClick={() => setFilter(filter === 'all' ? 'bullish' : filter === 'bullish' ? 'bearish' : 'all')}><SlidersHorizontal size={14}/>{filter === 'all' ? 'All sides' : filter}</button></div></div><section className="panel full-table-panel"><div className="table-scroll"><table className="stock-table wide-table"><thead><tr><th>RANK / SYMBOL</th><th>LAST PRICE</th><th>CHANGE</th><th>MARKET SIDE</th><th>STRENGTH</th><th>VOLUME</th><th>SETUP</th><th></th></tr></thead><tbody>{filteredStocks.sort((a,b) => b.strength-a.strength).map((s,i) => <tr key={s.symbol} onClick={() => setSelected(s)}><td><div className="stock-name"><span className="rank">{String(i+1).padStart(2,'0')}</span><div><b>{s.symbol}</b><small>{s.name}</small></div></div></td><td className="mono">{money(s.price)}</td><td><span className={`change ${s.change >= 0 ? 'up' : 'down'}`}>{signed(s.change)}</span></td><td><span className={`side-pill ${s.side}`}>{s.side}</span></td><td><div className="strength-cell"><div className="strength-track"><i style={{width:`${s.strength}%`}}/></div><small>{s.strength}</small></div></td><td className="mono muted-text">{s.volume}</td><td>{s.signal}</td><td><button className={`row-save ${watchlist.includes(s.symbol) ? 'saved' : ''}`} onClick={e => {e.stopPropagation(); addWatch(s.symbol);}}><Bookmark size={15}/></button></td></tr>)}</tbody></table>{filteredStocks.length === 0 && <div className="empty-state">No symbols match your search.</div>}</div></section></>}
 
