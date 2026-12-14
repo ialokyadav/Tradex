@@ -35,7 +35,12 @@ def analyze_symbol(symbol, provider_name=None, interval="15min", outputsize=240)
     return payload
 
 
-def backtest_symbol(symbol, provider_name=None, interval="15min", outputsize=300, reward_risk=2.0, max_hold=30):
+def backtest_symbol(
+    symbol, provider_name=None, interval="15min", outputsize=300,
+    reward_risk=2.0, max_hold=30, spread_bps=0.0, slippage_bps=0.0,
+    fee_per_unit_round_trip=0.0, risk_budget=None, point_value=1.0,
+    quantity_step=1,
+):
     interval = interval if interval in ALLOWED_INTERVALS else "15min"
     size = min(max(int(outputsize), 40), 500)
     provider = _provider(provider_name)
@@ -44,7 +49,17 @@ def backtest_symbol(symbol, provider_name=None, interval="15min", outputsize=300
         raise MarketDataError(f"No {provider.name} candle history is available for {symbol.upper()}.")
     return {
         "symbol": symbol.upper(), "provider": provider.name, "interval": interval,
-        **backtest_order_block_retests(candles, reward_risk=reward_risk, max_hold=max_hold),
+        **backtest_order_block_retests(
+            candles,
+            reward_risk=reward_risk,
+            max_hold=max_hold,
+            spread_bps=spread_bps,
+            slippage_bps=slippage_bps,
+            fee_per_unit_round_trip=fee_per_unit_round_trip,
+            risk_budget=risk_budget,
+            point_value=point_value,
+            quantity_step=quantity_step,
+        ),
     }
 
 
