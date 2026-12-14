@@ -4,10 +4,11 @@ from unittest.mock import patch
 from django.core.cache import cache
 from django.test import SimpleTestCase
 from rest_framework.test import APIClient
+import pandas as pd
 
 from .analytics import analyze_market_structure
 from .institutional import _participant_positions
-from .services import MarketDataError, UpstoxMarketDataProvider, get_provider
+from .services import MarketDataError, UpstoxMarketDataProvider, YahooFinanceProvider, get_provider
 
 
 class UpstoxMarketDataTests(SimpleTestCase):
@@ -202,3 +203,53 @@ class ProviderSelectionTests(SimpleTestCase):
     def test_yahoo_provider_has_no_order_book_endpoint(self):
         provider = get_provider('yahoo')
         self.assertFalse(hasattr(provider, 'order_flow'))
+
+
+class YahooFinanceProviderTests(SimpleTestCase):
+    def setUp(self):
+        cache.clear()
+        get_provider.cache_clear()
+
+    def tearDown(self):
+        cache.clear()
+        get_provider.cache_clear()
+
+    def test_indian_equity_and_index_symbols_are_mapped_to_yahoo_tickers(self):
+        provider = YahooFinanceProvider()
+        self.assertEqual(provider._ticker_symbol('SBIN'), 'SBIN.NS')
+        self.assertEqual(provider._ticker_symbol('NIFTY 50'), '^NSEI')
+        self.assertEqual(provider._ticker_symbol('BANK NIFTY'), '^NSEBANK')
+
+    def test_candles_are_normalized_from_yahoo_history(self):
+        provider = YahooFinanceProvider()
+        index = pd.date_range(
+            '2026-12-14 09:15',
+            periods=3,
+            freq='15min',
+            tz='Asia/Kolkata',
+        )
+        frame = pd.DataFrame(
+            {
+                'Open': [100.0, 101.0, 102.0],
+                'High': [102.0, 103.0, 104.0],
+                'Low': [99.0, 100.0, 101.0],
+                'Close': [101.0, 102.0, 103.0],
+                'Volume': [1000, 1200, 1400],
+            },
+            index=index,
+        )
+        provider._history = lambda *args, **kwargs: (None, frame)
+
+        candles = provider.candles('SBIN', '15min', 10)
+
+        self.assertEqual(len(candles), 3)
+        self.assertEqual(candles[-1]['close'], 103.0)
+        self.assertEqual(candles[-1]['volume'], 1400)
+        self.assertIn('+05:30', candles[-1]['time'])
+
+    def test_yahoo_order_flow_endpoint_says_depth_is_not_supported(self):
+        response = APIClient().get('/api/market/order-flow/SBIN/?provider=yahoo')
+
+        self.assertEqual(response.status_code, 501)
+        self.assertFalse(response.data['supported'])
+        self.assertIn('does not provide', response.data['detail'])
