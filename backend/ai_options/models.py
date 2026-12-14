@@ -111,6 +111,7 @@ class OptionTrade(models.Model):
     exit_premium = models.DecimalField(max_digits=14, decimal_places=4, null=True, blank=True)
     charges = models.DecimalField(max_digits=14, decimal_places=2, default=0)
     setup = models.CharField(max_length=80, blank=True)
+    strategy_id = models.CharField(max_length=48, blank=True, default='')
     entry_notes = models.TextField(blank=True)
     exit_notes = models.TextField(blank=True)
     entry_at = models.DateTimeField(auto_now_add=True)
