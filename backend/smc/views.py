@@ -115,6 +115,36 @@ class SMCMultiTimeframeView(APIView):
             return Response({"detail": str(exc)}, status=status.HTTP_502_BAD_GATEWAY)
 
 
+def _normalize_review_annotations(raw):
+    if not isinstance(raw, list) or len(raw) > 20:
+        raise ValueError('Provide up to 20 structured price annotations.')
+    allowed_kinds = {'ENTRY', 'INVALIDATION', 'SUPPORT', 'RESISTANCE', 'TARGET', 'NOTE'}
+    result = []
+    for index, annotation in enumerate(raw, start=1):
+        if not isinstance(annotation, dict):
+            raise ValueError(f'Annotation {index} must be an object.')
+        kind = str(annotation.get('kind', '')).strip().upper()
+        if kind not in allowed_kinds:
+            raise ValueError(f'Annotation {index} kind must be one of: {", ".join(sorted(allowed_kinds))}.')
+        try:
+            price = float(annotation.get('price'))
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError(f'Annotation {index} requires a positive finite price.') from exc
+        if not math.isfinite(price) or price <= 0:
+            raise ValueError(f'Annotation {index} requires a positive finite price.')
+        label = str(annotation.get('label', kind.title())).strip()
+        note = str(annotation.get('note', '')).strip()
+        if not label or len(label) > 32 or len(note) > 120:
+            raise ValueError(f'Annotation {index} label must be 1–32 characters and note at most 120.')
+        result.append({
+            'kind': kind,
+            'price': round(price, 4),
+            'label': label,
+            'note': note,
+        })
+    return result
+
+
 def _smc_review_payload(item):
     return {
         'id': item.id,
@@ -127,6 +157,7 @@ def _smc_review_payload(item):
         'support': float(item.support) if item.support is not None else None,
         'resistance': float(item.resistance) if item.resistance is not None else None,
         'event_snapshot': item.event_snapshot,
+        'annotations': item.annotations,
         'thesis': item.thesis,
         'invalidation_condition': item.invalidation_condition,
         'tags': item.tags,
@@ -198,6 +229,11 @@ class SMCReviewJournalView(APIView):
         thesis = str(request.data.get('thesis', '')).strip()
         invalidation = str(request.data.get('invalidation_condition', '')).strip()
         tags = request.data.get('tags') or []
+        raw_annotations = request.data.get('annotations') or []
+        try:
+            annotations = _normalize_review_annotations(raw_annotations)
+        except ValueError as exc:
+            return Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
         try:
             tracking_horizon = int(request.data.get('tracking_horizon_bars', 8))
         except (TypeError, ValueError):
@@ -288,6 +324,7 @@ class SMCReviewJournalView(APIView):
                 **events,
                 'method': analysis.get('method'),
             },
+            annotations=annotations,
             thesis=thesis,
             invalidation_condition=invalidation,
             tags=tags,
@@ -337,7 +374,7 @@ class SMCReviewJournalDetailView(APIView):
         if item is None:
             return Response({'detail': 'SMC review not found.'}, status=status.HTTP_404_NOT_FOUND)
 
-        allowed = {'status', 'outcome', 'review_note', 'thesis', 'invalidation_condition', 'tags'}
+        allowed = {'status', 'outcome', 'review_note', 'thesis', 'invalidation_condition', 'tags', 'annotations'}
         unknown = set(request.data.keys()) - allowed
         if unknown:
             return Response({'detail': f'Unsupported review field(s): {", ".join(sorted(unknown))}.'}, status=status.HTTP_400_BAD_REQUEST)
@@ -363,6 +400,12 @@ class SMCReviewJournalDetailView(APIView):
                 if len(value) > maximum:
                     return Response({'detail': f'{field} exceeds the {maximum}-character limit.'}, status=status.HTTP_400_BAD_REQUEST)
                 setattr(item, field, value)
+
+        if 'annotations' in request.data:
+            try:
+                item.annotations = _normalize_review_annotations(request.data['annotations'])
+            except ValueError as exc:
+                return Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
 
         if 'tags' in request.data:
             tags = request.data['tags']
