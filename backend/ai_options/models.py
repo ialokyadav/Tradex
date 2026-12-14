@@ -77,3 +77,34 @@ class SmartAlertEvent(models.Model):
         indexes = [
             models.Index(fields=['user', 'triggered_at'], name='opt_alert_event_idx'),
         ]
+
+
+class OptionTrade(models.Model):
+    OPTION_TYPES = [('CE', 'Call'), ('PE', 'Put')]
+    SIDES = [('BUY', 'Buy'), ('SELL', 'Sell')]
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name='tradex_option_trades',
+    )
+    underlying = models.CharField(max_length=24, default='NIFTY')
+    expiry = models.CharField(max_length=10)
+    strike = models.DecimalField(max_digits=12, decimal_places=2)
+    option_type = models.CharField(max_length=2, choices=OPTION_TYPES)
+    side = models.CharField(max_length=4, choices=SIDES)
+    quantity = models.PositiveIntegerField()
+    entry_premium = models.DecimalField(max_digits=14, decimal_places=4)
+    exit_premium = models.DecimalField(max_digits=14, decimal_places=4, null=True, blank=True)
+    charges = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    setup = models.CharField(max_length=80, blank=True)
+    entry_notes = models.TextField(blank=True)
+    exit_notes = models.TextField(blank=True)
+    entry_at = models.DateTimeField(auto_now_add=True)
+    exit_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ['-entry_at']
+        indexes = [
+            models.Index(fields=['user', 'entry_at'], name='opt_trade_user_date_idx'),
+        ]
