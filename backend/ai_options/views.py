@@ -1008,6 +1008,12 @@ def _serialize_option_trade(trade):
         'strategy_id': trade.strategy_id,
         'entry_notes': trade.entry_notes,
         'exit_notes': trade.exit_notes,
+        'tags': trade.tags,
+        'review_status': trade.review_status,
+        'review_notes': trade.review_notes,
+        'paper_signal_id': trade.paper_signal_id,
+        'paper_signal_outcome': trade.paper_signal.outcome if trade.paper_signal_id else None,
+        'paper_signal_premium_status': trade.paper_signal.premium_status if trade.paper_signal_id else None,
         'entry_at': trade.entry_at,
         'exit_at': trade.exit_at,
         'status': 'CLOSED' if closed else 'OPEN',
@@ -1056,7 +1062,7 @@ class OptionTradeJournalView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-        trades = list(OptionTrade.objects.filter(user=request.user))
+        trades = list(OptionTrade.objects.filter(user=request.user).select_related('paper_signal'))
         return Response({
             'trades': [_serialize_option_trade(trade) for trade in trades],
             'performance': _option_journal_performance(trades),
@@ -1079,6 +1085,20 @@ class OptionTradeJournalView(APIView):
         side = str(data.get('side', '')).upper()
         underlying = str(data.get('underlying', 'NIFTY')).upper()
         strategy_id = str(data.get('strategy_id', '')).strip()
+        tags = data.get('tags', [])
+        if not isinstance(tags, list) or len(tags) > 12 or any(
+            not isinstance(tag, str) or not tag.strip() or len(tag.strip()) > 32
+            for tag in tags
+        ):
+            return Response({'detail': 'Tags must be a list of at most 12 non-empty strings, each at most 32 characters.'}, status=status.HTTP_400_BAD_REQUEST)
+        tags = list(dict.fromkeys(tag.strip().lower() for tag in tags))
+        paper_signal = None
+        paper_signal_id = data.get('paper_signal_id')
+        if paper_signal_id not in (None, ''):
+            try:
+                paper_signal = PaperSignal.objects.get(user=request.user, id=int(paper_signal_id))
+            except (PaperSignal.DoesNotExist, TypeError, ValueError):
+                return Response({'detail': 'The selected paper signal does not exist for this account.'}, status=status.HTTP_400_BAD_REQUEST)
         allowed_strategy_ids = {item['id'] for item in STRATEGY_PRESETS}
         if strategy_id and strategy_id not in allowed_strategy_ids:
             return Response({'detail': 'Choose a supported strategy preset or leave strategy_id blank.'}, status=status.HTTP_400_BAD_REQUEST)
@@ -1099,6 +1119,8 @@ class OptionTradeJournalView(APIView):
             setup=str(data.get('setup', ''))[:80],
             strategy_id=strategy_id,
             entry_notes=str(data.get('entry_notes', ''))[:5000],
+            tags=tags,
+            paper_signal=paper_signal,
         )
         return Response(_serialize_option_trade(trade), status=status.HTTP_201_CREATED)
 
@@ -1124,6 +1146,36 @@ class OptionTradeCloseView(APIView):
         trade.exit_notes = str(request.data.get('exit_notes', ''))[:5000]
         trade.exit_at = timezone.now()
         trade.save(update_fields=['exit_premium', 'charges', 'exit_notes', 'exit_at'])
+        return Response(_serialize_option_trade(trade))
+
+
+class OptionTradeReviewView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def patch(self, request, trade_id):
+        trade = get_object_or_404(OptionTrade, user=request.user, id=trade_id)
+        update_fields = []
+        if 'tags' in request.data:
+            tags = request.data.get('tags')
+            if not isinstance(tags, list) or len(tags) > 12 or any(
+                not isinstance(tag, str) or not tag.strip() or len(tag.strip()) > 32
+                for tag in tags
+            ):
+                return Response({'detail': 'Tags must be a list of at most 12 non-empty strings, each at most 32 characters.'}, status=status.HTTP_400_BAD_REQUEST)
+            trade.tags = list(dict.fromkeys(tag.strip().lower() for tag in tags))
+            update_fields.append('tags')
+        if 'review_status' in request.data:
+            review_status = str(request.data.get('review_status', '')).upper()
+            if review_status not in ('PENDING', 'REVIEWED'):
+                return Response({'detail': 'review_status must be PENDING or REVIEWED.'}, status=status.HTTP_400_BAD_REQUEST)
+            trade.review_status = review_status
+            update_fields.append('review_status')
+        if 'review_notes' in request.data:
+            trade.review_notes = str(request.data.get('review_notes', ''))[:5000]
+            update_fields.append('review_notes')
+        if not update_fields:
+            return Response({'detail': 'Provide tags, review_status or review_notes to update.'}, status=status.HTTP_400_BAD_REQUEST)
+        trade.save(update_fields=update_fields)
         return Response(_serialize_option_trade(trade))
 
 
