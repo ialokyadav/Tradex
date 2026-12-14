@@ -449,3 +449,80 @@ class OptionChainArchiveDeduplicationTests(TestCase):
         }
         self.assertIsNone(archive_option_chain(payload))
         self.assertEqual(OptionChainSnapshot.objects.count(), 0)
+
+
+from types import SimpleNamespace
+from .premium_ml import FEATURES, build_training_samples, train_premium_forecaster
+
+
+class OptionsPremiumMLDataTests(TestCase):
+    def _snapshot(self, index, premium):
+        captured = datetime(2026, 12, 10, 10, 0, tzinfo=timezone.utc) + timedelta(minutes=15 * index)
+        return SimpleNamespace(
+            captured_at=captured,
+            expiry='2027-01-28',
+            spot=25000 + index * 5,
+            chain=[{
+                'strike': 25000,
+                'call': {
+                    'instrument_key': 'NSE_FO|NIFTY_TEST_CE',
+                    'ltp': premium,
+                    'bid': premium - 0.5,
+                    'ask': premium + 0.5,
+                    'iv': 15,
+                    'oi': 10000 + index * 100,
+                    'volume': 2000 + index * 10,
+                    'delta': 0.5,
+                    'gamma': 0.001,
+                    'theta': -4,
+                    'vega': 12,
+                },
+                'put': {
+                    'instrument_key': 'NSE_FO|NIFTY_TEST_PE',
+                    'ltp': premium + 5,
+                    'bid': premium + 4.5,
+                    'ask': premium + 5.5,
+                    'iv': 16,
+                    'oi': 9000 + index * 90,
+                    'volume': 1800 + index * 9,
+                    'delta': -0.5,
+                    'gamma': 0.001,
+                    'theta': -4,
+                    'vega': 12,
+                },
+            }],
+        )
+
+    def test_real_observation_pairs_generate_next_snapshot_contract_labels(self):
+        snapshots = [self._snapshot(0, 100), self._snapshot(1, 110), self._snapshot(2, 121)]
+        samples, summary = build_training_samples(snapshots)
+        call = next(item for item in samples if item['option_type'] == 'CE')
+        self.assertAlmostEqual(call['target'], 0.10)
+        self.assertEqual(len(call['features']), len(FEATURES))
+        self.assertEqual(summary['sample_count'], 4)
+        self.assertEqual(summary['unique_contracts'], 2)
+        self.assertEqual(summary['snapshots_considered'], 3)
+
+    def test_missing_instrument_or_premium_is_not_used_as_a_training_sample(self):
+        snapshots = [self._snapshot(0, 100)]
+        snapshots[0].chain[0]['call']['instrument_key'] = None
+        snapshots[0].chain[0]['put']['ltp'] = None
+        samples, summary = build_training_samples(snapshots)
+        self.assertEqual(samples, [])
+        self.assertEqual(summary['sample_count'], 0)
+
+    def test_premium_model_refuses_to_train_on_insufficient_archived_history(self):
+        for index in range(4):
+            snapshot = self._snapshot(index, 100 + index)
+            OptionChainSnapshot.objects.create(
+                provider='upstox',
+                underlying='NIFTY',
+                expiry=snapshot.expiry,
+                spot=str(snapshot.spot),
+                atm_iv='0.15',
+                chain=snapshot.chain,
+                captured_at=snapshot.captured_at,
+            )
+        result = train_premium_forecaster('upstox')
+        self.assertEqual(result['status'], 'INSUFFICIENT_HISTORY')
+        self.assertEqual(result['data']['sample_count'], 4)
