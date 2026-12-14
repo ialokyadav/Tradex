@@ -151,7 +151,7 @@ const analysis = await getSMCAnalysis("SBIN", { provider, interval: "15min" });
 const context = await getSMCMultiTimeframe("SBIN", { provider });
 ```
 
-The scanner's score is a rule-based confluence ranking, not a probability of profit. The backtest assumes midpoint entry on the first order-block retest and stop-first handling when target and stop are both touched in one candle. It excludes brokerage, taxes, spreads, slippage, liquidity, partial fills and survivorship bias. It must not be treated as evidence of future profitability. The engine does not identify institutional order ownership, and it does not execute trades.
+The engine also groups confirmed swing points into equal-high/equal-low liquidity pools and reports price location in a recent confirmed swing dealing range (premium, discount or equilibrium). These remain OHLCV-derived candidate context, not confirmed resting orders or exchange liquidity. The scanner's score is a rule-based confluence ranking, not a probability of profit. The backtest assumes midpoint entry on the first order-block retest and stop-first handling when target and stop are both touched in one candle. It excludes brokerage, taxes, spreads, slippage, liquidity, partial fills and survivorship bias. It must not be treated as evidence of future profitability. The engine does not identify institutional order ownership, and it does not execute trades.
 
 ## Before deploying publicly
 
@@ -197,6 +197,8 @@ The options workspace is isolated in `backend/ai_options/` and `frontend/src/fea
 | DELETE | `/api/options/journal/{id}/` | Delete a user-owned journal record |
 | POST | `/api/options/ai/train/` | Train NIFTY XGBoost from selected-provider historical candles |
 | GET | `/api/options/ai/recommendation/?provider=upstox` | CE / PE / NO TRADE recommendation with premium risk levels |
+| GET/POST | `/api/options/paper-signals/` | Authenticated paper-signal log and outcome summary |
+| POST | `/api/options/paper-signals/evaluate/` | Evaluate pending directional signals using only new NIFTY underlying candles |
 | POST | `/api/options/ai/premium/train/` | Train a next-observation premium-return model from archived real Upstox chain snapshots |
 | GET | `/api/options/ai/premium/forecast/?provider=upstox` | Forecast next retained observation returns for current contracts when a qualified model exists |
 
@@ -246,3 +248,6 @@ python manage.py check_option_alerts
 ```
 
 The worker checks the existing provider and saved alert conditions; it does not place orders. It also dispatches queued email notifications for alerts where the user explicitly enabled **Email me when this alert triggers**. Delivery status and up to three attempts are recorded in alert history; failed deliveries retry after one minute, and stale in-progress deliveries can be recovered. The scheduler must be configured by the deployment owner and must run on a host with a persistent database and working provider credentials. For multi-instance deployments, use a shared persistent database and coordinate scheduling so only one worker host runs the command. In local DEBUG mode, emails are printed to the backend console. For actual delivery, configure `EMAIL_BACKEND`, `EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD`, `EMAIL_USE_TLS` and `DEFAULT_FROM_EMAIL` in `.env`. SMS and push delivery are not configured.
+
+
+Paper-signal evaluation is separately scheduled with `python manage.py evaluate_paper_signals`. It consumes only new provider-returned NIFTY candles and compares the underlying's direction after each saved signal's candle horizon. It does **not** value the option contract, infer option-premium performance or calculate realized P&L. Run this command on the same persistent database as the TradeX API.
