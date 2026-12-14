@@ -326,6 +326,48 @@ def train_premium_forecaster(provider_name='upstox', expiry=None):
     return {'status': 'TRAINED', 'data': summary, 'metrics': metrics, 'model': metadata['model']}
 
 
+def explain_premium_features(model, feature_vector):
+    """Return optional local SHAP attributions for one regression estimate."""
+    try:
+        import numpy as np
+        import shap
+        matrix = np.asarray([feature_vector], dtype=float)
+        explainer = shap.TreeExplainer(model)
+        raw_values = explainer.shap_values(matrix)
+        values = np.asarray(raw_values, dtype=float)
+        if values.ndim == 3:
+            values = values[0, :, 0]
+        elif values.ndim == 2:
+            values = values[0]
+        else:
+            values = values.reshape(-1)
+        if len(values) != len(FEATURES) or not np.all(np.isfinite(values)):
+            raise ValueError('SHAP returned an unexpected feature-attribution shape.')
+        base = getattr(explainer, 'expected_value', None)
+        try:
+            base_value = float(np.asarray(base).reshape(-1)[0])
+        except (TypeError, ValueError, IndexError):
+            base_value = None
+        attributions = [
+            {'feature': name, 'contribution': float(value)}
+            for name, value in zip(FEATURES, values)
+        ]
+        attributions.sort(key=lambda item: abs(item['contribution']), reverse=True)
+        return {
+            'available': True,
+            'method': 'SHAP_TREE_EXPLAINER',
+            'base_value': base_value,
+            'feature_attributions': attributions[:6],
+            'interpretation': 'Local additive contributions to this model output in log-free percentage-return target units; associations are not causal effects.',
+        }
+    except Exception as exc:
+        return {
+            'available': False,
+            'method': 'SHAP_UNAVAILABLE',
+            'reason': f'Premium-model SHAP explanation unavailable: {type(exc).__name__}: {exc}',
+        }
+
+
 def forecast_chain_premiums(chain, provider_name='upstox'):
     if provider_name != 'upstox':
         return {'status': 'UNSUPPORTED_PROVIDER', 'detail': 'Yahoo Finance does not provide the supported NIFTY option-chain history.'}
@@ -365,8 +407,19 @@ def forecast_chain_premiums(chain, provider_name='upstox'):
                     'predicted_next_observation_return_percent': round(predicted_return * 100, 3),
                     'predicted_next_observation_premium': round(max(0.0, contract['premium'] * (1 + predicted_return)), 2),
                     'horizon': f'next retained broker snapshot (maximum {MAX_LABEL_GAP_MINUTES} minute label gap)',
+                    '_feature_vector': contract['features'],
                 })
         forecasts.sort(key=lambda item: abs(item['predicted_next_observation_return_percent']), reverse=True)
+        for index, item in enumerate(forecasts):
+            feature_vector = item.pop('_feature_vector')
+            if index < 10:
+                item['explainability'] = explain_premium_features(model, feature_vector)
+            else:
+                item['explainability'] = {
+                    'available': False,
+                    'method': 'NOT_COMPUTED',
+                    'reason': 'SHAP was limited to the top ten ranked forecasts to bound response latency.',
+                }
         return {
             'status': 'FORECAST_ONLY',
             'provider': provider_name,
