@@ -60,7 +60,7 @@ export default function PriceChart({ stock }) {
       <div className="symbol-meta"><span className="symbol-mark">{stock.symbol.slice(0, 1)}</span><div><strong>{stock.symbol}</strong><small>{stock.name}</small></div></div>
       <div className="chart-tools">
         {['5m', '15m', '1H', '4H', '1D'].map(r => <button key={r} onClick={() => setRange(r)} className={`time-btn ${range === r ? 'active' : ''}`}>{r}</button>)}
-        <button className={`icon-tool ${showZones ? 'active' : ''}`} onClick={() => setShowZones(v => !v)} title="Toggle order block zones">OB</button>
+        <button className={`icon-tool ${showZones ? 'active' : ''}`} onClick={() => setShowZones(v => !v)} title="Toggle smart money overlays">OB</button>
       </div>
     </div>
     <div className="chart-legend"><span><i className="dot green"/> Bullish candle</span><span><i className="dot red"/> Bearish candle</span><span><i className="legend-zone"/> Order block</span><span><i className="legend-fvg"/> FVG</span><span><i className="legend-break"/> BOS / CHoCH</span></div>
