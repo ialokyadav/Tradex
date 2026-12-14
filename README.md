@@ -106,6 +106,8 @@ Pass `?provider=upstox` or `?provider=yahoo` to market-data endpoints. If omitte
 |---|---|---|
 | GET | `/api/health/` | Application liveness check |
 | GET | `/api/market/provider-health/?provider=upstox` | Probe the selected provider and report the latest returned NIFTY candle timestamp |
+| GET | `/api/market/calendar/?year=2026` | Published NSE cash-equity and F&O holidays plus special sessions; years outside the verified dataset return an explicit unavailable response |
+| GET | `/api/market/session-status/` | Calendar-based NSE session estimate in Asia/Kolkata; not an exchange live-status feed |
 | GET | `/api/market/breadth/?provider=upstox` | Advance/decline statistics for the tracked stocks with available quotes |
 | GET | `/api/market/sector-heatmap/?provider=upstox` | Sector averages, constituent breadth, leaders and laggards |
 | GET | `/api/market/market-internals/?provider=upstox` | 20-session highs/lows, volume expansion and relative strength versus NIFTY for eligible tracked symbols |
@@ -251,3 +253,8 @@ The worker checks the existing provider and saved alert conditions; it does not 
 
 
 Paper-signal evaluation is separately scheduled with `python manage.py evaluate_paper_signals`. It consumes only new provider-returned NIFTY candles and compares the underlying's direction after each saved signal's candle horizon. It does **not** value the option contract, infer option-premium performance or calculate realized P&L. Run this command on the same persistent database as the TradeX API.
+
+
+### NSE calendar
+
+TradeX currently bundles the official 2026 NSE equity and equity-derivatives holiday list, transcribed from circulars NSE/CMTR/71775 and NSE/FAOP/71777 dated December 12, 2025. The Market Calendar workspace shows holidays, the announced Diwali Muhurat special session and a local-time session estimate. It does not guess future-year holidays: a year is marked unavailable until an official list is added. NSE may revise the schedule or publish separate special-session timings; check the exchange's latest circular before planning a trade. [NSE holidays](https://www.nseindia.com/resources/exchange-communication-holidays).
