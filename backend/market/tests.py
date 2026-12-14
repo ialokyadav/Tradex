@@ -183,3 +183,22 @@ class MarketStructureAnalyticsTests(SimpleTestCase):
         self.assertTrue(any(item['side'] == 'bullish' for item in result['order_blocks']))
         self.assertTrue(any('buy-side' in item['side'] for item in result['liquidity_sweeps']))
         self.assertIn('cannot identify', result['disclaimer'])
+
+
+
+class ProviderSelectionTests(SimpleTestCase):
+    def setUp(self):
+        get_provider.cache_clear()
+
+    def tearDown(self):
+        get_provider.cache_clear()
+
+    def test_only_upstox_and_yahoo_are_available(self):
+        self.assertEqual(get_provider('upstox').name, 'upstox')
+        self.assertEqual(get_provider('yahoo').name, 'yahoo')
+        with self.assertRaisesMessage(MarketDataError, 'Choose upstox or yahoo'):
+            get_provider('demo')
+
+    def test_yahoo_provider_has_no_order_book_endpoint(self):
+        provider = get_provider('yahoo')
+        self.assertFalse(hasattr(provider, 'order_flow'))
