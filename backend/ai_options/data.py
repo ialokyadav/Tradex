@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta, timezone
+import math
 from market.services import MarketDataError, get_provider
 
 NIFTY_INSTRUMENT_KEY = 'NSE_INDEX|Nifty 50'
@@ -140,6 +141,159 @@ def get_option_chain(provider_name='upstox', expiry=None):
             'Confirm exchange entitlements and quote freshness before acting.'
         ),
     }
+
+
+def _quote_timestamp(value):
+    if value is None:
+        return None
+    text = str(value).strip()
+    try:
+        parsed = datetime.fromisoformat(text.replace('Z', '+00:00'))
+    except (TypeError, ValueError):
+        try:
+            numeric = float(text)
+            if numeric > 100_000_000_000:
+                numeric /= 1000
+            parsed = datetime.fromtimestamp(numeric, tz=timezone.utc)
+        except (TypeError, ValueError, OverflowError, OSError):
+            return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+
+def _best_depth_level(levels, side):
+    valid = []
+    for item in levels or []:
+        try:
+            price = float(item.get('price'))
+            quantity = float(item.get('quantity'))
+        except (AttributeError, TypeError, ValueError, OverflowError):
+            continue
+        if math.isfinite(price) and math.isfinite(quantity) and price > 0 and quantity > 0:
+            valid.append((price, quantity))
+    if not valid:
+        return None, None
+    return max(valid, key=lambda item: item[0]) if side == 'bid' else min(valid, key=lambda item: item[0])
+
+
+def enrich_option_chain_quotes(chain_payload, max_age_seconds=None):
+    """Replace chain-only quote fields with fresh Upstox V3 full-market snapshots.
+
+    Upstox's option-chain endpoint provides prices/depth/Greeks without a
+    per-contract quote timestamp. V3 Full Market Quotes supplies an exchange
+    snapshot timestamp and top-of-book depth; this function uses that response
+    for recommendation eligibility and never falls back to the untimestamped
+    chain fields when a contract quote is absent.
+    """
+    from datetime import datetime as dt
+
+    provider = get_provider(chain_payload.get('source', 'upstox'))
+    if provider.name != 'upstox':
+        raise MarketDataError('Timestamped option quotes are currently supported only through Upstox V3.')
+
+    try:
+        limit = float(
+            max_age_seconds if max_age_seconds is not None
+            else __import__('os').getenv('TRADEX_OPTIONS_MAX_QUOTE_AGE_SECONDS', '60')
+        )
+    except (TypeError, ValueError):
+        limit = 60.0
+    if not math.isfinite(limit) or limit <= 0:
+        limit = 60.0
+
+    keys = []
+    for row in chain_payload.get('chain') or []:
+        for kind in ('call', 'put'):
+            instrument_key = (row.get(kind) or {}).get('instrument_key')
+            if instrument_key:
+                keys.append(str(instrument_key))
+    keys = list(dict.fromkeys(keys))
+    if not keys:
+        raise MarketDataError('The option chain did not contain any contract instrument keys to quote.')
+    if len(keys) > 500:
+        raise MarketDataError('The selected expiry has more than 500 option contracts; quote it in smaller supported batches.')
+
+    quote_method = getattr(provider, 'full_market_quotes', None)
+    if not callable(quote_method):
+        raise MarketDataError('Selected Upstox provider does not support timestamped V3 full-market quotes.')
+
+    quotes = quote_method(keys)
+    if not isinstance(quotes, dict):
+        raise MarketDataError('Upstox V3 full-market quote response was not a valid keyed object.')
+
+    by_instrument = {}
+    for lookup_key, item in quotes.items():
+        if not isinstance(item, dict):
+            continue
+        instrument = item.get('instrument_token')
+        if instrument:
+            by_instrument[str(instrument)] = item
+        by_instrument[str(lookup_key).replace(':', '|', 1)] = item
+
+    retrieved_at = dt.now(timezone.utc)
+    enriched = 0
+    missing = 0
+    stale = 0
+    for row in chain_payload.get('chain') or []:
+        for kind in ('call', 'put'):
+            leg = row.get(kind) or {}
+            instrument_key = leg.get('instrument_key')
+            if not instrument_key:
+                continue
+            quote = by_instrument.get(str(instrument_key))
+            if quote is None:
+                missing += 1
+                leg.update({
+                    'quote_timestamp': None,
+                    'quote_age_seconds': None,
+                    'quote_source': 'UPSTOX_V3_FULL_MARKET_QUOTES',
+                    'quote_status': 'MISSING',
+                })
+                row[kind] = leg
+                continue
+
+            bid, bid_qty = _best_depth_level((quote.get('depth') or {}).get('buy'), 'bid')
+            ask, ask_qty = _best_depth_level((quote.get('depth') or {}).get('sell'), 'ask')
+            timestamp = _quote_timestamp(quote.get('timestamp'))
+            age = (retrieved_at - timestamp).total_seconds() if timestamp else None
+            valid_age = age is not None and -5 <= age <= limit
+            if not valid_age:
+                stale += 1
+
+            leg.update({
+                'ltp': quote.get('last_price'),
+                'bid': bid,
+                'ask': ask,
+                'bid_qty': bid_qty,
+                'ask_qty': ask_qty,
+                'volume': quote.get('volume'),
+                'oi': quote.get('oi'),
+                'quote_timestamp': timestamp.isoformat() if timestamp else None,
+                'quote_age_seconds': round(age, 3) if age is not None else None,
+                'last_trade_time': quote.get('last_trade_time'),
+                'quote_source': 'UPSTOX_V3_FULL_MARKET_QUOTES',
+                'quote_status': 'FRESH' if valid_age else 'STALE_OR_UNVERIFIABLE',
+                'quote_max_age_seconds': limit,
+            })
+            row[kind] = leg
+            enriched += 1
+
+    result = dict(chain_payload)
+    result.update({
+        'chain': chain_payload.get('chain') or [],
+        'quote_source': 'UPSTOX_V3_FULL_MARKET_QUOTES',
+        'quote_retrieved_at': retrieved_at.isoformat(),
+        'quote_max_age_seconds': limit,
+        'quote_enrichment': {
+            'status': 'AVAILABLE' if enriched and not missing and not stale else 'PARTIAL',
+            'requested_contracts': len(keys),
+            'quoted_contracts': enriched,
+            'missing_contracts': missing,
+            'stale_or_unverifiable_contracts': stale,
+        },
+    })
+    return result
 
 
 def get_option_contracts(provider_name='upstox', expiry=None):
