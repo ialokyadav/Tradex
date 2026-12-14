@@ -1188,6 +1188,7 @@ class StrategyComparisonTests(SimpleTestCase):
 
 
 from datetime import date as correlation_date, timedelta as correlation_timedelta
+from market.services import MarketDataError
 from .portfolio import build_correlation_matrix, daily_returns
 
 
