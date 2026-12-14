@@ -135,7 +135,9 @@ Legend:
 - [~] The scheduled worker requires operator-configured cron/task scheduling and a persistent database; there is no hosted scheduler configured by code alone.
 - [x] Add opt-in email notifications per alert, persisted delivery status, attempt count, one-minute retry and stale-SENDING recovery through the scheduled worker.
 - [~] SMS/push channels, delivery provider receipts, richer notification preferences and exactly-once delivery across multiple hosts remain pending.
-- [~] NIFTY options journal supports user-scoped tags, review status/notes, linking trades to owned paper signals, and an attribution summary grouping manual closed-trade P&L with underlying outcomes and premium-mark statuses. Private trade screenshot attachments and deeper statistical attribution remain pending.
+- [x] NIFTY options journal supports user-scoped tags, review status/notes, linking trades to owned paper signals, and an attribution summary grouping manual closed-trade P&L with underlying outcomes and premium-mark statuses.
+- [x] Add private owner-scoped options trade screenshot evidence: PNG/JPEG/WebP validation, 5 MB and 32 MP limits, up to five attachments per trade, authenticated preview/download/delete endpoints, safe response headers and file cleanup when evidence or parent trade is deleted.
+- [~] Deeper statistical attribution and production private object storage/backups/retention policy remain pending.
 - [~] Live read-only Upstox holdings/positions snapshot is implemented alongside the manual portfolio workspace; account entitlement/static-IP verification and feeding broker positions into risk sizing/Greeks remain pending.
 
 ## 9. Security, compliance and reliability
