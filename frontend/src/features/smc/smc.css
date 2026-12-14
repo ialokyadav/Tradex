@@ -62,3 +62,5 @@
 .smc-review-evidence-list small{font-size:9px;color:#8292a8}
 .smc-review-evidence-list>div>span:last-child{display:flex;gap:6px}
 @media(max-width:760px){.smc-review-evidence-upload{grid-template-columns:1fr}.smc-review-evidence-list>div{align-items:flex-start;flex-direction:column}}
+
+.smc-review-evidence-preview{display:block;width:100%;max-width:680px;max-height:420px;object-fit:contain;justify-self:start;padding:8px;border:1px solid #31445b;border-radius:8px;background:#070d15}
