@@ -336,6 +336,7 @@ class OptionJournalAndPortfolioRiskTests(TestCase):
         self.assertEqual(created.status_code, 201)
         trade_id = created.data['id']
         self.assertEqual(created.data['status'], 'OPEN')
+        self.assertEqual(created.data['strategy_id'], '')
 
         closed = self.client.post(f'/api/options/journal/{trade_id}/close/', {
             'exit_premium': '120',
@@ -351,6 +352,36 @@ class OptionJournalAndPortfolioRiskTests(TestCase):
         self.assertEqual(journal.data['performance']['closed_trades'], 1)
         self.assertEqual(journal.data['performance']['net_realized_pnl'], 480)
         self.assertEqual(journal.data['performance']['win_rate_percent'], 100)
+
+    def test_journal_persists_validated_strategy_id_separately_from_setup_notes(self):
+        payload = {
+            'expiry': (date.today() + timedelta(days=14)).isoformat(),
+            'strike': '25000',
+            'option_type': 'CE',
+            'side': 'BUY',
+            'quantity': 25,
+            'entry_premium': '100',
+            'strategy_id': 'bull_call_spread',
+            'setup': '15m BOS after opening-range sweep',
+        }
+        response = self.client.post('/api/options/journal/', payload, format='json')
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.data['strategy_id'], 'bull_call_spread')
+        self.assertEqual(response.data['setup'], '15m BOS after opening-range sweep')
+        trade = OptionTrade.objects.get(id=response.data['id'])
+        self.assertEqual(trade.strategy_id, 'bull_call_spread')
+
+    def test_journal_rejects_unknown_strategy_id(self):
+        response = self.client.post('/api/options/journal/', {
+            'expiry': (date.today() + timedelta(days=14)).isoformat(),
+            'strike': '25000',
+            'option_type': 'CE',
+            'side': 'BUY',
+            'quantity': 25,
+            'entry_premium': '100',
+            'strategy_id': 'invented_strategy',
+        }, format='json')
+        self.assertEqual(response.status_code, 400)
 
     def test_journal_records_are_user_scoped(self):
         trade = OptionTrade.objects.create(
@@ -1939,6 +1970,31 @@ class StrategyRiskBudgetAPITests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.data['effective_risk_percent'], 0.5)
         self.assertEqual(response.data['strategy_budget']['strategy_id'], 'long_call')
+
+    def test_strategy_open_trade_limit_counts_explicit_journal_strategy_id(self):
+        StrategyRiskBudget.objects.create(
+            user=self.user, strategy_id='long_call', risk_percent=Decimal('1'),
+            max_open_trades=1,
+        )
+        OptionTrade.objects.create(
+            user=self.user,
+            expiry=(date.today() + timedelta(days=5)).isoformat(),
+            strike='25000',
+            option_type='CE',
+            side='BUY',
+            quantity=25,
+            entry_premium=100,
+            strategy_id='long_call',
+            setup='Opening range breakout thesis',
+        )
+        response = self.client.post('/api/options/risk/calculate/', {
+            'capital': 100000, 'risk_percent': 1, 'entry': 100, 'stop_loss': 75,
+            'lot_size': 25, 'strategy_id': 'long_call',
+        }, format='json')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['status'], 'BLOCKED')
+        self.assertTrue(response.data['strategy_context']['blocked'])
+        self.assertEqual(response.data['strategy_context']['open_trades'], 1)
 
     def test_strategy_daily_loss_budget_blocks_new_sizing(self):
         StrategyRiskBudget.objects.create(
