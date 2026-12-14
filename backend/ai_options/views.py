@@ -25,7 +25,7 @@ from .data import archive_option_chain, enrich_option_chain_quotes, get_option_c
 from .expiry import expiry_analytics
 from .greeks import black_scholes_greeks
 from .ml import train
-from .models import OptionChainSnapshot, OptionTrade, PaperSignal, SmartAlert, SmartAlertEvent, UserRiskProfile, RiskPreset
+from .models import OptionChainSnapshot, OptionTrade, PaperSignal, SmartAlert, SmartAlertEvent, UserRiskProfile, RiskPreset, StrategyRiskBudget
 from .premium_ml import forecast_chain_premiums, train_premium_forecaster
 from .risk import calculate_position_risk
 from .signals import build_recommendation
@@ -518,6 +518,95 @@ class RiskSettingsView(APIView):
         })
 
 
+
+def _strategy_budget_payload(item):
+    return {
+        'id': item.id,
+        'strategy_id': item.strategy_id,
+        'risk_percent': float(item.risk_percent),
+        'max_daily_loss': float(item.max_daily_loss) if item.max_daily_loss is not None else None,
+        'max_open_trades': item.max_open_trades,
+        'enabled': item.enabled,
+        'updated_at': item.updated_at,
+    }
+
+
+class StrategyRiskBudgetListCreateView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        rows = StrategyRiskBudget.objects.filter(user=request.user)
+        return Response({'count': rows.count(), 'results': [_strategy_budget_payload(item) for item in rows]})
+
+    def post(self, request):
+        strategy_id = str(request.data.get('strategy_id', '')).strip()
+        allowed_ids = {item['id'] for item in STRATEGY_PRESETS}
+        if strategy_id not in allowed_ids:
+            return Response({'detail': 'Choose a supported strategy preset.'}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            risk_percent = Decimal(str(request.data.get('risk_percent', '1')))
+            max_daily_loss_raw = request.data.get('max_daily_loss')
+            max_daily_loss = Decimal(str(max_daily_loss_raw)) if max_daily_loss_raw not in (None, '') else None
+            max_open_raw = request.data.get('max_open_trades')
+            max_open_trades = int(max_open_raw) if max_open_raw not in (None, '') else None
+            enabled = request.data.get('enabled', True)
+            if not risk_percent.is_finite() or not Decimal('0') < risk_percent <= Decimal('100'):
+                raise ValueError('risk_percent must be in (0, 100].')
+            if max_daily_loss is not None and (not max_daily_loss.is_finite() or max_daily_loss < 0):
+                raise ValueError('max_daily_loss must be a finite non-negative amount.')
+            if max_open_trades is not None and (isinstance(max_open_raw, bool) or not 1 <= max_open_trades <= 1000 or str(max_open_trades) != str(max_open_raw).strip()):
+                raise ValueError('max_open_trades must be a whole number between 1 and 1000.')
+            if not isinstance(enabled, bool):
+                raise ValueError('enabled must be true or false.')
+            item = StrategyRiskBudget.objects.create(
+                user=request.user, strategy_id=strategy_id, risk_percent=risk_percent,
+                max_daily_loss=max_daily_loss, max_open_trades=max_open_trades, enabled=enabled,
+            )
+        except IntegrityError:
+            return Response({'detail': 'A risk budget already exists for this strategy.'}, status=status.HTTP_409_CONFLICT)
+        except (ValueError, TypeError, InvalidOperation, OverflowError) as exc:
+            return Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        return Response(_strategy_budget_payload(item), status=status.HTTP_201_CREATED)
+
+
+class StrategyRiskBudgetDetailView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def patch(self, request, budget_id):
+        item = get_object_or_404(StrategyRiskBudget, id=budget_id, user=request.user)
+        try:
+            if 'risk_percent' in request.data:
+                value = Decimal(str(request.data['risk_percent']))
+                if not value.is_finite() or not Decimal('0') < value <= Decimal('100'):
+                    raise ValueError('risk_percent must be in (0, 100].')
+                item.risk_percent = value
+            if 'max_daily_loss' in request.data:
+                raw = request.data['max_daily_loss']
+                value = Decimal(str(raw)) if raw not in (None, '') else None
+                if value is not None and (not value.is_finite() or value < 0):
+                    raise ValueError('max_daily_loss must be a finite non-negative amount.')
+                item.max_daily_loss = value
+            if 'max_open_trades' in request.data:
+                raw = request.data['max_open_trades']
+                value = int(raw) if raw not in (None, '') else None
+                if value is not None and (isinstance(raw, bool) or not 1 <= value <= 1000 or str(value) != str(raw).strip()):
+                    raise ValueError('max_open_trades must be a whole number between 1 and 1000.')
+                item.max_open_trades = value
+            if 'enabled' in request.data:
+                if not isinstance(request.data['enabled'], bool):
+                    raise ValueError('enabled must be true or false.')
+                item.enabled = request.data['enabled']
+            item.save()
+        except (ValueError, TypeError, InvalidOperation, OverflowError) as exc:
+            return Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        return Response(_strategy_budget_payload(item))
+
+    def delete(self, request, budget_id):
+        item = get_object_or_404(StrategyRiskBudget, id=budget_id, user=request.user)
+        item.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
 class RiskCalculatorView(APIView):
     permission_classes = [IsAuthenticated]
 
@@ -529,6 +618,36 @@ class RiskCalculatorView(APIView):
             lot_size = request.data.get('lot_size', profile.default_lot_size)
             requested_risk_percent = float(request.data.get('risk_percent', profile.risk_percent))
             effective_risk_percent = min(requested_risk_percent, float(profile.risk_percent))
+            strategy_id = str(request.data.get('strategy_id', '')).strip()
+            strategy_budget = None
+            strategy_context = None
+            if strategy_id:
+                allowed_ids = {item['id'] for item in STRATEGY_PRESETS}
+                if strategy_id not in allowed_ids:
+                    raise ValueError('Choose a supported strategy preset.')
+                strategy_budget = StrategyRiskBudget.objects.filter(user=request.user, strategy_id=strategy_id, enabled=True).first()
+                if strategy_budget:
+                    effective_risk_percent = min(effective_risk_percent, float(strategy_budget.risk_percent))
+                    today = timezone.localdate()
+                    strategy_trades = OptionTrade.objects.filter(user=request.user, setup__iexact=strategy_id)
+                    closed_today = strategy_trades.filter(exit_at__date=today, exit_premium__isnull=False)
+                    strategy_daily_pnl = sum(
+                        ((trade.exit_premium - trade.entry_premium) * trade.quantity * (Decimal('1') if trade.side == 'BUY' else Decimal('-1')) - trade.charges)
+                        for trade in closed_today
+                    )
+                    open_strategy_trades = strategy_trades.filter(exit_premium__isnull=True).count()
+                    strategy_reasons = []
+                    if strategy_budget.max_daily_loss is not None and strategy_daily_pnl <= -strategy_budget.max_daily_loss:
+                        strategy_reasons.append('The configured daily loss budget for this strategy has been reached.')
+                    if strategy_budget.max_open_trades is not None and open_strategy_trades >= strategy_budget.max_open_trades:
+                        strategy_reasons.append('The configured maximum open-trade count for this strategy has been reached.')
+                    strategy_context = {
+                        'strategy_id': strategy_id,
+                        'daily_realized_pnl': round(float(strategy_daily_pnl), 2),
+                        'open_trades': open_strategy_trades,
+                        'blocked': bool(strategy_reasons),
+                        'block_reasons': strategy_reasons,
+                    }
             result = calculate_position_risk(
                 float(request.data['capital']),
                 effective_risk_percent,
@@ -547,13 +666,16 @@ class RiskCalculatorView(APIView):
                 )
             result['requested_risk_percent'] = requested_risk_percent
             result['effective_risk_percent'] = effective_risk_percent
-            if context['trading_blocked']:
+            if context['trading_blocked'] or (strategy_context and strategy_context['blocked']):
                 result['quantity_units'] = 0
                 result['lots'] = 0
                 result['max_loss_at_stop'] = 0
                 result['status'] = 'BLOCKED'
-                result['warnings'] = list(dict.fromkeys(result['warnings'] + context['block_reasons']))
+                strategy_reasons = strategy_context['block_reasons'] if strategy_context else []
+                result['warnings'] = list(dict.fromkeys(result['warnings'] + context['block_reasons'] + strategy_reasons))
             result['guard_context'] = context
+            result['strategy_budget'] = _strategy_budget_payload(strategy_budget) if strategy_budget else None
+            result['strategy_context'] = strategy_context
             result['policy'] = _risk_profile_payload(profile)
             return Response(result)
         except (KeyError, TypeError, ValueError, InvalidOperation) as exc:
