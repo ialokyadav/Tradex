@@ -23,6 +23,14 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
   const [scannerMinOi, setScannerMinOi] = useState('0');
   const [scannerMinVolume, setScannerMinVolume] = useState('0');
   const [scannerMaxSpread, setScannerMaxSpread] = useState('5');
+  const [scannerMaxAtmDistance, setScannerMaxAtmDistance] = useState('1.5');
+  const [scannerMinIv, setScannerMinIv] = useState('20');
+  const [scannerMaxIv, setScannerMaxIv] = useState('15');
+  const [scannerMinVolumeOiRatio, setScannerMinVolumeOiRatio] = useState('0.5');
+  const [scannerMinScore, setScannerMinScore] = useState('0');
+  const [scannerActivityWeight, setScannerActivityWeight] = useState('12');
+  const [scannerOiWeight, setScannerOiWeight] = useState('0.5');
+  const [scannerIvBonus, setScannerIvBonus] = useState('10');
   const [savedScans, setSavedScans] = useState([]);
   const [savedScanName, setSavedScanName] = useState('');
   const [savedScanLoading, setSavedScanLoading] = useState(false);
@@ -125,7 +133,7 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
       const response = await fetch(`${API}/api/options/scanner/saved/`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Token ${token}` },
-        body: JSON.stringify({ name: savedScanName.trim(), provider, expiry, filters: { scan_type: scannerType, min_oi: scannerMinOi, min_volume: scannerMinVolume, max_spread_percent: scannerMaxSpread, max_quote_age_seconds: 60, limit: 50 } }),
+        body: JSON.stringify({ name: savedScanName.trim(), provider, expiry, filters: { scan_type: scannerType, min_oi: scannerMinOi, min_volume: scannerMinVolume, max_spread_percent: scannerMaxSpread, max_quote_age_seconds: 60, limit: 50, max_atm_distance_percent: scannerMaxAtmDistance, min_iv: scannerMinIv, max_iv: scannerMaxIv, min_volume_oi_ratio: scannerMinVolumeOiRatio, min_score: scannerMinScore, activity_weight: scannerActivityWeight, oi_change_weight: scannerOiWeight, iv_bonus: scannerIvBonus } }),
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.detail || 'Unable to save scanner configuration.');
@@ -142,6 +150,14 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
     setScannerMinOi(String(scan.filters.min_oi ?? 0));
     setScannerMinVolume(String(scan.filters.min_volume ?? 0));
     setScannerMaxSpread(String(scan.filters.max_spread_percent ?? 5));
+    setScannerMaxAtmDistance(String(scan.filters.max_atm_distance_percent ?? 1.5));
+    setScannerMinIv(String(scan.filters.min_iv ?? 20));
+    setScannerMaxIv(String(scan.filters.max_iv ?? 15));
+    setScannerMinVolumeOiRatio(String(scan.filters.min_volume_oi_ratio ?? 0.5));
+    setScannerMinScore(String(scan.filters.min_score ?? 0));
+    setScannerActivityWeight(String(scan.filters.activity_weight ?? 12));
+    setScannerOiWeight(String(scan.filters.oi_change_weight ?? 0.5));
+    setScannerIvBonus(String(scan.filters.iv_bonus ?? 10));
     setExpiry(scan.expiry || '');
   }
 
@@ -161,6 +177,10 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
         provider, scan_type: scannerType, min_oi: scannerMinOi,
         min_volume: scannerMinVolume, max_spread_percent: scannerMaxSpread,
         max_quote_age_seconds: '60', limit: '50',
+        max_atm_distance_percent: scannerMaxAtmDistance, min_iv: scannerMinIv,
+        max_iv: scannerMaxIv, min_volume_oi_ratio: scannerMinVolumeOiRatio,
+        min_score: scannerMinScore, activity_weight: scannerActivityWeight,
+        oi_change_weight: scannerOiWeight, iv_bonus: scannerIvBonus,
       });
       if (expiry) query.set('expiry', expiry);
       const response = await fetch(`${API}/api/options/scanner/?${query}`);
@@ -927,10 +947,23 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
           <option value="high_activity">High activity</option>
           <option value="oi_build_up">Positive OI build-up</option>
           <option value="volatility">IV available</option>
+          <option value="near_atm">Near ATM</option>
+          <option value="high_iv">High IV</option>
+          <option value="low_iv">Low IV</option>
+          <option value="oi_unwinding">OI unwinding</option>
+          <option value="volume_surge">Volume/OI surge</option>
         </select></label>
         <label>Minimum OI <input type="number" min="0" value={scannerMinOi} onChange={e => setScannerMinOi(e.target.value)} /></label>
         <label>Minimum volume <input type="number" min="0" value={scannerMinVolume} onChange={e => setScannerMinVolume(e.target.value)} /></label>
         <label>Max spread % <input type="number" min="0.01" step="0.1" value={scannerMaxSpread} onChange={e => setScannerMaxSpread(e.target.value)} /></label>
+        <label>Max ATM distance % <input type="number" min="0.01" step="0.1" value={scannerMaxAtmDistance} onChange={e => setScannerMaxAtmDistance(e.target.value)} /></label>
+        <label>High IV min <input type="number" min="0" step="0.1" value={scannerMinIv} onChange={e => setScannerMinIv(e.target.value)} /></label>
+        <label>Low IV max <input type="number" min="0" step="0.1" value={scannerMaxIv} onChange={e => setScannerMaxIv(e.target.value)} /></label>
+        <label>Volume/OI min <input type="number" min="0" step="0.05" value={scannerMinVolumeOiRatio} onChange={e => setScannerMinVolumeOiRatio(e.target.value)} /></label>
+        <label>Min score <input type="number" min="0" step="0.5" value={scannerMinScore} onChange={e => setScannerMinScore(e.target.value)} /></label>
+        <label>Activity weight <input type="number" min="0" step="0.5" value={scannerActivityWeight} onChange={e => setScannerActivityWeight(e.target.value)} /></label>
+        <label>OI-change weight <input type="number" min="0" step="0.1" value={scannerOiWeight} onChange={e => setScannerOiWeight(e.target.value)} /></label>
+        <label>IV bonus <input type="number" min="0" step="0.5" value={scannerIvBonus} onChange={e => setScannerIvBonus(e.target.value)} /></label>
         <button onClick={loadScanner} disabled={scannerLoading || provider !== 'upstox'}>{scannerLoading ? 'Scanning…' : 'Run live scan'}</button>
         <label>Save as <input maxLength="64" value={savedScanName} onChange={e => setSavedScanName(e.target.value)} placeholder="e.g. Morning CE" /></label>
         <button onClick={saveScannerConfig} disabled={savedScanLoading}>{savedScanLoading ? 'Saving…' : 'Save scan'}</button>
