@@ -10,7 +10,9 @@ def _leg(value):
     def number(source, key):
         raw = source.get(key)
         return float(raw) if isinstance(raw, (int, float)) else None
-    return {'instrument_key': value.get('instrument_key'), 'ltp': number(market, 'ltp'), 'previous_close': number(market, 'close_price'), 'bid': number(market, 'bid_price'), 'ask': number(market, 'ask_price'), 'volume': number(market, 'volume'), 'oi': number(market, 'oi'), 'iv': number(greeks, 'iv'), 'delta': number(greeks, 'delta'), 'gamma': number(greeks, 'gamma'), 'theta': number(greeks, 'theta'), 'vega': number(greeks, 'vega')}
+    ltp = number(market, 'ltp')
+    previous_close = number(market, 'close_price')
+    return {'instrument_key': value.get('instrument_key'), 'ltp': ltp, 'previous_close': previous_close, 'change': round(ltp-previous_close, 2) if ltp is not None and previous_close is not None else None, 'change_oi': None, 'bid': number(market, 'bid_price'), 'ask': number(market, 'ask_price'), 'volume': number(market, 'volume'), 'oi': number(market, 'oi'), 'iv': number(greeks, 'iv'), 'delta': number(greeks, 'delta'), 'gamma': number(greeks, 'gamma'), 'theta': number(greeks, 'theta'), 'vega': number(greeks, 'vega')}
 
 def get_option_chain(provider_name='upstox', expiry=None):
     provider = get_provider(provider_name)
