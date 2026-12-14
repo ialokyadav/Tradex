@@ -326,7 +326,7 @@ class UpstoxMarketDataProvider:
             net_change = float(quote.get('net_change') or 0)
             indices.append({
                 'symbol': item.get('name') or item.get('trading_symbol'),
-                'label': 'GLOBAL',
+                'label': f"GLOBAL · {item.get('latency') or 'provider cadence'}",
                 'value': float(quote['last_price']),
                 'change': round(net_change / close * 100, 2) if close else 0,
                 'country': item.get('country'),
