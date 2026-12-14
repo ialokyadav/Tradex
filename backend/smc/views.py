@@ -4,7 +4,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from market.services import MarketDataError
-from .services import analyze_symbol, backtest_symbol, scan_market
+from .services import analyze_multi_timeframe, analyze_symbol, backtest_symbol, scan_market
 
 
 class SMCAnalyzeView(APIView):
@@ -56,6 +56,24 @@ class SMCBacktestView(APIView):
                 request.query_params.get("outputsize", 300),
                 reward_risk,
                 max_hold,
+            )
+            return Response(payload)
+        except (MarketDataError, ValueError, TypeError) as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_502_BAD_GATEWAY)
+
+
+class SMCMultiTimeframeView(APIView):
+    permission_classes = [AllowAny]
+    authentication_classes = []
+
+    def get(self, request, symbol):
+        intervals = request.query_params.get("intervals", "5min,15min,1h,4h").split(",")
+        try:
+            payload = analyze_multi_timeframe(
+                symbol,
+                request.query_params.get("provider"),
+                intervals,
+                request.query_params.get("outputsize", 180),
             )
             return Response(payload)
         except (MarketDataError, ValueError, TypeError) as exc:
