@@ -396,7 +396,7 @@ class RiskAndGreeksInputValidationTests(SimpleTestCase):
     def test_risk_supports_short_trade_target_direction(self):
         result = calculate_position_risk(100000, 1, 100, 125, 25, side='SELL')
         self.assertEqual(result['quantity_units'], 40)
-        self.assertEqual(result['max_profit_targets'], [-1000, -2000, -3000])
+        self.assertEqual(result['max_profit_targets'], [1000, 2000, 3000])
         self.assertEqual(result['side'], 'SELL')
 
     def test_risk_requires_stop_on_correct_side(self):
