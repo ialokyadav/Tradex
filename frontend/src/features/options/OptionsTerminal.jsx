@@ -47,7 +47,7 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
   const [alerts, setAlerts] = useState([]);
   const [alertEvents, setAlertEvents] = useState([]);
   const [journalData, setJournalData] = useState(null);
-  const [journalForm, setJournalForm] = useState({ expiry: '', strike: '', option_type: 'CE', side: 'BUY', quantity: '1', entry_premium: '', charges: '0', setup: '', entry_notes: '' });
+  const [journalForm, setJournalForm] = useState({ expiry: '', strike: '', option_type: 'CE', side: 'BUY', quantity: '1', entry_premium: '', charges: '0', strategy_id: '', setup: '', entry_notes: '' });
   const [exitPremiums, setExitPremiums] = useState({});
   const [portfolioPositions, setPortfolioPositions] = useState([{ spot: '', strike: '', days: '', iv: '', mark_premium: '', type: 'CE', side: 'BUY', quantity: '1', contract_multiplier: '1' }]);
   const [portfolioResult, setPortfolioResult] = useState(null);
@@ -158,7 +158,7 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.detail || 'Unable to save journal trade.');
-      setJournalForm({ expiry: '', strike: '', option_type: 'CE', side: 'BUY', quantity: '1', entry_premium: '', charges: '0', setup: '', entry_notes: '' });
+      setJournalForm({ expiry: '', strike: '', option_type: 'CE', side: 'BUY', quantity: '1', entry_premium: '', charges: '0', strategy_id: '', setup: '', entry_notes: '' });
       await loadOptionJournal();
     } catch (err) { setError(err.message); }
   }
@@ -782,7 +782,7 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
     if (tab === 'risk') { loadRiskPolicy(); loadRiskPresets(); loadStrategyRiskBudgets(); loadStrategyPresets(); }
     if (tab === 'history') loadHistory();
     if (tab === 'strategy') loadStrategyPresets();
-    if (tab === 'journal') loadOptionJournal();
+    if (tab === 'journal') { loadOptionJournal(); loadStrategyPresets(); }
     if (tab === 'paper') loadPaperSignals();
     if (tab === 'contracts') loadContracts();
   }, [tab, provider]);
@@ -1112,7 +1112,8 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
         <label>Quantity (units) <input type="number" min="1" required value={journalForm.quantity} onChange={e=>setJournalForm({...journalForm,quantity:e.target.value})}/></label>
         <label>Entry premium <input type="number" min="0.01" step="any" required value={journalForm.entry_premium} onChange={e=>setJournalForm({...journalForm,entry_premium:e.target.value})}/></label>
         <label>Charges total <input type="number" min="0" step="any" value={journalForm.charges} onChange={e=>setJournalForm({...journalForm,charges:e.target.value})}/></label>
-        <label>Setup <input value={journalForm.setup} onChange={e=>setJournalForm({...journalForm,setup:e.target.value})} placeholder="e.g. breakout"/></label>
+        <label>Strategy budget ID <select value={journalForm.strategy_id} onChange={e=>setJournalForm({...journalForm,strategy_id:e.target.value})}><option value="">No strategy budget</option>{strategyPresets.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+        <label>Setup notes <input value={journalForm.setup} onChange={e=>setJournalForm({...journalForm,setup:e.target.value})} placeholder="e.g. 15m BOS / opening-range sweep"/></label>
         <label>Entry notes <input value={journalForm.entry_notes} onChange={e=>setJournalForm({...journalForm,entry_notes:e.target.value})}/></label>
         <button type="submit">Save open trade</button>
       </form>
@@ -1120,7 +1121,7 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
         <div className="options-kpis"><div><small>NET REALIZED P&L</small><b className={journalData.performance.net_realized_pnl>=0?'positive':'negative'}>{money(journalData.performance.net_realized_pnl)}</b></div><div><small>WIN RATE</small><b>{journalData.performance.win_rate_percent == null?'—':fmt(journalData.performance.win_rate_percent)+'%'}</b></div><div><small>EXPECTANCY</small><b>{money(journalData.performance.expectancy_per_closed_trade)}</b></div><div><small>PROFIT FACTOR</small><b>{journalData.performance.profit_factor ?? '—'}</b></div><div><small>MAX DRAWDOWN</small><b>{money(journalData.performance.maximum_drawdown)}</b></div><div><small>OPEN / CLOSED</small><b>{journalData.performance.open_trades} / {journalData.performance.closed_trades}</b></div></div>
         <div className="options-empty">Manual records only. Close each trade using its actual exit premium and final charges. Open trades are excluded from realized performance.</div>
         {journalData.trades.length ? journalData.trades.map(trade=><div className="options-toolbar strategy-inputs" key={trade.id}>
-          <b>{trade.underlying} {trade.strike} {trade.option_type} · {trade.side}</b><span>{trade.status}</span><span>Entry {money(trade.entry_premium)} × {trade.quantity}</span>
+          <b>{trade.underlying} {trade.strike} {trade.option_type} · {trade.side}</b><span>{trade.status}</span><span>{trade.strategy_id ? (strategyPresets.find(item=>item.id===trade.strategy_id)?.name || trade.strategy_id) : 'No strategy budget'}</span><span>Entry {money(trade.entry_premium)} × {trade.quantity}</span>
           {trade.status==='OPEN' ? <><label>Exit premium <input type="number" min="0.01" step="any" value={exitPremiums[trade.id] || ''} onChange={e=>setExitPremiums({...exitPremiums,[trade.id]:e.target.value})}/></label><button onClick={()=>closeOptionTrade(trade.id,trade.charges)}>Close trade</button></> : <span className={trade.net_pnl>=0?'positive':'negative'}>Net {money(trade.net_pnl)}</span>}
           <button onClick={()=>deleteOptionTrade(trade.id)}>Delete</button>
         </div>) : <div className="options-empty">No options trades saved yet.</div>}
