@@ -931,3 +931,20 @@ class UpstoxMalformedMarginResponseTests(SimpleTestCase):
         provider.session.post = Mock(return_value=response)
         with self.assertRaisesMessage(MarketDataError, 'valid margin estimate'):
             provider.margin_estimate([])
+
+
+class UpstoxPortfolioSnapshotAdapterTests(SimpleTestCase):
+    def test_portfolio_snapshot_reads_positions_and_holdings_without_writes(self):
+        provider = UpstoxMarketDataProvider()
+        provider.access_token = 'test-token'
+        provider._request = Mock(side_effect=[
+            [{'instrument_token': 'NSE_FO|NIFTYCE', 'quantity': 50, 'pnl': 100}],
+            [{'instrument_token': 'NSE_EQ|SBIN', 'quantity': 10, 'pnl': 20}],
+        ])
+        result = provider.portfolio_snapshot()
+        self.assertEqual(len(result['positions']), 1)
+        self.assertEqual(len(result['holdings']), 1)
+        self.assertEqual(result['source'], 'upstox')
+        self.assertEqual(provider._request.call_count, 2)
+        self.assertEqual(provider._request.call_args_list[0].args[0], 'https://api.upstox.com/v2/portfolio/short-term-positions')
+        self.assertEqual(provider._request.call_args_list[1].args[0], 'https://api.upstox.com/v2/portfolio/long-term-holdings')
