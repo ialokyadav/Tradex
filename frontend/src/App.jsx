@@ -59,18 +59,23 @@ function SmartMoneyPanel({ stock }) {
 
   useEffect(() => {
     let active = true;
-    setLoading(true);
-    setError('');
-    fetch(API + "/api/market/structure/" + encodeURIComponent(stock.symbol) + "/?interval=15min")
-      .then(async response => {
+    async function loadStructure() {
+      setLoading(true);
+      try {
+        const response = await fetch(API + "/api/market/structure/" + encodeURIComponent(stock.symbol) + "/?interval=15min");
         const payload = await response.json();
         if (!response.ok) throw new Error(payload.detail || 'Market structure feed unavailable.');
-        return payload;
-      })
-      .then(payload => { if (active) setAnalysis(payload); })
-      .catch(requestError => { if (active) setError(requestError.message); })
-      .finally(() => { if (active) setLoading(false); });
-    return () => { active = false; };
+        if (active) { setAnalysis(payload); setError(''); }
+      } catch (requestError) {
+        if (active) setError(requestError.message);
+      } finally {
+        if (active) setLoading(false);
+      }
+    }
+    setAnalysis(null);
+    loadStructure();
+    const timer = setInterval(loadStructure, 60000);
+    return () => { active = false; clearInterval(timer); };
   }, [stock.symbol]);
 
   useEffect(() => {
