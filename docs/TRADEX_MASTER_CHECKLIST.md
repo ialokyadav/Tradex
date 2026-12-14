@@ -92,10 +92,12 @@ Legend:
 - [x] Add optional local SHAP feature attribution to the top ten options-premium forecasts; missing SHAP or explanation errors do not block forecasts.
 - [~] Separate volatility forecasting, confidence intervals, calibration, regime detection and model-drift monitoring remain pending.
 - [x] User-scoped paper-signal ledger stores CE/PE recommendation snapshots and tracks subsequent NIFTY underlying direction over a configurable candle horizon.
-- [~] Paper outcomes currently measure underlying-direction agreement only; option-premium realized performance and prediction attribution to journal fills are not claimed.
-- [x] Recommendation now requires two-sided positive/non-crossed quotes, configurable spread ceiling, displayed depth, traded volume and OI; it abstains when any required market-quality field is missing or below threshold.
-- [x] Surface the selected contract's spread/depth/volume/OI and explicitly report that the option-chain endpoint does not supply a per-contract quote timestamp; chain fetch time is not treated as quote freshness.
-- [~] Thresholds are configurable defaults, not exchange-mandated liquidity rules; stronger time-based stale-quote gates need a timestamped quote source. SHAP is attribution, not causal proof or probability.
+- [x] Track distinct post-signal fresh V3 option bid snapshots for the same instrument key against the captured entry ask; calculate premium mark-change percentage and positive/negative/flat status after the configured observation horizon.
+- [~] Premium tracking is an indicative bid-vs-ask mark comparison, not execution/fills, net P&L or realized returns; charges, quantity, slippage and prediction attribution to journal fills remain pending.
+- [x] Recommendation requires fresh Upstox V3 Full Market Quotes snapshots (default max age 60 seconds), positive/non-crossed bid/ask, configured spread ceiling, displayed depth, traded volume and OI.
+- [x] Recommendation requires all five option Greeks (IV, delta, gamma, theta, vega) to be present and within valid ranges; missing or invalid fields force NO TRADE.
+- [x] UI displays exchange snapshot timestamp/age, spread, depth, volume/OI and all five Greeks; option-chain retrieval time is not substituted for quote freshness.
+- [~] Thresholds are configurable defaults, not exchange-mandated liquidity rules. SHAP is attribution, not causal proof or probability.
 - [ ] Do not enable automatic order placement; AI remains recommendation-only.
 
 ## 7. Risk management and trade planning
