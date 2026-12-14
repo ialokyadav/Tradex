@@ -312,3 +312,75 @@ class OptionJournalAndPortfolioRiskTests(TestCase):
             'positions': [{'spot': 25000, 'strike': 25000, 'days': 7, 'iv': 0.2, 'type': 'CALL'}],
         }, format='json')
         self.assertEqual(response.status_code, 400)
+
+
+from .data import get_option_contracts
+
+
+class OptionContractMasterTests(SimpleTestCase):
+    class Provider:
+        name = 'upstox'
+        base_url = 'https://api.upstox.com'
+
+        def _instruments(self):
+            return {'NIFTY 50': 'NSE_INDEX|Nifty 50'}
+
+        def _request(self, url, params):
+            self.requested = (url, params)
+            return [
+                {
+                    'name': 'NIFTY 25000 CE',
+                    'exchange': 'NSE',
+                    'segment': 'NSE_FO',
+                    'expiry': '2026-12-31',
+                    'instrument_key': 'NSE_FO|NIFTYTESTCE',
+                    'exchange_token': '999001',
+                    'trading_symbol': 'NIFTY 25000 CE 31 DEC 26',
+                    'instrument_type': 'CE',
+                    'underlying_key': 'NSE_INDEX|Nifty 50',
+                    'underlying_symbol': 'NIFTY',
+                    'strike_price': 25000,
+                    'lot_size': 65,
+                    'tick_size': 0.05,
+                    'freeze_quantity': 1800,
+                    'minimum_lot': 65,
+                    'weekly': True,
+                },
+                {
+                    'instrument_type': 'FUT',
+                    'strike_price': 25000,
+                    'lot_size': 65,
+                    'tick_size': 0.05,
+                    'expiry': '2026-12-31',
+                    'instrument_key': 'NSE_FO|FUT',
+                },
+            ]
+
+    @patch('ai_options.data.get_provider')
+    def test_contract_master_uses_broker_lot_tick_and_freeze_fields(self, get_provider_mock):
+        provider = self.Provider()
+        get_provider_mock.return_value = provider
+        result = get_option_contracts('upstox', '2026-12-31')
+        self.assertEqual(result['count'], 1)
+        contract = result['contracts'][0]
+        self.assertEqual(contract['lot_size'], 65)
+        self.assertEqual(contract['tick_size'], 0.05)
+        self.assertEqual(contract['freeze_quantity'], 1800)
+        self.assertEqual(contract['instrument_type'], 'CE')
+        self.assertEqual(provider.requested[1]['expiry_date'], '2026-12-31')
+
+    @patch('ai_options.views.get_option_contracts')
+    def test_contract_master_endpoint_returns_live_contract_spec_fields(self, get_contracts):
+        get_contracts.return_value = {
+            'source': 'upstox',
+            'status': 'BROKER_CONTRACT_MASTER',
+            'count': 1,
+            'contracts': [{'lot_size': 65, 'tick_size': 0.05, 'freeze_quantity': 1800}],
+        }
+        response = APIClient().get('/api/options/contracts/?provider=upstox&expiry=2026-12-31')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['contracts'][0]['lot_size'], 65)
+
+    def test_yahoo_contract_master_is_explicitly_unavailable(self):
+        with self.assertRaises(Exception):
+            get_option_contracts('yahoo')
