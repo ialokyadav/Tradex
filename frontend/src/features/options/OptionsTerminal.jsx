@@ -71,6 +71,8 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
   const [journalForm, setJournalForm] = useState({ expiry: '', strike: '', option_type: 'CE', side: 'BUY', quantity: '1', entry_premium: '', charges: '0', strategy_id: '', setup: '', entry_notes: '', tags: '', paper_signal_id: '' });
   const [journalReviewDrafts, setJournalReviewDrafts] = useState({});
   const [exitPremiums, setExitPremiums] = useState({});
+  const [brokerPortfolio, setBrokerPortfolio] = useState(null);
+  const [brokerPortfolioLoading, setBrokerPortfolioLoading] = useState(false);
   const [portfolioPositions, setPortfolioPositions] = useState([{ spot: '', strike: '', days: '', iv: '', mark_premium: '', type: 'CE', side: 'BUY', quantity: '1', contract_multiplier: '1' }]);
   const [portfolioResult, setPortfolioResult] = useState(null);
   const [portfolioStress, setPortfolioStress] = useState(null);
@@ -351,6 +353,22 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
       if (!response.ok && response.status !== 204) throw new Error('Unable to delete journal trade.');
       await loadOptionJournal();
     } catch (err) { setError(err.message); }
+  }
+
+  async function loadBrokerPortfolio() {
+    const token = localStorage.getItem('tradex_token');
+    if (!token) { setError('Sign in to sync your Upstox portfolio.'); return; }
+    if (provider !== 'upstox') { setError('Broker portfolio sync is available only through Upstox.'); return; }
+    setBrokerPortfolioLoading(true); setBrokerPortfolio(null); setError('');
+    try {
+      const response = await fetch(`${API}/api/options/portfolio/broker/?provider=upstox`, {
+        headers: { Authorization: `Token ${token}` },
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Upstox portfolio snapshot unavailable.');
+      setBrokerPortfolio(data);
+    } catch (err) { setError(err.message); }
+    finally { setBrokerPortfolioLoading(false); }
   }
 
   async function calculatePortfolioGreeks() {
@@ -1160,6 +1178,15 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
     </>}
 
     {tab === 'portfolio' && <>
+      <section className="options-risk-policy">
+        <div className="options-panel-heading"><div><h3>Live Upstox positions and holdings</h3><p>Read-only broker account snapshot. Requires valid account API access and any static-IP restriction configured by Upstox.</p></div><button type="button" onClick={loadBrokerPortfolio} disabled={brokerPortfolioLoading || provider !== 'upstox'}>{brokerPortfolioLoading ? 'Syncing…' : 'Sync broker portfolio'}</button></div>
+        {brokerPortfolio && <>
+          <div className="options-kpis"><div><small>OPEN POSITIONS</small><b>{brokerPortfolio.positions.length}</b></div><div><small>LONG-TERM HOLDINGS</small><b>{brokerPortfolio.holdings.length}</b></div><div><small>SNAPSHOT TIME</small><b>{new Date(brokerPortfolio.captured_at).toLocaleTimeString('en-IN')}</b></div></div>
+          <div className="options-table-wrap"><table className="options-table"><thead><tr><th>POSITION</th><th>INSTRUMENT</th><th>QTY</th><th>AVG PRICE</th><th>LTP</th><th>UNREALIZED P&L</th><th>REALIZED P&L</th></tr></thead><tbody>{brokerPortfolio.positions.map((item,index)=><tr key={item.instrument_token || index}><td>{item.trading_symbol || '—'}</td><td>{item.instrument_token || '—'}</td><td>{item.quantity ?? '—'}</td><td>{money(item.average_price)}</td><td>{money(item.last_price)}</td><td>{money(item.unrealised)}</td><td>{money(item.realised)}</td></tr>)}</tbody></table></div>
+          <div className="options-table-wrap"><table className="options-table"><thead><tr><th>HOLDING</th><th>INSTRUMENT</th><th>QTY</th><th>AVG PRICE</th><th>LTP</th><th>P&L</th><th>DAY CHANGE</th></tr></thead><tbody>{brokerPortfolio.holdings.map((item,index)=><tr key={item.instrument_token || index}><td>{item.trading_symbol || item.company_name || '—'}</td><td>{item.instrument_token || '—'}</td><td>{item.quantity ?? '—'}</td><td>{money(item.average_price)}</td><td>{money(item.last_price)}</td><td>{money(item.pnl)}</td><td>{item.day_change_percentage == null ? '—' : fmt(item.day_change_percentage)+'%'}</td></tr>)}</tbody></table></div>
+          <p className="options-footnote">{brokerPortfolio.disclaimer}</p>
+        </>}
+      </section>
       <div className="options-empty">Enter actual open positions and the contract multiplier from your instrument master. This is manual model-based risk aggregation, not a broker position sync or margin calculation.</div>
       {portfolioPositions.map((position,index)=><div className="options-toolbar strategy-inputs" key={index}>
         <label>Spot <input type="number" value={position.spot} onChange={e=>setPortfolioPositions(portfolioPositions.map((item,i)=>i===index?{...item,spot:e.target.value}:item))}/></label>
