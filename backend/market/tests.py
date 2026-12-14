@@ -591,7 +591,9 @@ class MarketTickConsumerTests(TransactionTestCase):
             await communicator.send_json_to({'action': 'subscribe', 'instruments': ['NSE_INDEX|Nifty 50']})
             error = await communicator.receive_json_from()
             self.assertEqual(error['type'], 'error')
-            self.assertEqual(await communicator.wait(), 4401)
+            close_event = await communicator.receive_output()
+            self.assertEqual(close_event['type'], 'websocket.close')
+            self.assertEqual(close_event['code'], 4401)
 
         async_to_sync(scenario)()
 
