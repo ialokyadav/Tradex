@@ -1034,6 +1034,7 @@ class PaperSignalTests(TestCase):
 
         with patch('ai_options.views.get_provider', return_value=Provider()), \
              patch('ai_options.views.get_option_chain', return_value=self.chain), \
+             patch('ai_options.views.enrich_option_chain_quotes', side_effect=lambda value: value), \
              patch('ai_options.views.archive_option_chain'), \
              patch('ai_options.views.build_recommendation', return_value=self.recommendation):
             response = self.client.post('/api/options/paper-signals/', {
@@ -1051,6 +1052,7 @@ class PaperSignalTests(TestCase):
     def test_abstention_is_not_saved_as_a_trade_signal(self):
         with patch('ai_options.views.get_provider') as provider, \
              patch('ai_options.views.get_option_chain', return_value=self.chain), \
+             patch('ai_options.views.enrich_option_chain_quotes', side_effect=lambda value: value), \
              patch('ai_options.views.archive_option_chain'), \
              patch('ai_options.views.build_recommendation', return_value={
                  'signal': 'NO TRADE', 'reason': 'Low conviction', 'option': None,
