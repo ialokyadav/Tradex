@@ -19,8 +19,26 @@ export function getSMCAnalysis(symbol, { provider, interval = '15min', outputsiz
   return request('/api/smc/analyze/' + encodeURIComponent(symbol) + '/?' + query({ provider, interval, outputsize }), signal);
 }
 
-export function scanSMC({ provider, interval = '15min', symbols = [], limit = 40, signal } = {}) {
-  return request('/api/smc/scan/?' + query({ provider, interval, symbols: symbols.join(','), limit }), signal);
+export function scanSMC({
+  provider,
+  interval = '15min',
+  symbols = [],
+  limit = 40,
+  filters = {},
+  weights = {},
+  signal,
+} = {}) {
+  return request('/api/smc/scan/?' + query({
+    provider, interval, symbols: symbols.join(','), limit,
+    bias: filters.bias || 'any',
+    min_score: filters.min_score ?? 0,
+    min_relative_volume: filters.min_relative_volume,
+    require_fresh_ob: filters.require_fresh_ob ? 'true' : 'false',
+    weight_structure: weights.structure ?? 35,
+    weight_momentum: weights.momentum ?? 25,
+    weight_volume: weights.volume ?? 20,
+    weight_indicator_alignment: weights.indicator_alignment ?? 20,
+  }), signal);
 }
 
 export function backtestSMC(symbol, { provider, interval = '15min', outputsize = 300, reward_risk = 2, max_hold = 30, signal } = {}) {
