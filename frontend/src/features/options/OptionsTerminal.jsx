@@ -23,6 +23,10 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
   const [expiry, setExpiry] = useState('');
   const [training, setTraining] = useState(false);
   const [trainingResult, setTrainingResult] = useState(null);
+  const [premiumTraining, setPremiumTraining] = useState(false);
+  const [premiumTrainingResult, setPremiumTrainingResult] = useState(null);
+  const [premiumForecast, setPremiumForecast] = useState(null);
+  const [premiumForecastLoading, setPremiumForecastLoading] = useState(false);
   const [payoff, setPayoff] = useState(null);
   const [expiryData, setExpiryData] = useState(null);
   const [riskResult, setRiskResult] = useState(null);
@@ -257,6 +261,36 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
       if (!response.ok) throw new Error(data.detail || 'Greeks sensitivity surface unavailable.');
       setGreeksSurface(data);
     } catch (err) { setError(err.message); }
+  }
+
+  async function trainPremiumModel() {
+    const token = localStorage.getItem('tradex_token');
+    if (!token) { setError('Sign in to train the options-premium model.'); return; }
+    setPremiumTraining(true); setPremiumTrainingResult(null); setError('');
+    try {
+      const response = await fetch(`${API}/api/options/ai/premium/train/`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Token ${token}` },
+        body: JSON.stringify({ provider, expiry: expiry || undefined }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Options-premium model training failed.');
+      setPremiumTrainingResult(data);
+    } catch (err) { setError(err.message); }
+    finally { setPremiumTraining(false); }
+  }
+
+  async function loadPremiumForecast() {
+    setPremiumForecastLoading(true); setPremiumForecast(null); setError('');
+    try {
+      const query = new URLSearchParams({ provider });
+      if (expiry) query.set('expiry', expiry);
+      const response = await fetch(`${API}/api/options/ai/premium/forecast/?${query}`);
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Options-premium forecasts unavailable.');
+      setPremiumForecast(data);
+    } catch (err) { setError(err.message); }
+    finally { setPremiumForecastLoading(false); }
   }
 
   async function loadAI() {
@@ -553,6 +587,35 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
       <div className="ai-options-actions"><button onClick={trainModel} disabled={training}>{training ? 'Training model…' : 'Train / refresh XGBoost model'}</button><button onClick={loadAI}>Generate recommendation</button></div>
       <div className="options-empty">Training uses historical NIFTY candles from the selected provider, with chronological 70/10/20 train/validation/holdout partitions. Holdout metrics are reported separately; model scores are not calibrated probabilities. SHAP explanations are included when the optional SHAP dependency is installed.</div>
       {trainingResult && <div className="options-kpis"><div><small>HOLDOUT ACCURACY</small><b>{(trainingResult.accuracy*100).toFixed(1)}%</b></div><div><small>BALANCED ACCURACY</small><b>{(trainingResult.balanced_accuracy*100).toFixed(1)}%</b></div><div><small>LOG LOSS</small><b>{fmt(trainingResult.log_loss)}</b></div><div><small>HOLDOUT ROWS</small><b>{trainingResult.untouched_holdout_rows}</b></div></div>}
+      <div className="options-toolbar">
+        <button onClick={trainPremiumModel} disabled={premiumTraining || provider !== 'upstox'}>{premiumTraining ? 'Training options model…' : 'Train options-premium XGBoost model'}</button>
+        <button onClick={loadPremiumForecast} disabled={premiumForecastLoading || provider !== 'upstox'}>{premiumForecastLoading ? 'Forecasting…' : 'Forecast next option premiums'}</button>
+      </div>
+      <div className="options-empty">This separate regression model learns next-observation premium returns from archived real Upstox contracts. It uses a chronological 70/15/15 split, purges labels crossing partition boundaries and reports an untouched holdout. At least 500 paired observations, 10 contracts, 20 timestamps and 5 dates are required. It abstains until enough real history exists. Forecasts are not probabilities or trade instructions.</div>
+      {premiumTrainingResult && <div className="ai-recommendation">
+        <div className="ai-recommendation-head"><span>OPTIONS PREMIUM MODEL</span><b>{premiumTrainingResult.status}</b></div>
+        <p>{premiumTrainingResult.detail || 'Model training completed from archived contract observations.'}</p>
+        {premiumTrainingResult.data && <div className="options-kpis">
+          <div><small>PAIRED SAMPLES</small><b>{fmt(premiumTrainingResult.data.sample_count)}</b></div>
+          <div><small>CONTRACTS</small><b>{fmt(premiumTrainingResult.data.unique_contracts)}</b></div>
+          <div><small>TIMESTAMPS</small><b>{fmt(premiumTrainingResult.data.unique_timestamps)}</b></div>
+          <div><small>TRADING DATES</small><b>{fmt(premiumTrainingResult.data.unique_dates)}</b></div>
+        </div>}
+        {premiumTrainingResult.metrics && <div className="options-kpis">
+          <div><small>HOLDOUT MAE (RETURN)</small><b>{fmt(premiumTrainingResult.metrics.mae_return*100)}%</b></div>
+          <div><small>HOLDOUT RMSE</small><b>{fmt(premiumTrainingResult.metrics.rmse_return*100)}%</b></div>
+          <div><small>DIRECTIONAL HIT RATE</small><b>{fmt(premiumTrainingResult.metrics.directional_accuracy_percent)}%</b></div>
+          <div><small>BASELINE MAE</small><b>{fmt(premiumTrainingResult.metrics.baseline_mean_return_mae*100)}%</b></div>
+          <div><small>HOLDOUT ROWS</small><b>{fmt(premiumTrainingResult.metrics.untouched_holdout_rows)}</b></div>
+        </div>}
+      </div>}
+      {premiumForecast && <div className="ai-recommendation">
+        <div className="ai-recommendation-head"><span>NEXT OBSERVATION PREMIUM FORECAST</span><b>{premiumForecast.status}</b></div>
+        <p>{premiumForecast.detail || premiumForecast.disclaimer}</p>
+        {premiumForecast.holdout_metrics && <p>Holdout MAE: {fmt(premiumForecast.holdout_metrics.mae_return*100)}% · Directional hit rate: {fmt(premiumForecast.holdout_metrics.directional_accuracy_percent)}%</p>}
+        {premiumForecast.forecasts?.length ? <div className="options-table-wrap"><table className="options-table"><thead><tr><th>CONTRACT</th><th>CURRENT PREMIUM</th><th>FORECAST PREMIUM</th><th>FORECAST RETURN</th><th>HORIZON</th></tr></thead><tbody>{premiumForecast.forecasts.map(item=><tr key={item.instrument_key}><td>{fmt(item.strike)} {item.option_type}</td><td>{money(item.current_premium)}</td><td>{money(item.predicted_next_observation_premium)}</td><td className={item.predicted_next_observation_return_percent>=0?'positive':'negative'}>{fmt(item.predicted_next_observation_return_percent)}%</td><td>{item.horizon}</td></tr>)}</tbody></table></div> : <div className="options-empty">No forecasts are available. Train the model once the archive meets its minimum history requirements.</div>}
+      </div>}
+
       {recommendation && <div className="ai-recommendation"><div className="ai-recommendation-head"><span>MODEL OUTPUT</span><b className={recommendation.signal === 'CE' ? 'positive' : recommendation.signal === 'PE' ? 'negative' : ''}>{recommendation.signal}</b><small>{recommendation.status}</small></div><p>{recommendation.reason}</p>{recommendation.option && <div className="options-kpis"><div><small>CONTRACT</small><b>{recommendation.option.strike} {recommendation.option.type}</b></div><div><small>ENTRY</small><b>{money(recommendation.entry)}</b></div><div><small>STOP LOSS</small><b>{money(recommendation.stop_loss)}</b></div>{recommendation.targets.map((target,index)=><div key={target}><small>TARGET {index+1}</small><b>{money(target)}</b></div>)}</div>}<ul>{(recommendation.explanations || []).map((line,index)=><li key={index}>{line}</li>)}</ul><small>Execution: recommendation only. No order is sent to Upstox.</small></div>}
     </>}
   </div>;
