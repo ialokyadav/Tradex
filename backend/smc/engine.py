@@ -234,11 +234,77 @@ def _confirmed_swings(rows, window):
     return highs, lows
 
 
+def _equal_liquidity_pools(pivots, rows, side, tolerance):
+    """Group confirmed swing points into equal-high/low liquidity candidates."""
+    pools = []
+    used = set()
+    for index, pivot in enumerate(pivots):
+        if index in used:
+            continue
+        matches = [
+            (other_index, other)
+            for other_index, other in enumerate(pivots[index + 1:], start=index + 1)
+            if other_index not in used and abs(other["price"] - pivot["price"]) <= tolerance
+        ]
+        if not matches:
+            continue
+        group = [pivot] + [item for _, item in matches]
+        used.add(index)
+        used.update(other_index for other_index, _ in matches)
+        level = sum(item["price"] for item in group) / len(group)
+        confirmed_at = max(item["confirmed_at"] for item in group)
+        later = rows[confirmed_at + 1:]
+        if side == "buy-side":
+            swept = any(candle["high"] > level + tolerance and candle["close"] < level for candle in later)
+            pool_type = "EQUAL_HIGHS"
+        else:
+            swept = any(candle["low"] < level - tolerance and candle["close"] > level for candle in later)
+            pool_type = "EQUAL_LOWS"
+        pools.append({
+            "type": pool_type,
+            "side": side,
+            "level": round(level, 4),
+            "tolerance": round(tolerance, 4),
+            "touches": len(group),
+            "first_time": group[0]["time"],
+            "latest_time": group[-1]["time"],
+            "status": "swept" if swept else "resting",
+        })
+    return pools[-20:]
+
+
+def _dealing_range(rows, swing_highs, swing_lows):
+    """Describe premium/discount location inside the recent confirmed swing range."""
+    recent_start = max(0, len(rows) - 100)
+    highs = [item for item in swing_highs if item["index"] >= recent_start]
+    lows = [item for item in swing_lows if item["index"] >= recent_start]
+    if not highs or not lows:
+        return {"high": None, "low": None, "equilibrium": None, "position_pct": None, "zone": "unavailable"}
+    high = max(item["price"] for item in highs)
+    low = min(item["price"] for item in lows)
+    if high <= low:
+        return {"high": round(high, 4), "low": round(low, 4), "equilibrium": None, "position_pct": None, "zone": "unavailable"}
+    equilibrium = (high + low) / 2
+    position = (rows[-1]["close"] - low) / (high - low) * 100
+    zone = "premium" if position > 55 else "discount" if position < 45 else "equilibrium"
+    return {
+        "high": round(high, 4),
+        "low": round(low, 4),
+        "equilibrium": round(equilibrium, 4),
+        "position_pct": round(position, 2),
+        "zone": zone,
+        "lookback_candles": len(rows) - recent_start,
+        "method": "Recent confirmed swing extremes over at most 100 candles; 45-55% is the equilibrium band.",
+    }
+
+
 def analyze_market_structure(candles, swing_window=3, impulse_atr_multiple=1.2):
     rows, rejected = normalize_candles(candles)
     empty = {
         "order_blocks": [], "structure_breaks": [], "fair_value_gaps": [],
-        "liquidity_sweeps": [], "liquidity_levels": [], "indicators": {},
+        "liquidity_sweeps": [], "liquidity_levels": [], "liquidity_pools": [],
+        "dealing_range": {"high": None, "low": None, "equilibrium": None, "position_pct": None, "zone": "unavailable"},
+        "indicators": {},
         "summary": {"trend": "unknown", "bias": "unknown", "setup_score": 0, "score_components": {}, "relative_volume": None, "last_price": rows[-1]["close"] if rows else None, "support": None, "resistance": None, "atr": None, "valid_candles": len(rows), "rejected_candles": rejected},
         "method": "confirmed swing pivots + ATR displacement + zone lifecycle",
         "disclaimer": "Educational OHLCV heuristics only. They cannot identify institutional order ownership or predict future prices.",
@@ -335,6 +401,13 @@ def analyze_market_structure(candles, swing_window=3, impulse_atr_multiple=1.2):
 
     indicators = calculate_indicators(rows)
     latest = rows[-1]
+    equal_tolerance = max(atrs[-1] * 0.15, latest["close"] * 0.0005)
+    liquidity_pools = (
+        _equal_liquidity_pools(swing_highs, rows, "buy-side", equal_tolerance)
+        + _equal_liquidity_pools(swing_lows, rows, "sell-side", equal_tolerance)
+    )
+    liquidity_pools.sort(key=lambda item: item["latest_time"])
+    dealing_range = _dealing_range(rows, swing_highs, swing_lows)
     recent_closes = [r["close"] for r in rows[-min(20, len(rows)):]]
     trend_move = recent_closes[-1] - recent_closes[0]
     efficiency_path = sum(abs(b - a) for a, b in zip(recent_closes, recent_closes[1:]))
@@ -363,7 +436,8 @@ def analyze_market_structure(candles, swing_window=3, impulse_atr_multiple=1.2):
     return {
         "order_blocks": order_blocks[-30:], "structure_breaks": breaks[-40:],
         "fair_value_gaps": gaps[-40:], "liquidity_sweeps": sweeps[-40:],
-        "liquidity_levels": levels, "indicators": indicators, "summary": summary,
+        "liquidity_levels": levels, "liquidity_pools": liquidity_pools,
+        "dealing_range": dealing_range, "indicators": indicators, "summary": summary,
         "method": "confirmed swing pivots + ATR displacement + mitigation/invalidation tracking + volume/EMA/RSI alignment",
         "disclaimer": "Setup score is a rule-based confluence score, not a probability of profit. OHLCV data cannot identify institutional order ownership. Validate with live market conditions and independent testing.",
     }
