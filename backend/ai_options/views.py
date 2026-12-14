@@ -22,10 +22,11 @@ from .data import archive_option_chain, get_option_chain, get_option_contracts
 from .expiry import expiry_analytics
 from .greeks import black_scholes_greeks
 from .ml import train
-from .models import OptionChainSnapshot, OptionTrade, SmartAlert, SmartAlertEvent, UserRiskProfile
+from .models import OptionChainSnapshot, OptionTrade, PaperSignal, SmartAlert, SmartAlertEvent, UserRiskProfile
 from .premium_ml import forecast_chain_premiums, train_premium_forecaster
 from .risk import calculate_position_risk
 from .signals import build_recommendation
+from .paper import evaluate_paper_signal
 
 
 class OptionsChainView(APIView):
@@ -1171,4 +1172,135 @@ class PortfolioStressView(APIView):
             'method': 'Each leg is repriced with Black–Scholes–Merton under the specified spot, absolute IV and time-decay shocks. P&L is measured against the user-entered current mark premium and scaled by quantity × contract multiplier.',
             'assumptions': 'European exercise, continuous risk-free rate, constant dividend-free model and constant shocked IV for each scenario. At/after expiry, intrinsic value is used.',
             'disclaimer': 'Manual scenario analysis only. This is not a maximum-loss guarantee, broker margin, liquidation estimate, market quote or broker-synced portfolio. Actual fills, volatility skew, spreads, liquidity, early exercise and charges can differ.',
+        })
+
+
+def _paper_signal_payload(signal):
+    return {
+        'id': signal.id,
+        'provider': signal.provider,
+        'interval': signal.interval,
+        'signal': signal.signal,
+        'underlying': signal.underlying,
+        'reference_spot': float(signal.reference_spot),
+        'latest_spot': float(signal.latest_spot) if signal.latest_spot is not None else None,
+        'underlying_change_percent': float(signal.change_percent) if signal.change_percent is not None else None,
+        'expiry': signal.expiry,
+        'strike': float(signal.strike) if signal.strike is not None else None,
+        'instrument_key': signal.instrument_key,
+        'entry_premium': float(signal.entry_premium) if signal.entry_premium is not None else None,
+        'stop_loss': float(signal.stop_loss) if signal.stop_loss is not None else None,
+        'targets': signal.targets,
+        'horizon_bars': signal.horizon_bars,
+        'observed_bars': signal.observed_bars,
+        'outcome': signal.outcome,
+        'outcome_basis': 'UNDERLYING_DIRECTION_ONLY',
+        'recommendation': signal.recommendation,
+        'created_at': signal.created_at,
+        'updated_at': signal.updated_at,
+        'resolved_at': signal.resolved_at,
+    }
+
+
+class PaperSignalListCreateView(APIView):
+    """Save an authenticated AI recommendation for paper-only outcome tracking."""
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        rows = PaperSignal.objects.filter(user=request.user)
+        outcome = request.query_params.get('outcome', '').upper()
+        if outcome:
+            if outcome not in dict(PaperSignal.OUTCOMES):
+                return Response({'detail': 'Unknown paper-signal outcome.'}, status=status.HTTP_400_BAD_REQUEST)
+            rows = rows.filter(outcome=outcome)
+        rows = rows[:100]
+        counts = {
+            key: PaperSignal.objects.filter(user=request.user, outcome=key).count()
+            for key, _ in PaperSignal.OUTCOMES
+        }
+        return Response({
+            'count': len(rows),
+            'results': [_paper_signal_payload(item) for item in rows],
+            'outcome_counts': counts,
+            'scope_note': 'Signal quality is scored only against subsequent NIFTY underlying direction. No option exit price or realized P&L is inferred.',
+        })
+
+    def post(self, request):
+        provider_name = str(request.data.get('provider', 'upstox')).lower()
+        interval = str(request.data.get('interval', '15min'))
+        allowed_intervals = {'1min', '5min', '15min', '30min', '1h', '4h', '1day'}
+        try:
+            horizon = int(request.data.get('horizon_bars', 8))
+        except (TypeError, ValueError):
+            return Response({'detail': 'horizon_bars must be an integer.'}, status=status.HTTP_400_BAD_REQUEST)
+        if provider_name not in ('upstox', 'yahoo') or interval not in allowed_intervals:
+            return Response({'detail': 'Choose a supported provider and candle interval.'}, status=status.HTTP_400_BAD_REQUEST)
+        if not 1 <= horizon <= 50:
+            return Response({'detail': 'horizon_bars must be between 1 and 50.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            provider = get_provider(provider_name)
+            candles = provider.candles('NIFTY 50', interval=interval, outputsize=max(60, horizon + 2))
+            if not candles:
+                raise MarketDataError('No NIFTY candles are available to record a paper signal.')
+            chain = get_option_chain(provider_name, request.data.get('expiry'))
+            archive_option_chain(chain)
+            recommendation = build_recommendation(candles, chain, provider_name, interval)
+        except (MarketDataError, ValueError, RuntimeError) as exc:
+            return Response({'detail': str(exc), 'status': 'UNAVAILABLE'}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+
+        signal = recommendation.get('signal')
+        option = recommendation.get('option') or {}
+        if signal not in ('CE', 'PE') or not option.get('instrument_key'):
+            return Response({
+                'detail': recommendation.get('reason') or 'The AI abstained; no directional paper signal was recorded.',
+                'recommendation': recommendation,
+                'recorded': False,
+            }, status=status.HTTP_409_CONFLICT)
+
+        baseline_time = str(candles[-1].get('time', ''))
+        if not baseline_time:
+            return Response({'detail': 'Latest provider candle has no timestamp; a paper signal cannot be anchored safely.'}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+        def decimal_or_none(value):
+            return Decimal(str(value)) if value is not None else None
+
+        item = PaperSignal.objects.create(
+            user=request.user,
+            provider=provider_name,
+            interval=interval,
+            signal=signal,
+            reference_spot=Decimal(str(chain['spot'])),
+            expiry=str(option.get('expiry') or chain.get('expiry') or ''),
+            strike=decimal_or_none(option.get('strike')),
+            instrument_key=str(option.get('instrument_key') or ''),
+            entry_premium=decimal_or_none(recommendation.get('entry')),
+            stop_loss=decimal_or_none(recommendation.get('stop_loss')),
+            targets=recommendation.get('targets') or [],
+            horizon_bars=horizon,
+            baseline_candle_time=baseline_time,
+            last_candle_time=baseline_time,
+            recommendation=recommendation,
+        )
+        return Response({
+            'recorded': True,
+            'result': _paper_signal_payload(item),
+            'detail': 'Paper signal saved. Its outcome will be measured against NIFTY spot movement after the configured number of new candles.',
+        }, status=status.HTTP_201_CREATED)
+
+
+class PaperSignalEvaluateView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        pending = PaperSignal.objects.filter(user=request.user, outcome='PENDING').order_by('created_at')[:100]
+        results = []
+        for signal in pending:
+            try:
+                results.append(evaluate_paper_signal(signal))
+            except (MarketDataError, ValueError, TypeError) as exc:
+                results.append({'id': signal.id, 'status': 'UNAVAILABLE', 'detail': str(exc)})
+        return Response({
+            'results': results,
+            'count': len(results),
+            'detail': 'Only new completed underlying candles are counted. Outcomes are directional research metrics, not option P&L.',
         })
