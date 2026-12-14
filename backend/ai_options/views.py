@@ -68,3 +68,29 @@ class ModelTrainView(APIView):
             return Response({'metrics':train(candles),'source':provider_name,'instrument':'NIFTY 50'})
         except (MarketDataError,ValueError,RuntimeError) as exc:
             return Response({'detail':str(exc)},status=status.HTTP_400_BAD_REQUEST)
+
+
+from .expiry import expiry_analytics
+from .risk import calculate_position_risk
+
+class ExpiryAnalyticsView(APIView):
+    permission_classes=[AllowAny]
+    authentication_classes=[]
+    def get(self,request):
+        provider_name=request.query_params.get('provider','upstox')
+        try:
+            chain=get_option_chain(provider_name,request.query_params.get('expiry'))
+            candles=get_provider(provider_name).candles('NIFTY 50',interval='1day',outputsize=260)
+            return Response(expiry_analytics(chain,candles))
+        except (MarketDataError,ValueError) as exc:
+            return Response({'detail':str(exc),'status':'UNAVAILABLE'},status=status.HTTP_503_SERVICE_UNAVAILABLE)
+
+class RiskCalculatorView(APIView):
+    permission_classes=[AllowAny]
+    authentication_classes=[]
+    def post(self,request):
+        try:
+            result=calculate_position_risk(float(request.data['capital']),float(request.data['risk_percent']),float(request.data['entry']),float(request.data['stop_loss']),int(request.data.get('lot_size',1)),float(request.data.get('daily_pnl',0)),request.data.get('max_daily_loss'),float(request.data.get('exposure',0)),request.data.get('max_exposure'))
+            return Response(result)
+        except (KeyError,TypeError,ValueError) as exc:
+            return Response({'detail':str(exc)},status=status.HTTP_400_BAD_REQUEST)
