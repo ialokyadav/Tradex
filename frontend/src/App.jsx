@@ -112,6 +112,7 @@ function SmartMoneyPanel({ stock, provider }) {
   const sweeps = (analysis?.liquidity_sweeps || []).slice(-4).reverse();
   const liquidityPools = (analysis?.liquidity_pools || []).slice(-4).reverse();
   const dealingRange = analysis?.dealing_range || {};
+  const sessionLiquidity = analysis?.session_liquidity || {};
   const price = value => money(value);
   const bidShare = flow?.depth_imbalance_percent == null
     ? 50
@@ -147,6 +148,10 @@ function SmartMoneyPanel({ stock, provider }) {
           <div className="depth-pressure-row"><span>Dealing range</span><strong>{dealingRange.zone ? dealingRange.zone.toUpperCase() : 'UNAVAILABLE'}</strong></div>
           <div className="depth-pressure-row"><span>Low / EQ / High</span><strong>{dealingRange.low == null ? '—' : price(dealingRange.low) + ' / ' + price(dealingRange.equilibrium) + ' / ' + price(dealingRange.high)}</strong></div>
           <small>{dealingRange.position_pct == null ? 'Not enough confirmed swing points.' : 'Price location: ' + dealingRange.position_pct + '% of recent range.'}</small>
+          <div className="depth-pressure-row"><span>Today session H / L</span><strong>{sessionLiquidity.current_session ? price(sessionLiquidity.current_session.high) + ' / ' + price(sessionLiquidity.current_session.low) : 'Unavailable'}</strong></div>
+          <div className="depth-pressure-row"><span>Previous session H / L</span><strong>{sessionLiquidity.previous_session ? price(sessionLiquidity.previous_session.high) + ' / ' + price(sessionLiquidity.previous_session.low) : 'Unavailable'}</strong></div>
+          <div className="depth-pressure-row"><span>15m opening range</span><strong>{sessionLiquidity.opening_range_15m ? price(sessionLiquidity.opening_range_15m.high) + ' / ' + price(sessionLiquidity.opening_range_15m.low) : 'Unavailable'}</strong></div>
+          <small>{sessionLiquidity.previous_session_sweeps?.length ? sessionLiquidity.previous_session_sweeps.length + ' previous-session liquidity sweep candidate(s).' : sessionLiquidity.reason || 'No previous-session sweep detected in the latest session.'}</small>
         </article>
         <article className="smart-signal-card smart-orderflow-card">
           <div><b>LIVE ORDER-BOOK PRESSURE</b><span>Upstox depth snapshot · refreshes every 15s</span></div>
