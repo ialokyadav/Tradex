@@ -48,9 +48,11 @@ Legend:
 - [x] SMC scanner with custom symbol universe, bias/score/relative-volume/fresh-order-block filters and configurable score weights.
 - [x] Authenticated saved SMC scan configurations.
 - [x] Multi-timeframe analysis and historical order-block-retest research endpoint.
-- [~] Extend market-structure concepts with premium/discount zones, equal highs/lows and session-specific liquidity.
+- [x] Add equal-high/equal-low liquidity-pool candidates with resting/swept status and a recent confirmed-swing premium/discount/equilibrium dealing-range context.
+- [~] Session-specific liquidity windows and time-of-day range classification remain pending.
 - [~] Backtest remains a simplified candle simulation; realistic spread, slippage, fees, liquidity, partial fills and portfolio position sizing are not fully modeled.
-- [ ] Add persistent SMC event alerts, delivery history and signal-review journal.
+- [x] User-scoped SMC event alerts, trigger history and opt-in email delivery use the shared alert subsystem.
+- [ ] Add an SMC-specific signal-review journal with screenshots, annotations and post-event outcomes.
 - [ ] Add broader scanner catalogue and configurable strategy-specific scans.
 
 ## 5. NIFTY options terminal
@@ -79,7 +81,8 @@ Legend:
 - [~] Premium forecast horizon is the next retained snapshot for the same instrument key, not a fixed-time or expiry-price forecast. It is not a probability or trade instruction.
 - [~] Model metadata includes provider, expiry filter, feature list, training time, sample span and holdout metrics; full artifact version registry and drift dashboard remain.
 - [ ] Add separate volatility forecasting, confidence intervals, calibration, regime detection and model-drift monitoring.
-- [ ] Add paper-signal ledger linking each recommendation/forecast to later observed outcomes and performance reports.
+- [x] User-scoped paper-signal ledger stores CE/PE recommendation snapshots and tracks subsequent NIFTY underlying direction over a configurable candle horizon.
+- [~] Paper outcomes currently measure underlying-direction agreement only; option-premium realized performance and prediction attribution to journal fills are not claimed.
 - [ ] Add stronger contract liquidity / spread / stale-quote abstention tests and model explainability for the premium regressor.
 - [ ] Do not enable automatic order placement; AI remains recommendation-only.
 
@@ -100,6 +103,7 @@ Legend:
 - [x] One-shot trigger events and authenticated alert history.
 - [x] In-app alert polling while the Options Terminal is open.
 - [x] Cron-ready `check_option_alerts` Django command with a process lock for scheduled checks while the browser is closed.
+- [x] Add a scheduled `evaluate_paper_signals` Django command for background outcome updates; operator scheduling is still required.
 - [x] Manual NIFTY option trade journal with entry/exit premiums, quantities, charges, notes and setup label.
 - [x] Journal metrics: win rate, realized net P&L, average win/loss, expectancy, profit factor and maximum drawdown.
 - [~] The scheduled worker requires operator-configured cron/task scheduling and a persistent database; there is no hosted scheduler configured by code alone.
@@ -122,6 +126,7 @@ Legend:
 
 ## 10. Testing and release readiness
 - [x] Backend Django tests and frontend Vite build passed on earlier commits in this branch.
+- [x] Add API and evaluator tests for paper-signal capture, user scoping, abstention behavior, new-candle gating and outcome labels.
 - [x] Deterministic tests cover provider behavior, SMC analytics, options analytics/risk, journal/alerts, market internals calculations and Upstox retry policy.
 - [~] CI must be green on the latest commit; earlier CI failures were corrected, but the latest run must finish before merge.
 - [ ] Add frontend component/integration tests and browser-based end-to-end workflows.
@@ -136,9 +141,9 @@ Legend:
 2. Exchange calendar plus full-universe market breadth using an entitled source.
 3. Remaining strategy presets and portfolio stress / max-loss analytics.
 4. SMC event-alert workflows and richer backtest cost/position sizing model.
-5. Paper-signal outcome tracking, model registry and monitoring.
+5. Expand paper-signal review into option-premium outcome attribution; add model registry and drift monitoring.
 6. Notification channels, production infrastructure and end-to-end security/test coverage.
 
 ## Current release boundary
 
-This branch is a substantial implementation foundation, not a production certification. Data completeness depends on provider entitlements and tracked symbols. Options history is collected prospectively from successful Upstox chain reads; Yahoo Finance is not used as an options-chain substitute. Premium forecasts use the next retained snapshot horizon. The AI is recommendation-only and no order is sent to a broker.
+This branch is a substantial implementation foundation, not a production certification. Data completeness depends on provider entitlements and tracked symbols. Options history is collected prospectively from successful Upstox chain reads; Yahoo Finance is not used as an options-chain substitute. Premium forecasts use the next retained snapshot horizon. Paper-signal outcomes score subsequent NIFTY underlying direction only and are not option-premium returns or realized P&L. The AI is recommendation-only and no order is sent to a broker.
