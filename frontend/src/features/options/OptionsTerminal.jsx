@@ -23,6 +23,9 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
   const [scannerMinOi, setScannerMinOi] = useState('0');
   const [scannerMinVolume, setScannerMinVolume] = useState('0');
   const [scannerMaxSpread, setScannerMaxSpread] = useState('5');
+  const [savedScans, setSavedScans] = useState([]);
+  const [savedScanName, setSavedScanName] = useState('');
+  const [savedScanLoading, setSavedScanLoading] = useState(false);
   const [contracts, setContracts] = useState(null);
   const [contractsLoading, setContractsLoading] = useState(false);
   const [chainWindow, setChainWindow] = useState('all');
@@ -101,6 +104,55 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
     finally { setLoading(false); }
   }
 
+  async function loadSavedScans() {
+    const token = localStorage.getItem('tradex_token');
+    if (!token) { setSavedScans([]); return; }
+    try {
+      const response = await fetch(`${API}/api/options/scanner/saved/`, { headers: { Authorization: `Token ${token}` } });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Unable to load saved scanner configurations.');
+      setSavedScans(data);
+    } catch (err) { setError(err.message); }
+  }
+
+  async function saveScannerConfig() {
+    const token = localStorage.getItem('tradex_token');
+    if (!token) { setError('Sign in to save personal scanner configurations.'); return; }
+    if (!savedScanName.trim()) { setError('Enter a name for this scanner configuration.'); return; }
+    setSavedScanLoading(true);
+    try {
+      const response = await fetch(`${API}/api/options/scanner/saved/`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Token ${token}` },
+        body: JSON.stringify({ name: savedScanName.trim(), provider, expiry, filters: { scan_type: scannerType, min_oi: scannerMinOi, min_volume: scannerMinVolume, max_spread_percent: scannerMaxSpread, max_quote_age_seconds: 60, limit: 50 } }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Unable to save scanner configuration.');
+      setSavedScanName('');
+      await loadSavedScans();
+    } catch (err) { setError(err.message); }
+    finally { setSavedScanLoading(false); }
+  }
+
+  function applySavedScanner(scanId) {
+    const scan = savedScans.find(item => String(item.id) === String(scanId));
+    if (!scan) return;
+    setScannerType(scan.filters.scan_type || 'all');
+    setScannerMinOi(String(scan.filters.min_oi ?? 0));
+    setScannerMinVolume(String(scan.filters.min_volume ?? 0));
+    setScannerMaxSpread(String(scan.filters.max_spread_percent ?? 5));
+    setExpiry(scan.expiry || '');
+  }
+
+  async function deleteSavedScanner(scanId) {
+    const token = localStorage.getItem('tradex_token');
+    if (!token) { setError('Sign in to manage saved scanner configurations.'); return; }
+    try {
+      const response = await fetch(`${API}/api/options/scanner/saved/${scanId}/`, { method: 'DELETE', headers: { Authorization: `Token ${token}` } });
+      if (!response.ok && response.status !== 204) { const data = await response.json(); throw new Error(data.detail || 'Unable to delete saved scanner configuration.'); }
+      await loadSavedScans();
+    } catch (err) { setError(err.message); }
+  }
   async function loadScanner() {
     setScannerLoading(true); setScannerData(null); setError('');
     try {
@@ -802,6 +854,7 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
   }
 
   useEffect(() => {
+    if (tab === 'scanner') loadSavedScans();
     if (tab === 'risk') { loadRiskPolicy(); loadRiskPresets(); loadStrategyRiskBudgets(); loadStrategyPresets(); }
     if (tab === 'history') loadHistory();
     if (tab === 'strategy') loadStrategyPresets();
@@ -844,6 +897,7 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
 
     {tab === 'scanner' && <>
       <div className="options-toolbar">
+        <label>Saved scan <select defaultValue="" onChange={e => applySavedScanner(e.target.value)}><option value="">Choose saved configuration</option>{savedScans.map(scan => <option key={scan.id} value={scan.id}>{scan.name}</option>)}</select></label>
         <label>Scan type <select value={scannerType} onChange={e => setScannerType(e.target.value)}>
           <option value="all">All liquid contracts</option>
           <option value="call_momentum">CE momentum</option>
@@ -856,6 +910,9 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
         <label>Minimum volume <input type="number" min="0" value={scannerMinVolume} onChange={e => setScannerMinVolume(e.target.value)} /></label>
         <label>Max spread % <input type="number" min="0.01" step="0.1" value={scannerMaxSpread} onChange={e => setScannerMaxSpread(e.target.value)} /></label>
         <button onClick={loadScanner} disabled={scannerLoading || provider !== 'upstox'}>{scannerLoading ? 'Scanning…' : 'Run live scan'}</button>
+        <label>Save as <input maxLength="64" value={savedScanName} onChange={e => setSavedScanName(e.target.value)} placeholder="e.g. Morning CE" /></label>
+        <button onClick={saveScannerConfig} disabled={savedScanLoading}>{savedScanLoading ? 'Saving…' : 'Save scan'}</button>
+        {savedScans.map(scan => <button key={scan.id} className="secondary" onClick={() => deleteSavedScanner(scan.id)}>Delete {scan.name}</button>)}
       </div>
       {provider !== 'upstox' && <div className="options-empty">Yahoo Finance does not provide this NSE option-chain scanner. Switch to Upstox; no substitute data is shown.</div>}
       {scannerData && <>
