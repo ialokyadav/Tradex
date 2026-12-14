@@ -442,7 +442,7 @@ function App() {
 
         {page === 'options' && <OptionsTerminal provider={provider}/>}
 
-        {page === 'marketbreadth' && <MarketBreadth provider={provider}/ >}
+        {page === 'marketbreadth' && <MarketBreadth provider={provider}/>}
 
         {page === 'smc' && <SmartMoneyScanner provider={provider} stocks={stocks} onOpenChart={symbol => { setSelected(stocks.find(item => item.symbol === symbol) || selected); setPage('orderblocks'); }}/>}
 
