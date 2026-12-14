@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo
 
 NSE_HOLIDAYS = {
     2026: [
+        {"date": "2026-01-15", "name": "Municipal Corporation Election in Maharashtra", "segments": ["EQUITY"], "circular": "NSE/CMTR/72260 dated 2026-01-12"},
         {"date": "2026-01-26", "name": "Republic Day", "segments": ["EQUITY", "F&O"]},
         {"date": "2026-03-03", "name": "Holi", "segments": ["EQUITY", "F&O"]},
         {"date": "2026-03-26", "name": "Shri Ram Navami", "segments": ["EQUITY", "F&O"]},
@@ -83,6 +84,8 @@ def market_calendar(year=None, today=None):
             "exchange": "National Stock Exchange of India",
             "equity_circular": "NSE/CMTR/71775 dated 2025-12-12",
             "fo_circular": "NSE/FAOP/71777 dated 2025-12-12",
+            "equity_addenda": ["NSE/CMTR/72260 dated 2026-01-12"],
+            "addendum_url": "https://archives.nseindia.com/content/circulars/CMTR72260.pdf",
             "url": "https://www.nseindia.com/resources/exchange-communication-holidays",
         },
         "disclaimer": "Exchange may revise holidays, announce additional closures or publish special-session timings separately. Verify with the latest NSE circular before planning trades.",
@@ -90,7 +93,7 @@ def market_calendar(year=None, today=None):
 
 
 def nse_session_status(moment=None, year=None):
-    """Calendar-based session estimate; not a live exchange status feed."""
+    """Report calendar-based NSE cash-equity and F&O session estimates independently."""
     moment = moment or datetime.now(ZoneInfo("Asia/Kolkata"))
     if moment.tzinfo is None:
         moment = moment.replace(tzinfo=ZoneInfo("Asia/Kolkata"))
@@ -105,24 +108,49 @@ def nse_session_status(moment=None, year=None):
         }
 
     today = local.date().isoformat()
-    holiday = next((item for item in calendar["holidays"] if item["date"] == today), None)
-    special = next((item for item in calendar["special_sessions"] if item["date"] == today), None)
-    if special:
-        session = "SPECIAL_SESSION"
-    elif holiday or local.weekday() >= 5:
-        session = "CLOSED"
-    else:
-        now_time = local.time().replace(tzinfo=None)
-        session = "OPEN" if time(9, 15) <= now_time <= time(15, 30) else "PRE_OPEN" if now_time < time(9, 15) else "CLOSED"
+    now_time = local.time().replace(tzinfo=None)
 
+    def segment_state(segment):
+        holiday = next((
+            item for item in calendar["holidays"]
+            if item["date"] == today and segment in item.get("segments", [])
+        ), None)
+        special = next((
+            item for item in calendar["special_sessions"]
+            if item["date"] == today and segment in item.get("segments", [])
+        ), None)
+
+        if special:
+            state = "SPECIAL_SESSION"
+        elif holiday or local.weekday() >= 5:
+            state = "CLOSED"
+        else:
+            state = (
+                "OPEN" if time(9, 15) <= now_time <= time(15, 30)
+                else "PRE_OPEN" if now_time < time(9, 15)
+                else "CLOSED"
+            )
+        return {
+            "status": state,
+            "holiday": holiday,
+            "special_session": special,
+            "hours": "09:15-15:30",
+        }
+
+    segment_status = {
+        "EQUITY": segment_state("EQUITY"),
+        "F&O": segment_state("F&O"),
+    }
+    equity = segment_status["EQUITY"]
     return {
         "date": today,
         "time": local.isoformat(),
         "timezone": "Asia/Kolkata",
-        "status": session,
-        "holiday": holiday,
-        "special_session": special,
+        "status": equity["status"],
+        "segment_status": segment_status,
+        "holiday": equity["holiday"],
+        "special_session": equity["special_session"],
         "hours": "09:15-15:30",
         "source": calendar["source"],
-        "note": "Estimated from the published calendar and local clock; this is not an exchange-supplied live market-status API.",
+        "note": "Estimated from the published segment-specific exchange calendar and local clock; this is not an exchange-supplied live market-status API.",
     }
