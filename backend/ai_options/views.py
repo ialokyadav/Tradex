@@ -19,7 +19,7 @@ from .analytics import (
     strategy_payoff,
     strategy_risk_profile,
 )
-from .data import archive_option_chain, get_option_chain, get_option_contracts
+from .data import archive_option_chain, enrich_option_chain_quotes, get_option_chain, get_option_contracts
 from .expiry import expiry_analytics
 from .greeks import black_scholes_greeks
 from .ml import train
@@ -332,6 +332,7 @@ class AIRecommendationView(APIView):
             provider = get_provider(provider_name)
             candles = provider.candles('NIFTY 50', interval=request.query_params.get('interval', '15min'), outputsize=300)
             chain = get_option_chain(provider_name, request.query_params.get('expiry'))
+            chain = enrich_option_chain_quotes(chain)
             archive_option_chain(chain)
             return Response(build_recommendation(candles, chain, provider_name, request.query_params.get('interval', '15min')))
         except (MarketDataError, ValueError) as exc:
@@ -1407,6 +1408,7 @@ class PaperSignalListCreateView(APIView):
             if not candles:
                 raise MarketDataError('No NIFTY candles are available to record a paper signal.')
             chain = get_option_chain(provider_name, request.data.get('expiry'))
+            chain = enrich_option_chain_quotes(chain)
             archive_option_chain(chain)
             recommendation = build_recommendation(candles, chain, provider_name, interval)
         except (MarketDataError, ValueError, RuntimeError) as exc:
