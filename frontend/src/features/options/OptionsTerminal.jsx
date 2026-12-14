@@ -40,6 +40,12 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
   const [portfolioResult, setPortfolioResult] = useState(null);
   const [portfolioStress, setPortfolioStress] = useState(null);
   const [alertResults, setAlertResults] = useState([]);
+  const [paperSignals, setPaperSignals] = useState([]);
+  const [paperStats, setPaperStats] = useState({});
+  const [paperHorizon, setPaperHorizon] = useState('8');
+  const [paperSaving, setPaperSaving] = useState(false);
+  const [paperEvaluating, setPaperEvaluating] = useState(false);
+  const [paperEvaluationResults, setPaperEvaluationResults] = useState([]);
   const [alertForm, setAlertForm] = useState({ alert_type: 'PRICE', operator: 'ABOVE', threshold: '', symbol: 'NIFTY', option_type: 'CE', strike: '', email_on_trigger: false, smc_event: 'BOS', smc_bias: 'ANY', interval: '15min' });
   const [riskForm, setRiskForm] = useState({ side: 'BUY', capital: '100000', risk_percent: '1', entry: '100', stop_loss: '75', lot_size: '25' });
   const [riskPolicy, setRiskPolicy] = useState({ risk_percent: '1', default_lot_size: '25', max_daily_loss: '', max_weekly_loss: '', max_trades_per_day: '', cooldown_minutes: '0', max_exposure: '', kill_switch_enabled: false });
@@ -333,6 +339,54 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
     finally { setLoading(false); }
   }
 
+
+  async function loadPaperSignals() {
+    const token = localStorage.getItem('tradex_token');
+    if (!token) { setPaperSignals([]); setError('Sign in to use your personal paper-signal tracker.'); return; }
+    try {
+      const response = await fetch(API + '/api/options/paper-signals/', { headers: { Authorization: 'Token ' + token } });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Unable to load paper signals.');
+      setPaperSignals(data.results || []);
+      setPaperStats(data.outcome_counts || {});
+    } catch (err) { setError(err.message); }
+  }
+
+  async function savePaperSignal() {
+    const token = localStorage.getItem('tradex_token');
+    if (!token) { setError('Sign in before saving a paper signal.'); return; }
+    setPaperSaving(true); setError('');
+    try {
+      const response = await fetch(API + '/api/options/paper-signals/', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Token ' + token },
+        body: JSON.stringify({ provider, interval: '15min', expiry: expiry || undefined, horizon_bars: Number(paperHorizon) }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || data.recommendation?.reason || 'Unable to save paper signal.');
+      setTab('paper');
+      await loadPaperSignals();
+    } catch (err) { setError(err.message); }
+    finally { setPaperSaving(false); }
+  }
+
+  async function evaluatePaperSignals() {
+    const token = localStorage.getItem('tradex_token');
+    if (!token) { setError('Sign in to evaluate your paper signals.'); return; }
+    setPaperEvaluating(true); setError('');
+    try {
+      const response = await fetch(API + '/api/options/paper-signals/evaluate/', {
+        method: 'POST',
+        headers: { Authorization: 'Token ' + token },
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Paper-signal evaluation failed.');
+      setPaperEvaluationResults(data.results || []);
+      await loadPaperSignals();
+    } catch (err) { setError(err.message); }
+    finally { setPaperEvaluating(false); }
+  }
+
   useEffect(() => { loadChain(); }, [provider]);
 
   async function trainModel() {
@@ -469,6 +523,7 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
     if (tab === 'history') loadHistory();
     if (tab === 'strategy') loadStrategyPresets();
     if (tab === 'journal') loadOptionJournal();
+    if (tab === 'paper') loadPaperSignals();
     if (tab === 'contracts') loadContracts();
   }, [tab, provider]);
 
@@ -498,7 +553,7 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
     </div>
 
     <div className="options-tabs">
-      {['chain','contracts','history','greeks','strategy','charges','expiry','risk','portfolio','journal','alerts','ai'].map(item => <button key={item} className={tab === item ? 'active' : ''} onClick={() => setTab(item)}>{item === 'ai' ? 'AI Assistant' : item === 'chain' ? 'Option Chain' : item === 'contracts' ? 'Contracts' : item === 'history' ? 'Chain History' : item === 'greeks' ? 'Greeks' : item === 'strategy' ? 'Strategy Builder' : item === 'charges' ? 'Charges' : item === 'expiry' ? 'Expiry & Volatility' : item === 'risk' ? 'Risk Manager' : item === 'portfolio' ? 'Portfolio Greeks' : item === 'journal' ? 'Trade Journal' : item === 'alerts' ? 'Smart Alerts' : 'Risk Manager'}</button>)}
+      {['chain','contracts','history','greeks','strategy','charges','expiry','risk','portfolio','journal','paper','alerts','ai'].map(item => <button key={item} className={tab === item ? 'active' : ''} onClick={() => setTab(item)}>{item === 'ai' ? 'AI Assistant' : item === 'chain' ? 'Option Chain' : item === 'contracts' ? 'Contracts' : item === 'history' ? 'Chain History' : item === 'greeks' ? 'Greeks' : item === 'strategy' ? 'Strategy Builder' : item === 'charges' ? 'Charges' : item === 'expiry' ? 'Expiry & Volatility' : item === 'risk' ? 'Risk Manager' : item === 'portfolio' ? 'Portfolio Greeks' : item === 'journal' ? 'Trade Journal' : item === 'paper' ? 'Paper Tracker' : item === 'alerts' ? 'Smart Alerts' : 'Risk Manager'}</button>)}
     </div>
 
     {error && <div className="options-error">{error}</div>}
@@ -725,6 +780,19 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
       {alertEvents.length ? <div className="options-table-wrap"><table className="options-table"><thead><tr><th>TIME</th><th>SYMBOL</th><th>TYPE</th><th>VALUE</th><th>THRESHOLD</th><th>SOURCE</th><th>SMC EVENT</th><th>EMAIL DELIVERY</th></tr></thead><tbody>{alertEvents.map(event=><tr key={event.id}><td>{new Date(event.triggered_at).toLocaleString('en-IN')}</td><td>{event.symbol}</td><td>{event.alert_type}</td><td>{fmt(event.value)}</td><td>{fmt(event.threshold)}</td><td>{event.provider}</td><td>{event.payload?.smc_event ? event.payload.smc_event+' · '+(event.payload.event?.side || '') : '—'}</td><td>{event.email_status || '—'}{event.email_attempts ? ` · ${event.email_attempts}/3` : ''}</td></tr>)}</tbody></table></div> : <div className="options-empty">No triggered alerts have been recorded yet.</div>}
     </>}
 
+    {tab === 'paper' && <>
+      <div className="options-panel-heading"><div><h3>Paper Signal Tracker</h3><p>Track CE/PE recommendations against subsequent NIFTY spot movement. No orders are placed.</p></div><div><button onClick={loadPaperSignals}>Refresh</button><button onClick={evaluatePaperSignals} disabled={paperEvaluating}>{paperEvaluating ? 'Evaluating…' : 'Evaluate pending signals'}</button></div></div>
+      <div className="options-kpis">
+        <div><small>PENDING</small><b>{paperStats.PENDING ?? 0}</b></div>
+        <div><small>DIRECTION CORRECT</small><b>{paperStats.CORRECT ?? 0}</b></div>
+        <div><small>DIRECTION INCORRECT</small><b>{paperStats.INCORRECT ?? 0}</b></div>
+        <div><small>FLAT</small><b>{paperStats.FLAT ?? 0}</b></div>
+      </div>
+      <div className="options-empty">Outcomes are based on the NIFTY underlying return after the configured number of new candles. They are not option-premium returns, trade fills, realized P&amp;L or proof of profitability. Configure the evaluate_paper_signals Django command in cron for scheduled observations while the browser is closed.</div>
+      {paperEvaluationResults.length > 0 && <div className="options-empty">{paperEvaluationResults.filter(item=>item.updated).length} signal(s) updated · {paperEvaluationResults.filter(item=>item.status==='UNAVAILABLE').length} unavailable.</div>}
+      {paperSignals.length ? <div className="options-table-wrap"><table className="options-table"><thead><tr><th>CREATED</th><th>SIGNAL</th><th>CONTRACT</th><th>ENTRY PREMIUM</th><th>REFERENCE SPOT</th><th>LATEST SPOT</th><th>SPOT CHANGE</th><th>HORIZON</th><th>OUTCOME</th></tr></thead><tbody>{paperSignals.map(item=><tr key={item.id}><td>{new Date(item.created_at).toLocaleString('en-IN')}</td><td className={item.signal==='CE'?'positive':'negative'}>{item.signal}</td><td>{item.strike == null ? '—' : fmt(item.strike)+' '+item.signal}<small>{item.expiry}</small></td><td>{item.entry_premium == null ? '—' : money(item.entry_premium)}</td><td>{fmt(item.reference_spot)}</td><td>{fmt(item.latest_spot)}</td><td className={(item.underlying_change_percent || 0)>=0?'positive':'negative'}>{item.underlying_change_percent == null ? '—' : fmt(item.underlying_change_percent)+'%'}</td><td>{item.observed_bars}/{item.horizon_bars}</td><td>{item.outcome}</td></tr>)}</tbody></table></div> : <div className="options-empty">No paper signals saved yet. Generate a CE/PE recommendation in AI Assistant and save it to start tracking.</div>}
+    </>}
+
     {tab === 'ai' && <>
       <div className="ai-options-actions"><button onClick={trainModel} disabled={training}>{training ? 'Training model…' : 'Train / refresh XGBoost model'}</button><button onClick={loadAI}>Generate recommendation</button></div>
       <div className="options-empty">Training uses historical NIFTY candles from the selected provider, with chronological 70/10/20 train/validation/holdout partitions. Holdout metrics are reported separately; model scores are not calibrated probabilities. SHAP explanations are included when the optional SHAP dependency is installed.</div>
@@ -758,7 +826,8 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
         {premiumForecast.forecasts?.length ? <div className="options-table-wrap"><table className="options-table"><thead><tr><th>CONTRACT</th><th>CURRENT PREMIUM</th><th>FORECAST PREMIUM</th><th>FORECAST RETURN</th><th>HORIZON</th></tr></thead><tbody>{premiumForecast.forecasts.map(item=><tr key={item.instrument_key}><td>{fmt(item.strike)} {item.option_type}</td><td>{money(item.current_premium)}</td><td>{money(item.predicted_next_observation_premium)}</td><td className={item.predicted_next_observation_return_percent>=0?'positive':'negative'}>{fmt(item.predicted_next_observation_return_percent)}%</td><td>{item.horizon}</td></tr>)}</tbody></table></div> : <div className="options-empty">No forecasts are available. Train the model once the archive meets its minimum history requirements.</div>}
       </div>}
 
-      {recommendation && <div className="ai-recommendation"><div className="ai-recommendation-head"><span>MODEL OUTPUT</span><b className={recommendation.signal === 'CE' ? 'positive' : recommendation.signal === 'PE' ? 'negative' : ''}>{recommendation.signal}</b><small>{recommendation.status}</small></div><p>{recommendation.reason}</p>{recommendation.option && <div className="options-kpis"><div><small>CONTRACT</small><b>{recommendation.option.strike} {recommendation.option.type}</b></div><div><small>ENTRY</small><b>{money(recommendation.entry)}</b></div><div><small>STOP LOSS</small><b>{money(recommendation.stop_loss)}</b></div>{recommendation.targets.map((target,index)=><div key={target}><small>TARGET {index+1}</small><b>{money(target)}</b></div>)}</div>}<ul>{(recommendation.explanations || []).map((line,index)=><li key={index}>{line}</li>)}</ul><small>Execution: recommendation only. No order is sent to Upstox.</small></div>}
+      {recommendation && <div className="ai-recommendation"><div className="ai-recommendation-head"><span>MODEL OUTPUT</span><b className={recommendation.signal === 'CE' ? 'positive' : recommendation.signal === 'PE' ? 'negative' : ''}>{recommendation.signal}</b><small>{recommendation.status}</small></div><p>{recommendation.reason}</p>{recommendation.option && <div className="options-kpis"><div><small>CONTRACT</small><b>{recommendation.option.strike} {recommendation.option.type}</b></div><div><small>ENTRY</small><b>{money(recommendation.entry)}</b></div><div><small>STOP LOSS</small><b>{money(recommendation.stop_loss)}</b></div>{recommendation.targets.map((target,index)=><div key={target}><small>TARGET {index+1}</small><b>{money(target)}</b></div>)}</div>}<ul>{(recommendation.explanations || []).map((line,index)=><li key={index}>{line}</li>)}</ul><small>Execution: recommendation only. No order is sent to Upstox.</small></div>
+      <div className="options-toolbar"><label>Outcome horizon <select value={paperHorizon} onChange={e=>setPaperHorizon(e.target.value)}><option value="2">2 candles</option><option value="4">4 candles</option><option value="8">8 candles</option><option value="12">12 candles</option><option value="20">20 candles</option></select></label><button onClick={savePaperSignal} disabled={paperSaving || provider !== 'upstox' || !['CE','PE'].includes(recommendation?.signal)}>{paperSaving ? 'Saving signal…' : 'Save recommendation to Paper Tracker'}</button></div>}
     </>}
   </div>;
 }
