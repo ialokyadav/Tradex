@@ -571,6 +571,7 @@ class SMCReviewJournalAPITests(TestCase):
             'thesis': 'Bullish BOS with fresh demand zone and aligned 1h structure.',
             'invalidation_condition': 'Close below 24900 support.',
             'tags': ['BOS', 'demand', 'intraday'],
+            'annotations': [{'kind': 'ENTRY', 'price': 25130, 'label': 'Trigger', 'note': 'Above confirmation candle'}],
         }
         payload.update(overrides)
         with patch('smc.views.analyze_symbol', return_value=self.snapshot) as analyze:
@@ -588,6 +589,8 @@ class SMCReviewJournalAPITests(TestCase):
         self.assertEqual(response.data['resistance'], 25300)
         self.assertEqual(response.data['thesis'], 'Bullish BOS with fresh demand zone and aligned 1h structure.')
         self.assertEqual(response.data['event_snapshot']['order_blocks'][0]['status'], 'fresh')
+        self.assertEqual(response.data['annotations'][0]['kind'], 'ENTRY')
+        self.assertEqual(response.data['annotations'][0]['price'], 25130.0)
         self.assertEqual(response.data['outcome'], 'PENDING')
         self.assertEqual(response.data['status'], 'OPEN')
         self.assertEqual(response.data['tracking_horizon_bars'], 8)
@@ -628,6 +631,13 @@ class SMCReviewJournalAPITests(TestCase):
         self.assertEqual(response.data['outcome'], 'WORKED')
         self.assertIsNotNone(response.data['reviewed_at'])
         self.assertEqual(response.data['tags'], ['follow-through', 'BOS'])
+        annotations = self.client.patch(f'/api/smc/review-journal/{review_id}/', {
+            'annotations': [
+                {'kind': 'INVALIDATION', 'price': 24900, 'label': 'Thesis invalidation', 'note': 'Close below this level'},
+            ],
+        }, format='json')
+        self.assertEqual(annotations.status_code, 200)
+        self.assertEqual(annotations.data['annotations'][0]['kind'], 'INVALIDATION')
 
     def test_invalid_fields_outcomes_and_oversized_notes_are_rejected(self):
         created, _ = self._create()
@@ -663,5 +673,7 @@ class SMCReviewJournalAPITests(TestCase):
     def test_review_creation_validates_tags_and_symbol(self):
         bad_symbol, _ = self._create(symbol='NIFTY 50!')
         bad_tags, _ = self._create(tags=['x' * 33])
+        bad_annotations, _ = self._create(annotations=[{'kind': 'ENTRY', 'price': -1}])
         self.assertEqual(bad_symbol.status_code, 400)
         self.assertEqual(bad_tags.status_code, 400)
+        self.assertEqual(bad_annotations.status_code, 400)
