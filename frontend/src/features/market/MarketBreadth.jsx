@@ -68,8 +68,8 @@ export default function MarketBreadth({ provider = 'upstox' }) {
     </div>
     {error && <div className="breadth-error">{error}</div>}
     <section className="breadth-health panel">
-      <div><span className={health?.status === 'CONNECTED' ? 'health-dot healthy' : 'health-dot'}/><b>{health?.status || 'CHECKING'}</b><small>{health?.provider || provider} · NIFTY 50 candle probe</small></div>
-      <div><small>Latest candle</small><b>{health?.last_candle_at ? new Date(health.last_candle_at).toLocaleString('en-IN') : '—'}</b></div>
+      <div><span className={health?.status === 'CONNECTED' ? 'health-dot healthy' : 'health-dot'}/><b>{health?.status || 'CHECKING'}</b><small>{health?.provider || provider} · NIFTY 50 candle probe · {health?.request_latency_ms == null ? 'latency —' : `${fmt(health.request_latency_ms)} ms`}</small></div>
+      <div><small>Latest candle · age {health?.last_candle_age_seconds == null ? '—' : `${fmt(health.last_candle_age_seconds)} s`}</small><b>{health?.last_candle_at ? new Date(health.last_candle_at).toLocaleString('en-IN') : '—'}</b></div>
       <p>{health?.freshness_note || health?.detail || 'Checking selected-provider connection and returned timestamp.'}</p>
     </section>
     <section className="breadth-grid">
