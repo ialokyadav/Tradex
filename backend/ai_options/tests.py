@@ -1831,7 +1831,7 @@ class PaperSignalPremiumTrackingTests(TestCase):
         self.assertEqual(result['premium_status'], 'UNAVAILABLE')
 
 
-from .models import RiskPreset, UserRiskProfile
+from .models import RiskPreset, UserRiskProfile, StrategyRiskBudget
 
 
 class RiskPresetAPITests(TestCase):
@@ -1890,3 +1890,79 @@ class RiskPresetAPITests(TestCase):
         self.client.force_authenticate(user=None)
         self.assertEqual(self.client.get('/api/options/risk/presets/').status_code, 401)
         self.assertEqual(self.client.post('/api/options/risk/presets/', {}, format='json').status_code, 401)
+
+
+class StrategyRiskBudgetAPITests(TestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(username='strategy-budget-owner', password='test-password-123')
+        self.other = get_user_model().objects.create_user(username='strategy-budget-other', password='test-password-123')
+        self.client = APIClient()
+        self.client.force_authenticate(user=self.user)
+
+    def test_create_list_update_and_delete_budget(self):
+        created = self.client.post('/api/options/risk/strategy-budgets/', {
+            'strategy_id': 'bull_call_spread',
+            'risk_percent': '0.5',
+            'max_daily_loss': '1500',
+            'max_open_trades': 2,
+            'enabled': True,
+        }, format='json')
+        self.assertEqual(created.status_code, 201)
+        budget_id = created.data['id']
+        self.assertEqual(self.client.get('/api/options/risk/strategy-budgets/').data['count'], 1)
+        updated = self.client.patch(f'/api/options/risk/strategy-budgets/{budget_id}/', {
+            'risk_percent': '0.75', 'max_open_trades': 3,
+        }, format='json')
+        self.assertEqual(updated.status_code, 200)
+        self.assertEqual(updated.data['risk_percent'], 0.75)
+        self.assertEqual(updated.data['max_open_trades'], 3)
+        self.assertEqual(self.client.delete(f'/api/options/risk/strategy-budgets/{budget_id}/').status_code, 204)
+
+    def test_invalid_strategy_and_budget_values_are_rejected(self):
+        invalid_strategy = self.client.post('/api/options/risk/strategy-budgets/', {
+            'strategy_id': 'unknown_strategy', 'risk_percent': 1,
+        }, format='json')
+        self.assertEqual(invalid_strategy.status_code, 400)
+        invalid_limit = self.client.post('/api/options/risk/strategy-budgets/', {
+            'strategy_id': 'long_call', 'risk_percent': 101,
+        }, format='json')
+        self.assertEqual(invalid_limit.status_code, 400)
+
+    def test_strategy_budget_caps_risk_percent(self):
+        StrategyRiskBudget.objects.create(
+            user=self.user, strategy_id='long_call', risk_percent=Decimal('0.50'),
+        )
+        response = self.client.post('/api/options/risk/calculate/', {
+            'capital': 100000, 'risk_percent': 1, 'entry': 100, 'stop_loss': 75,
+            'lot_size': 25, 'strategy_id': 'long_call',
+        }, format='json')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['effective_risk_percent'], 0.5)
+        self.assertEqual(response.data['strategy_budget']['strategy_id'], 'long_call')
+
+    def test_strategy_daily_loss_budget_blocks_new_sizing(self):
+        StrategyRiskBudget.objects.create(
+            user=self.user, strategy_id='bull_call_spread', risk_percent=Decimal('1'),
+            max_daily_loss=Decimal('40'),
+        )
+        now = django_timezone.now()
+        OptionTrade.objects.create(
+            user=self.user, setup='bull_call_spread',
+            expiry=(now.date() + timedelta(days=5)).isoformat(), strike=25000,
+            option_type='CE', side='BUY', quantity=1, entry_premium=100,
+            exit_premium=50, charges=0, exit_at=now,
+        )
+        response = self.client.post('/api/options/risk/calculate/', {
+            'capital': 100000, 'risk_percent': 1, 'entry': 100, 'stop_loss': 75,
+            'lot_size': 25, 'strategy_id': 'bull_call_spread',
+        }, format='json')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['status'], 'BLOCKED')
+        self.assertTrue(response.data['strategy_context']['blocked'])
+
+    def test_strategy_budget_is_private_to_owner(self):
+        budget = StrategyRiskBudget.objects.create(user=self.user, strategy_id='long_call')
+        self.client.force_authenticate(user=self.other)
+        self.assertEqual(self.client.get('/api/options/risk/strategy-budgets/').data['count'], 0)
+        self.assertEqual(self.client.patch(f'/api/options/risk/strategy-budgets/{budget.id}/', {'enabled': False}, format='json').status_code, 404)
+        self.assertEqual(self.client.delete(f'/api/options/risk/strategy-budgets/{budget.id}/').status_code, 404)
