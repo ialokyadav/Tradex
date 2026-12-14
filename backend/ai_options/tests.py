@@ -1272,7 +1272,7 @@ class PortfolioCorrelationAPITests(TestCase):
         self.assertEqual(response.data['provider'], 'upstox')
         self.assertEqual(response.data['observation_counts'][0][1], 29)
         self.assertLess(response.data['matrix'][0][1], -0.99)
-        self.assertIn('only provider-returned daily closes', response.data['scope_note'])
+        self.assertIn('Only provider-returned daily closes', response.data['scope_note'])
 
     def test_missing_symbol_is_reported_without_synthetic_fill(self):
         class Provider:
