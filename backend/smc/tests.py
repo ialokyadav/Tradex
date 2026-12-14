@@ -1,4 +1,6 @@
 from django.test import SimpleTestCase
+from django.core.cache import cache
+from unittest.mock import patch
 
 from .engine import analyze_market_structure, backtest_order_block_retests, calculate_indicators, normalize_candles
 
@@ -57,3 +59,34 @@ class CandleValidationTests(SimpleTestCase):
         self.assertIn("win_rate", result["summary"])
         self.assertIn("expectancy_r", result["summary"])
         self.assertIn("limitations", result)
+
+
+class ProviderAdapterTests(SimpleTestCase):
+    class StubProvider:
+        name = "yahoo"
+
+        def __init__(self):
+            self.requested = []
+
+        def candles(self, symbol, interval, outputsize):
+            self.requested.append((symbol, interval, outputsize))
+            return sample_candles()
+
+    def setUp(self):
+        cache.clear()
+
+    def tearDown(self):
+        cache.clear()
+
+    def test_smc_uses_selected_tradex_provider_and_never_creates_sample_data(self):
+        from .services import analyze_symbol
+
+        provider = self.StubProvider()
+        with patch("smc.services.get_provider", return_value=provider) as selected:
+            result = analyze_symbol("SBIN", "yahoo", "15min", 180)
+
+        selected.assert_called_once_with("yahoo")
+        self.assertEqual(provider.requested, [("SBIN", "15min", 180)])
+        self.assertEqual(result["provider"], "yahoo")
+        self.assertEqual(result["symbol"], "SBIN")
+        self.assertGreater(result["candle_count"], 0)
