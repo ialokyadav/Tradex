@@ -7,6 +7,8 @@ from .views import (
     SMCScanView,
     SavedSMCScanDeleteView,
     SavedSMCScanListCreateView,
+    SMCReviewJournalView,
+    SMCReviewJournalDetailView,
 )
 
 
@@ -15,6 +17,8 @@ urlpatterns = [
     path("scan/", SMCScanView.as_view(), name="smc-scan"),
     path("saved-scans/", SavedSMCScanListCreateView.as_view(), name="smc-saved-scans"),
     path("saved-scans/<int:scan_id>/", SavedSMCScanDeleteView.as_view(), name="smc-saved-scan-delete"),
+    path("review-journal/", SMCReviewJournalView.as_view(), name="smc-review-journal"),
+    path("review-journal/<int:review_id>/", SMCReviewJournalDetailView.as_view(), name="smc-review-journal-detail"),
     path("multi-timeframe/<str:symbol>/", SMCMultiTimeframeView.as_view(), name="smc-multi-timeframe"),
     path("backtest/<str:symbol>/", SMCBacktestView.as_view(), name="smc-backtest"),
 ]
