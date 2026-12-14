@@ -54,6 +54,8 @@ function SmartMoneyPanel({ stock }) {
   const [analysis, setAnalysis] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [flow, setFlow] = useState(null);
+  const [flowError, setFlowError] = useState('');
 
   useEffect(() => {
     let active = true;
@@ -71,11 +73,31 @@ function SmartMoneyPanel({ stock }) {
     return () => { active = false; };
   }, [stock.symbol]);
 
+  useEffect(() => {
+    let active = true;
+    async function loadOrderFlow() {
+      try {
+        const response = await fetch(API + "/api/market/order-flow/" + encodeURIComponent(stock.symbol) + "/");
+        const payload = await response.json();
+        if (!response.ok) throw new Error(payload.detail || 'Order-book snapshot unavailable.');
+        if (active) { setFlow(payload); setFlowError(''); }
+      } catch (requestError) {
+        if (active) setFlowError(requestError.message);
+      }
+    }
+    loadOrderFlow();
+    const timer = setInterval(loadOrderFlow, 15000);
+    return () => { active = false; clearInterval(timer); };
+  }, [stock.symbol]);
+
   const zones = analysis?.order_blocks || [];
   const breaks = (analysis?.structure_breaks || []).slice(-4).reverse();
   const gaps = (analysis?.fair_value_gaps || []).slice(-4).reverse();
   const sweeps = (analysis?.liquidity_sweeps || []).slice(-4).reverse();
   const price = value => money(value);
+  const bidShare = flow?.depth_imbalance_percent == null
+    ? 50
+    : Math.max(0, Math.min(100, 50 + flow.depth_imbalance_percent / 2));
 
   return <section className="panel smart-money-panel">
     <div className="panel-heading">
@@ -101,8 +123,18 @@ function SmartMoneyPanel({ stock }) {
           <div><b>LIQUIDITY SWEEPS</b><span>Wick through and close back</span></div>
           {sweeps.length ? sweeps.map((event, i) => <p key={"sw-" + event.index + "-" + i}><i className="smart-sweep-dot"/><strong>{event.side.includes('buy') ? 'BSL' : 'SSL'}</strong><span>{price(event.level)}</span><em>SWEEP</em></p>) : <small>No qualifying liquidity sweep in this candle window.</small>}
         </article>
+        <article className="smart-signal-card smart-orderflow-card">
+          <div><b>LIVE ORDER-BOOK PRESSURE</b><span>Upstox depth snapshot · refreshes every 15s</span></div>
+          {flow ? <>
+            <div className="depth-pressure-row"><span>Bid quantity</span><strong>{Number(flow.total_bid_quantity || 0).toLocaleString('en-IN')}</strong></div>
+            <div className="depth-pressure-track"><i style={{ width: bidShare + '%' }}/></div>
+            <div className="depth-pressure-row"><span>Ask quantity</span><strong>{Number(flow.total_ask_quantity || 0).toLocaleString('en-IN')}</strong></div>
+            <p className="depth-interpretation">{flow.interpretation} · {flow.depth_imbalance_percent == null ? '—' : flow.depth_imbalance_percent + '%'}</p>
+            <small>Volume: {Number(flow.volume || 0).toLocaleString('en-IN')} · OI change: {flow.open_interest_change == null ? 'Not available for this instrument' : Number(flow.open_interest_change).toLocaleString('en-IN')}</small>
+          </> : <small>{flowError || 'Waiting for the first order-book snapshot…'}</small>}
+        </article>
       </div>
-      <p className="smart-money-disclaimer"><Sparkles size={13}/> {analysis.disclaimer} This is not a live institutional order tape.</p>
+      <p className="smart-money-disclaimer"><Sparkles size={13}/> {analysis.disclaimer} Order-book depth shows displayed resting orders, not who placed them; bids and asks can be cancelled. This is not a live institutional order tape.</p>
     </>}
   </section>;
 }
