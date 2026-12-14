@@ -83,7 +83,7 @@ Legend:
 
 ## 6. AI and ML intelligence
 - [x] XGBoost NIFTY underlying-direction classifier with chronological partitions, untouched holdout metrics and optional SHAP feature explanations.
-- [x] CE / PE / NO TRADE recommendation with rationale and entry, stop-loss and three risk-multiple targets.
+- [x] CE / PE / NO TRADE recommendation with rationale and entry, stop-loss and three risk-multiple targets. Entry uses ask only when the option passes liquidity gates; no LTP fallback.
 - [x] Broker-snapshot option-chain archive used to build same-contract next-observation premium-return training samples.
 - [x] Separate XGBoost option-premium regression pipeline with chronological 70/15/15 time partitions, boundary-label purging, minimum history gates and holdout metrics.
 - [x] Premium forecast endpoint and Options Terminal controls; it abstains until enough real Upstox archive history and an artifact exist.
@@ -92,7 +92,9 @@ Legend:
 - [ ] Add separate volatility forecasting, confidence intervals, calibration, regime detection and model-drift monitoring.
 - [x] User-scoped paper-signal ledger stores CE/PE recommendation snapshots and tracks subsequent NIFTY underlying direction over a configurable candle horizon.
 - [~] Paper outcomes currently measure underlying-direction agreement only; option-premium realized performance and prediction attribution to journal fills are not claimed.
-- [ ] Add stronger contract liquidity / spread / stale-quote abstention tests and model explainability for the premium regressor.
+- [x] Recommendation now requires two-sided positive/non-crossed quotes, configurable spread ceiling, displayed depth, traded volume and OI; it abstains when any required market-quality field is missing or below threshold.
+- [x] Surface the selected contract's spread/depth/volume/OI and explicitly report that the option-chain endpoint does not supply a per-contract quote timestamp; chain fetch time is not treated as quote freshness.
+- [~] Thresholds are configurable defaults, not exchange-mandated liquidity rules; stronger time-based stale-quote gates need a timestamped quote source. Model explainability for the premium regressor remains pending.
 - [ ] Do not enable automatic order placement; AI remains recommendation-only.
 
 ## 7. Risk management and trade planning
@@ -141,7 +143,7 @@ Legend:
 - [x] Add portfolio-correlation tests for return calculation, pairwise timestamp alignment, minimum observation count, unavailable symbols and authentication.
 - [x] Add API and evaluator tests for paper-signal capture, user scoping, abstention behavior, new-candle gating and outcome labels.
 - [x] Deterministic tests cover provider behavior, SMC analytics, options analytics/risk, journal/alerts, market internals calculations and Upstox retry policy.
-- [~] CI must be green on the latest commit; earlier CI failures were corrected, but the latest run must finish before merge.
+- [~] CI must be green on the latest commit; the latest liquidity-gate tests and frontend UI build are awaiting the active run before merge.
 - [ ] Add frontend component/integration tests and browser-based end-to-end workflows.
 - [ ] Add opt-in live Upstox smoke tests that never store credentials in CI.
 - [ ] Add load, timeout, retry, concurrency, reconnect and stale-data tests.
