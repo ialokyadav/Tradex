@@ -106,3 +106,17 @@ class AdvancedOptionsScannerTests(SimpleTestCase):
     def test_negative_ranking_weight_is_rejected(self):
         with self.assertRaises(ValueError):
             scan_option_chain(self.payload, iv_bonus=-1)
+
+
+class AdvancedOptionsScannerAPITests(SimpleTestCase):
+    def test_advanced_scan_filters_are_exposed_by_api(self):
+        payload = OptionsScannerTests().payload()
+        with patch('ai_options.scanner_views.get_option_chain', return_value=payload), \
+             patch('ai_options.scanner_views.enrich_option_chain_quotes', return_value=payload), \
+             patch('ai_options.scanner_views.archive_option_chain'):
+            response = APIClient().get(
+                '/api/options/scanner/?provider=upstox&scan_type=near_atm&max_atm_distance_percent=0.5&activity_weight=0'
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['scan_type'], 'near_atm')
+        self.assertEqual(response.data['count'], 1)
