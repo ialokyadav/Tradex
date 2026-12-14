@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Activity, ArrowUpRight, BrainCircuit, RefreshCw } from 'lucide-react';
 import { backtestSMC, createSMCReview, deleteSavedSMCScan, deleteSMCReview, getSavedSMCScans, getSMCAnalysis, getSMCMultiTimeframe, getSMCReviewJournal, saveSMCScan, scanSMC, updateSMCReview, evaluateSMCReviews, uploadSMCReviewEvidence, downloadSMCReviewEvidence, deleteSMCReviewEvidence } from './api';
 import './smc.css';
@@ -76,6 +76,9 @@ export default function SmartMoneyScanner({ provider, stocks = [], onOpenChart }
   const [reviewDrafts, setReviewDrafts] = useState({});
   const [reviewEvidenceDrafts, setReviewEvidenceDrafts] = useState({});
   const [reviewEvidenceUploading, setReviewEvidenceUploading] = useState({});
+  const [reviewEvidencePreviews, setReviewEvidencePreviews] = useState({});
+  const [reviewEvidencePreviewLoading, setReviewEvidencePreviewLoading] = useState({});
+  const reviewEvidencePreviewUrls = useRef(new Map());
 
 
   const symbols = useMemo(() => stocks.map(item => item.symbol).filter(Boolean), [stocks]);
@@ -316,10 +319,49 @@ export default function SmartMoneyScanner({ provider, stocks = [], onOpenChart }
     }
   }
 
+  async function toggleReviewEvidencePreview(evidenceId) {
+    const existing = reviewEvidencePreviewUrls.current.get(evidenceId);
+    if (existing) {
+      window.URL.revokeObjectURL(existing);
+      reviewEvidencePreviewUrls.current.delete(evidenceId);
+      setReviewEvidencePreviews(current => {
+        const next = { ...current };
+        delete next[evidenceId];
+        return next;
+      });
+      return;
+    }
+
+    const token = localStorage.getItem('tradex_token');
+    if (!token) { setReviewError('Sign in to preview private screenshot evidence.'); return; }
+    setReviewEvidencePreviewLoading(current => ({ ...current, [evidenceId]: true }));
+    setReviewError('');
+    try {
+      const result = await downloadSMCReviewEvidence(evidenceId, token);
+      const url = window.URL.createObjectURL(result.blob);
+      reviewEvidencePreviewUrls.current.set(evidenceId, url);
+      setReviewEvidencePreviews(current => ({ ...current, [evidenceId]: url }));
+    } catch (err) {
+      setReviewError(err.message);
+    } finally {
+      setReviewEvidencePreviewLoading(current => ({ ...current, [evidenceId]: false }));
+    }
+  }
+
   async function removeReviewEvidence(evidenceId) {
     const token = localStorage.getItem('tradex_token');
     if (!token) { setReviewError('Sign in to delete private screenshot evidence.'); return; }
     try {
+      const previewUrl = reviewEvidencePreviewUrls.current.get(evidenceId);
+      if (previewUrl) {
+        window.URL.revokeObjectURL(previewUrl);
+        reviewEvidencePreviewUrls.current.delete(evidenceId);
+        setReviewEvidencePreviews(current => {
+          const next = { ...current };
+          delete next[evidenceId];
+          return next;
+        });
+      }
       await deleteSMCReviewEvidence(evidenceId, token);
       await loadReviewJournal();
     } catch (err) {
@@ -401,6 +443,11 @@ export default function SmartMoneyScanner({ provider, stocks = [], onOpenChart }
   useEffect(() => { loadScan(); }, [provider, interval, symbols.join(',')]);
   useEffect(() => { loadSavedScans(); }, []);
   useEffect(() => { loadReviewJournal(); }, []);
+  useEffect(() => () => {
+    reviewEvidencePreviewUrls.current.forEach(url => window.URL.revokeObjectURL(url));
+    reviewEvidencePreviewUrls.current.clear();
+  }, []);
+
   useEffect(() => {
     if (pendingSavedRun) {
       setPendingSavedRun(false);
@@ -654,7 +701,12 @@ export default function SmartMoneyScanner({ provider, stocks = [], onOpenChart }
               </div>
               {item.evidence?.length > 0 && <div className="smc-review-evidence-list">{item.evidence.map(evidence=><div key={evidence.id}>
                 <span><b>{evidence.original_name}</b><small>{evidence.caption || 'No caption'} · {(evidence.size_bytes / 1024).toFixed(0)} KB · {new Date(evidence.uploaded_at).toLocaleString('en-IN')}</small></span>
-                <span><button type="button" className="control-btn" onClick={()=>downloadReviewEvidence(evidence.id)}>Download</button><button type="button" className="control-btn" onClick={()=>removeReviewEvidence(evidence.id)}>Delete</button></span>
+                <span>
+                  <button type="button" className="control-btn" onClick={()=>toggleReviewEvidencePreview(evidence.id)} disabled={Boolean(reviewEvidencePreviewLoading[evidence.id])}>{reviewEvidencePreviewLoading[evidence.id] ? 'Loading…' : reviewEvidencePreviews[evidence.id] ? 'Hide preview' : 'Preview'}</button>
+                  <button type="button" className="control-btn" onClick={()=>downloadReviewEvidence(evidence.id)}>Download</button>
+                  <button type="button" className="control-btn" onClick={()=>removeReviewEvidence(evidence.id)}>Delete</button>
+                </span>
+                {reviewEvidencePreviews[evidence.id] && <img className="smc-review-evidence-preview" src={reviewEvidencePreviews[evidence.id]} alt={evidence.caption || evidence.original_name}/>}
               </div>)}</div>}
             </div>
             <div className="smc-review-edit">
@@ -666,7 +718,7 @@ export default function SmartMoneyScanner({ provider, stocks = [], onOpenChart }
           </article>;
         })}
       </div> : <div className="empty-state">{reviewLoading ? 'Loading personal SMC reviews…' : 'No SMC reviews saved yet. Capture the selected symbol analysis to start a private review history.'}</div>}
-      <p className="local-note">The event snapshot is a point-in-time provider-derived analytical view. Market follow-through is calculated from only the next configured number of new provider candle closes and remains separate from the human review outcome. It does not prove institutional order ownership, actual execution or realized trade performance. Screenshot evidence and post-trade chart annotations are not included in this journal yet.</p>
+      <p className="local-note">The event snapshot is a point-in-time provider-derived analytical view. Market follow-through is calculated from only the next configured number of new provider candle closes and remains separate from the human review outcome. It does not prove institutional order ownership, actual execution or realized trade performance. Private screenshot evidence can be previewed or downloaded by the review owner. TradeX stores these images as user-provided evidence and does not OCR or automatically interpret their contents.</p>
     </section>
   </div>;
 }
