@@ -18,7 +18,7 @@ TradeX is a personal market-analysis workspace for Indian equities. It combines 
 - Two real-data providers only: Upstox and Yahoo Finance.
 - Provider-specific market overview and historical candle endpoints.
 - Price-action heuristics for candidate order blocks, BOS/CHoCH, FVGs and liquidity sweeps.
-- Standalone, reusable Smart Money Concepts engine with validated candles, confirmed swing pivots, ATR displacement, zone lifecycle, EMA/RSI/MACD/VWAP context, a ranked scanner and a conservative historical OB-retest study.
+- Standalone, reusable Smart Money Concepts engine with validated candles, confirmed swing pivots, ATR displacement, zone lifecycle, EMA/RSI/MACD/VWAP context, a ranked scanner, multi-timeframe confluence and a conservative historical OB-retest study.
 - The SMC engine consumes the currently selected Upstox or Yahoo Finance provider through the shared market-data service; it does not create a second broker connection or fabricate fallback candles.
 - Upstox bid/ask depth snapshots; Yahoo Finance does not provide an equivalent order-book feed through this adapter.
 
@@ -113,6 +113,7 @@ Pass `?provider=upstox` or `?provider=yahoo` to market-data endpoints. If omitte
 | GET | `/api/market/order-flow/SBIN/?provider=upstox` | Upstox displayed bid/ask depth snapshot |
 | GET | `/api/smc/analyze/SBIN/?provider=upstox&interval=15min` | Full reusable SMC analysis, indicators and validated candles |
 | GET | `/api/smc/scan/?provider=yahoo&interval=15min` | Ranked SMC scan across the selected provider's tracked universe |
+| GET | `/api/smc/multi-timeframe/SBIN/?provider=upstox&intervals=5min,15min,1h,4h` | Multi-timeframe bias, score, support and resistance comparison |
 | GET | `/api/smc/backtest/SBIN/?provider=upstox&interval=15min` | Historical order-block retest study with explicit simulation limits |
 | GET | `/api/market/institutional/` | NSE-published institutional activity |
 | POST | `/api/auth/register/` | Create account |
