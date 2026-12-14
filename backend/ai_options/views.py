@@ -332,7 +332,6 @@ def _risk_profile_payload(profile):
         'cooldown_minutes': profile.cooldown_minutes,
         'max_exposure': float(profile.max_exposure) if profile.max_exposure is not None else None,
         'kill_switch_enabled': profile.kill_switch_enabled,
-        'updated_at': profile.updated_at,
     }
 
 
@@ -343,7 +342,7 @@ def _user_risk_context(user, profile, now=None):
     trades = OptionTrade.objects.filter(user=user)
     daily_trades = trades.filter(entry_at__date=today)
     daily_closed = trades.filter(exit_at__date=today, exit_premium__isnull=False)
-    weekly_closed = trades.filter(exit_at__date__gte=week_start, exit_premium__isnull=False)
+    weekly_closed = trades.filter(exit_at__date__gte=week_start, exit_at__date__lte=today, exit_premium__isnull=False)
 
     def realized(rows):
         total = Decimal('0')
