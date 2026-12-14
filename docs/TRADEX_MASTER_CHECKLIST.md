@@ -49,7 +49,8 @@ Legend:
 - [x] Authenticated saved SMC scan configurations.
 - [x] Multi-timeframe analysis and historical order-block-retest research endpoint.
 - [x] Add equal-high/equal-low liquidity-pool candidates with resting/swept status and a recent confirmed-swing premium/discount/equilibrium dealing-range context.
-- [~] Session-specific liquidity windows and time-of-day range classification remain pending.
+- [x] Timestamp-aware NSE session context: current/previous session high-low, 15-minute opening range and sweeps of previous-session extremes where provider timestamps support it.
+- [~] Broader time-of-day windows for non-NSE sessions and richer multi-session profiles remain pending.
 - [~] Backtest remains a simplified candle simulation; realistic spread, slippage, fees, liquidity, partial fills and portfolio position sizing are not fully modeled.
 - [x] User-scoped SMC event alerts, trigger history and opt-in email delivery use the shared alert subsystem.
 - [ ] Add an SMC-specific signal-review journal with screenshots, annotations and post-event outcomes.
