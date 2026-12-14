@@ -549,13 +549,49 @@ def analyze_market_structure(candles, swing_window=3, impulse_atr_multiple=1.2):
     }
 
 
-def backtest_order_block_retests(candles, reward_risk=2.0, max_hold=30):
-    """Simple, conservative candle-only retest study; stop wins ties within one bar."""
+def backtest_order_block_retests(
+    candles, reward_risk=2.0, max_hold=30, spread_bps=0.0,
+    slippage_bps=0.0, fee_per_unit_round_trip=0.0, risk_budget=None,
+    point_value=1.0, quantity_step=1,
+):
+    """Candle-only OB retest research with explicit user-entered costs and sizing."""
     rows, rejected = normalize_candles(candles)
     if len(rows) < 40:
-        return {"trades": [], "summary": {"trades": 0, "wins": 0, "losses": 0, "open": 0, "win_rate": None, "expectancy_r": None}, "rejected_candles": rejected, "limitations": "At least 40 valid candles are required."}
+        return {
+            "trades": [],
+            "summary": {
+                "trades": 0, "wins": 0, "losses": 0, "open": 0,
+                "win_rate": None, "expectancy_r": None,
+                "gross_expectancy_r": None, "net_expectancy_r": None,
+            },
+            "rejected_candles": rejected,
+            "limitations": "At least 40 valid candles are required.",
+        }
+
     rr = min(max(float(reward_risk), 0.5), 5.0)
     hold = min(max(int(max_hold), 1), 100)
+    spread_bps = float(spread_bps)
+    slippage_bps = float(slippage_bps)
+    fee_per_unit_round_trip = float(fee_per_unit_round_trip)
+    point_value = float(point_value)
+    if not all(isfinite(value) for value in (spread_bps, slippage_bps, fee_per_unit_round_trip, point_value)):
+        raise ValueError("Backtest cost and point-value assumptions must be finite numbers.")
+    if not 0 <= spread_bps <= 500 or not 0 <= slippage_bps <= 500:
+        raise ValueError("Spread and slippage must each be between 0 and 500 basis points.")
+    if fee_per_unit_round_trip < 0 or point_value <= 0:
+        raise ValueError("Fee per unit cannot be negative and point value must be positive.")
+    if isinstance(quantity_step, bool):
+        raise ValueError("Quantity step must be a positive whole number.")
+    step = int(quantity_step)
+    if step != float(quantity_step) or step <= 0 or step > 10000000:
+        raise ValueError("Quantity step must be a positive whole number no greater than 10,000,000.")
+
+    budget = None
+    if risk_budget not in (None, ""):
+        budget = float(risk_budget)
+        if not isfinite(budget) or budget <= 0:
+            raise ValueError("Risk budget must be a finite positive currency amount.")
+
     trades, seen = [], set()
     for end in range(25, len(rows) - 2):
         analysis = analyze_market_structure(rows[:end + 1])
@@ -572,37 +608,96 @@ def backtest_order_block_retests(candles, reward_risk=2.0, max_hold=30):
                 continue
             target = entry + risk * rr if side == "bullish" else entry - risk * rr
             outcome, exit_price, exit_index = "open", None, None
-            start = zone["break_index"] + 1
+            start_index = zone["break_index"] + 1
             entry_index = None
-            for i in range(start, min(len(rows), start + hold)):
-                candle = rows[i]
-                touched = candle["low"] <= zone["high"] and candle["high"] >= zone["low"]
-                if touched:
-                    entry_index = i
+            for index in range(start_index, min(len(rows), start_index + hold)):
+                candle = rows[index]
+                if candle["low"] <= zone["high"] and candle["high"] >= zone["low"]:
+                    entry_index = index
                     break
             if entry_index is None:
                 continue
-            for j in range(entry_index, min(len(rows), entry_index + hold)):
-                bar = rows[j]
+            for index in range(entry_index, min(len(rows), entry_index + hold)):
+                bar = rows[index]
                 stop_hit = bar["low"] <= stop if side == "bullish" else bar["high"] >= stop
                 target_hit = bar["high"] >= target if side == "bullish" else bar["low"] <= target
                 if stop_hit:
-                    outcome, exit_price, exit_index = "loss", stop, j
+                    outcome, exit_price, exit_index = "loss", stop, index
                     break
                 if target_hit:
-                    outcome, exit_price, exit_index = "win", target, j
+                    outcome, exit_price, exit_index = "win", target, index
                     break
-            if exit_index is None:
-                outcome = "open"
-            trades.append({"side": side, "entry": round(entry, 4), "stop": round(stop, 4), "target": round(target, 4), "outcome": outcome, "r_multiple": -1.0 if outcome == "loss" else rr if outcome == "win" else None, "entry_index": entry_index, "exit_index": exit_index})
+
+            if outcome == "win":
+                gross_move, gross_r = risk * rr, rr
+            elif outcome == "loss":
+                gross_move, gross_r = -risk, -1.0
+            else:
+                gross_move, gross_r = None, None
+
+            if budget is None:
+                quantity_units = 1
+                size_status = "ONE_UNIT_RESEARCH_BASELINE"
+            else:
+                raw_units = budget / (risk * point_value)
+                quantity_units = int(raw_units // step) * step
+                size_status = "SIZED_FROM_RISK_BUDGET" if quantity_units > 0 else "RISK_BUDGET_BELOW_MINIMUM_STEP"
+
+            spread_cost_points = entry * spread_bps / 10000
+            slippage_cost_points = entry * 2 * slippage_bps / 10000
+            cost_per_unit = (spread_cost_points + slippage_cost_points) * point_value + fee_per_unit_round_trip
+            net_r = gross_r - cost_per_unit / (risk * point_value) if gross_r is not None else None
+            gross_pnl = gross_move * point_value * quantity_units if gross_move is not None else None
+            total_cost = cost_per_unit * quantity_units if outcome in ("win", "loss") else None
+            net_pnl = gross_pnl - total_cost if gross_pnl is not None and total_cost is not None else None
+
+            trades.append({
+                "side": side, "entry": round(entry, 4), "stop": round(stop, 4),
+                "target": round(target, 4),
+                "exit_price": round(exit_price, 4) if exit_price is not None else None,
+                "outcome": outcome, "r_multiple": gross_r,
+                "gross_r_multiple": round(gross_r, 4) if gross_r is not None else None,
+                "net_r_multiple": round(net_r, 4) if net_r is not None else None,
+                "entry_index": entry_index, "exit_index": exit_index,
+                "quantity_units": quantity_units, "position_size_status": size_status,
+                "gross_pnl": round(gross_pnl, 2) if gross_pnl is not None else None,
+                "estimated_costs": round(total_cost, 2) if total_cost is not None else None,
+                "net_pnl": round(net_pnl, 2) if net_pnl is not None else None,
+            })
+
     closed = [trade for trade in trades if trade["outcome"] in ("win", "loss")]
     wins = sum(1 for trade in closed if trade["outcome"] == "win")
     losses = len(closed) - wins
-    expectancy = sum(trade["r_multiple"] for trade in closed) / len(closed) if closed else None
+    gross_expectancy = sum(trade["gross_r_multiple"] for trade in closed) / len(closed) if closed else None
+    net_expectancy = sum(trade["net_r_multiple"] for trade in closed) / len(closed) if closed else None
+    net_positive = sum(1 for trade in closed if (trade["net_pnl"] or 0) > 0)
     return {
         "trades": trades[-200:],
-        "summary": {"trades": len(closed), "wins": wins, "losses": losses, "open": sum(1 for t in trades if t["outcome"] == "open"), "win_rate": round(wins / len(closed) * 100, 2) if closed else None, "expectancy_r": round(expectancy, 3) if expectancy is not None else None},
-        "settings": {"reward_risk": rr, "max_hold_bars": hold, "entry": "order-block midpoint on first retest", "same_bar_tie": "stop-first"},
+        "summary": {
+            "trades": len(closed), "wins": wins, "losses": losses,
+            "open": sum(1 for trade in trades if trade["outcome"] == "open"),
+            "win_rate": round(wins / len(closed) * 100, 2) if closed else None,
+            "gross_expectancy_r": round(gross_expectancy, 3) if gross_expectancy is not None else None,
+            "net_expectancy_r": round(net_expectancy, 3) if net_expectancy is not None else None,
+            "expectancy_r": round(net_expectancy, 3) if net_expectancy is not None else None,
+            "net_positive_trades": net_positive,
+            "net_win_rate": round(net_positive / len(closed) * 100, 2) if closed else None,
+            "total_gross_pnl": round(sum(trade["gross_pnl"] or 0 for trade in closed), 2),
+            "total_estimated_costs": round(sum(trade["estimated_costs"] or 0 for trade in closed), 2),
+            "total_net_pnl": round(sum(trade["net_pnl"] or 0 for trade in closed), 2),
+        },
+        "settings": {
+            "reward_risk": rr, "max_hold_bars": hold,
+            "entry": "order-block midpoint on first retest", "same_bar_tie": "stop-first",
+            "spread_bps_round_trip": spread_bps, "slippage_bps_per_side": slippage_bps,
+            "fee_per_unit_round_trip": fee_per_unit_round_trip, "risk_budget": budget,
+            "point_value": point_value, "quantity_step": step,
+            "position_size": "one unit without a risk budget; otherwise floored to the configured quantity step",
+        },
         "rejected_candles": rejected,
-        "limitations": "Research-only candle simulation. Excludes brokerage, taxes, slippage, spreads, liquidity, partial fills and survivorship bias. It is not a forecast or proof of future profitability.",
+        "limitations": (
+            "Research-only candle simulation. Spread, slippage and fees are user-entered cost assumptions applied per unit; "
+            "the engine does not observe historical bid/ask, queue position or actual fills. Entry remains the order-block midpoint, "
+            "stop-first handling is used for same-bar stop/target ties, and liquidity, partial fills, corporate actions and survivorship bias are excluded."
+        ),
     }
