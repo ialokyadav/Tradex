@@ -1,5 +1,55 @@
 import React, { useEffect, useState } from 'react';
 
+function emaSeries(candles, period) {
+  const alpha = 2 / (period + 1);
+  let previous = null;
+  return candles.map((candle, index) => {
+    const close = Number(candle.close);
+    if (!Number.isFinite(close)) return null;
+    previous = previous == null ? close : alpha * close + (1 - alpha) * previous;
+    return index >= period - 1 ? previous : null;
+  });
+}
+
+function bollingerSeries(candles, period = 20, deviations = 2) {
+  return candles.map((_, index) => {
+    if (index < period - 1) return null;
+    const window = candles.slice(index - period + 1, index + 1).map(item => Number(item.close));
+    if (window.some(value => !Number.isFinite(value))) return null;
+    const mean = window.reduce((sum, value) => sum + value, 0) / period;
+    const variance = window.reduce((sum, value) => sum + (value - mean) ** 2, 0) / period;
+    const deviation = Math.sqrt(variance);
+    return { middle: mean, upper: mean + deviations * deviation, lower: mean - deviations * deviation };
+  });
+}
+
+function sessionVwapSeries(candles) {
+  let currentSession = null;
+  let cumulativePV = 0;
+  let cumulativeVolume = 0;
+  return candles.map(candle => {
+    const timeValue = candle.time ?? candle.timestamp ?? candle.ts;
+    const parsed = typeof timeValue === 'number'
+      ? new Date(timeValue < 1e12 ? timeValue * 1000 : timeValue)
+      : new Date(timeValue);
+    const volume = Number(candle.volume ?? candle.vol);
+    const high = Number(candle.high);
+    const low = Number(candle.low);
+    const close = Number(candle.close);
+    if (!Number.isFinite(parsed.getTime()) || ![volume, high, low, close].every(Number.isFinite) || volume <= 0) return null;
+    const sessionKey = parsed.toISOString().slice(0, 10);
+    if (sessionKey !== currentSession) {
+      currentSession = sessionKey;
+      cumulativePV = 0;
+      cumulativeVolume = 0;
+    }
+    const typical = (high + low + close) / 3;
+    cumulativePV += typical * volume;
+    cumulativeVolume += volume;
+    return cumulativeVolume > 0 ? cumulativePV / cumulativeVolume : null;
+  });
+}
+
 export default function PriceChart({ stock, provider }) {
   const [range, setRange] = useState('15m');
   const [showZones, setShowZones] = useState(true);
@@ -7,6 +57,14 @@ export default function PriceChart({ stock, provider }) {
   const [chartSource, setChartSource] = useState('loading');
   const [orderBlocks, setOrderBlocks] = useState([]);
   const [structure, setStructure] = useState(null);
+  const [indicators, setIndicators] = useState(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem('tradex_chart_indicators') || '{}');
+      return { ema20: false, ema50: false, vwap: false, bollinger: false, ...saved };
+    } catch {
+      return { ema20: false, ema50: false, vwap: false, bollinger: false };
+    }
+  });
   const API = import.meta.env.VITE_API_BASE || '';
 
   useEffect(() => {
@@ -60,13 +118,28 @@ export default function PriceChart({ stock, provider }) {
       clearInterval(timer);
     };
   }, [stock.symbol, range, provider, API]);
+  
+  useEffect(() => {
+    try { localStorage.setItem('tradex_chart_indicators', JSON.stringify(indicators)); } catch { /* Browser storage may be disabled. */ }
+  }, [indicators]);
+
+  const indicatorButtons = [
+    ['ema20', 'EMA 20'],
+    ['ema50', 'EMA 50'],
+    ['vwap', 'VWAP'],
+    ['bollinger', 'BB 20,2'],
+  ].map(([key, label]) => (
+    <button key={key} className={'icon-tool ' + (indicators[key] ? 'active' : '')}
+      onClick={() => setIndicators(current => ({ ...current, [key]: !current[key] }))}
+      title={'Toggle ' + label}>{label}</button>
+  ));
 
   if (!candles.length) {
     return <div className="chart-wrap">
       <div className="chart-toolbar">
         <div className="symbol-meta"><span className="symbol-mark">{stock.symbol.slice(0, 1)}</span><div><strong>{stock.symbol}</strong><small>{stock.name}</small></div></div>
         <div className="chart-tools">
-          {['5m', '15m', '1H', '4H', '1D'].map(value => <button key={value} onClick={() => setRange(value)} className={'time-btn ' + (range === value ? 'active' : '')}>{value}</button>)}
+          {['5m', '15m', '1H', '4H', '1D'].map(value => <button key={value} onClick={() => setRange(value)} className={'time-btn ' + (range === value ? 'active' : '')}>{value}</button>)}{indicatorButtons}
         </div>
       </div>
       <div className="empty-state">{chartSource === 'loading' ? 'Loading ' + (provider === 'yahoo' ? 'Yahoo Finance' : 'Upstox') + ' candles…' : 'No candle data returned by ' + (provider === 'yahoo' ? 'Yahoo Finance' : 'Upstox') + '. Switch providers or choose another interval. No sample candles are displayed.'}</div>
@@ -80,11 +153,21 @@ export default function PriceChart({ stock, provider }) {
     ...(structure?.structure_breaks || []).map(event => Number(event.level)),
     ...(structure?.liquidity_sweeps || []).map(event => Number(event.level)),
   ].filter(Number.isFinite);
-  const min = Math.min(...candles.map(candle => candle.low), Number(stock.low), ...levelValues) * 0.998;
-  const max = Math.max(...candles.map(candle => candle.high), Number(stock.high), ...levelValues) * 1.002;
+  const min = Math.min(...candles.map(candle => candle.low), Number(stock.low), ...levelValues, ...visibleIndicatorValues) * 0.998;
+  const max = Math.max(...candles.map(candle => candle.high), Number(stock.high), ...levelValues, ...visibleIndicatorValues) * 1.002;
   const y = value => top + (max - value) / (max - min) * (h - top - bottom);
   const x = index => left + index * ((w - left - right) / candles.length) + 3;
   const candleW = Math.max(4, (w - left - right) / candles.length * 0.48);
+  const ema20 = emaSeries(candles, 20);
+  const ema50 = emaSeries(candles, 50);
+  const vwap = sessionVwapSeries(candles);
+  const bollinger = bollingerSeries(candles);
+  const visibleIndicatorValues = [
+    ...(indicators.ema20 ? ema20 : []),
+    ...(indicators.ema50 ? ema50 : []),
+    ...(indicators.vwap ? vwap : []),
+    ...(indicators.bollinger ? bollinger.flatMap(value => value ? [value.upper, value.lower] : []) : []),
+  ].filter(value => Number.isFinite(value));
   const last = candles[candles.length - 1].close;
   const priceLineY = y(last);
   const labels = Array.from({ length: 5 }, (_, index) => max - (max - min) * index / 4);
@@ -93,11 +176,11 @@ export default function PriceChart({ stock, provider }) {
     <div className="chart-toolbar">
       <div className="symbol-meta"><span className="symbol-mark">{stock.symbol.slice(0, 1)}</span><div><strong>{stock.symbol}</strong><small>{stock.name}</small></div></div>
       <div className="chart-tools">
-        {['5m', '15m', '1H', '4H', '1D'].map(value => <button key={value} onClick={() => setRange(value)} className={'time-btn ' + (range === value ? 'active' : '')}>{value}</button>)}
+        {['5m', '15m', '1H', '4H', '1D'].map(value => <button key={value} onClick={() => setRange(value)} className={'time-btn ' + (range === value ? 'active' : '')}>{value}</button>)}{indicatorButtons}
         <button className={'icon-tool ' + (showZones ? 'active' : '')} onClick={() => setShowZones(value => !value)} title="Toggle smart money overlays">OB</button>
       </div>
     </div>
-    <div className="chart-legend"><span><i className="dot green"/> Bullish candle</span><span><i className="dot red"/> Bearish candle</span><span><i className="legend-zone"/> Order block</span><span><i className="legend-fvg"/> FVG</span><span><i className="legend-break"/> BOS / CHoCH</span></div>
+    <div className="chart-legend"><span><i className="dot green"/> Bullish candle</span><span><i className="dot red"/> Bearish candle</span><span><i className="legend-zone"/> Order block</span><span><i className="legend-fvg"/> FVG</span><span><i className="legend-break"/> BOS / CHoCH</span>{indicators.ema20 && <span>EMA 20</span>}{indicators.ema50 && <span>EMA 50</span>}{indicators.vwap && <span>Session VWAP</span>}{indicators.bollinger && <span>BB (20,2)</span>}</div>
     <svg className="price-svg" viewBox={'0 0 ' + w + ' ' + h} role="img" aria-label={stock.symbol + ' candlestick chart'}>
       {labels.map((value, index) => <g key={index}><line x1={left} x2={w - right + 4} y1={y(value)} y2={y(value)} stroke="#243040" strokeDasharray="3 5"/><text x={w - right + 9} y={y(value) + 4} fill="#718096" fontSize="10" fontFamily="DM Mono">{value.toFixed(2)}</text></g>)}
       {showZones && <>
@@ -126,6 +209,14 @@ export default function PriceChart({ stock, provider }) {
           <text x={left + 8} y={topY + 10} fill={color} fontSize="9">{gap.side.toUpperCase()} FVG</text>
         </g>;
       })}
+      {indicators.bollinger && <>
+        <polyline points={bollinger.map((item, index) => item ? x(index) + ',' + y(item.upper) : null).filter(Boolean).join(' ')} fill="none" stroke="#b79bda" strokeWidth="1.2" strokeDasharray="3 3"/>
+        <polyline points={bollinger.map((item, index) => item ? x(index) + ',' + y(item.lower) : null).filter(Boolean).join(' ')} fill="none" stroke="#b79bda" strokeWidth="1.2" strokeDasharray="3 3"/>
+        <polyline points={bollinger.map((item, index) => item ? x(index) + ',' + y(item.middle) : null).filter(Boolean).join(' ')} fill="none" stroke="#b79bda" strokeWidth="1" opacity=".6"/>
+      </>}
+      {indicators.ema20 && <polyline points={ema20.map((value, index) => value == null ? null : x(index) + ',' + y(value)).filter(Boolean).join(' ')} fill="none" stroke="#f0c36d" strokeWidth="1.6"/>}
+      {indicators.ema50 && <polyline points={ema50.map((value, index) => value == null ? null : x(index) + ',' + y(value)).filter(Boolean).join(' ')} fill="none" stroke="#76a9fa" strokeWidth="1.6"/>}
+      {indicators.vwap && <polyline points={vwap.map((value, index) => value == null ? null : x(index) + ',' + y(value)).filter(Boolean).join(' ')} fill="none" stroke="#d28cf0" strokeWidth="1.6"/>}
       {candles.map((candle, index) => {
         const bullish = candle.close >= candle.open;
         const color = bullish ? '#25c991' : '#f16b75';
