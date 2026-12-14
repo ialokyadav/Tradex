@@ -1,7 +1,9 @@
 from django.contrib.auth import authenticate, get_user_model
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
-from django.db import IntegrityError
+from django.db import IntegrityError, connection
+from django.core.cache import cache
+from uuid import uuid4
 from rest_framework import status
 from rest_framework.authentication import TokenAuthentication
 from rest_framework.authtoken.models import Token
@@ -22,6 +24,38 @@ class HealthView(APIView):
     authentication_classes = []
     def get(self, request):
         return Response({'status': 'ok', 'service': 'TradeX API'})
+
+class ReadinessView(APIView):
+    """Infrastructure readiness probe; does not call external market-data providers."""
+    permission_classes = [AllowAny]
+    authentication_classes = []
+
+    def get(self, request):
+        components = {'database': False, 'cache': False}
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute('SELECT 1')
+                components['database'] = cursor.fetchone() == (1,)
+        except Exception:
+            components['database'] = False
+
+        cache_key = f'tradex_readiness_{uuid4().hex}'
+        try:
+            components['cache'] = cache.add(cache_key, 'ok', timeout=5) and cache.get(cache_key) == 'ok'
+        except Exception:
+            components['cache'] = False
+        finally:
+            try:
+                cache.delete(cache_key)
+            except Exception:
+                pass
+
+        ready = all(components.values())
+        return Response(
+            {'status': 'READY' if ready else 'NOT_READY', 'service': 'TradeX API', 'components': components},
+            status=status.HTTP_200_OK if ready else status.HTTP_503_SERVICE_UNAVAILABLE,
+        )
+
 
 class OverviewView(APIView):
     permission_classes = [AllowAny]
