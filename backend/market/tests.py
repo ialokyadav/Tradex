@@ -573,7 +573,7 @@ class MarketTickConsumerTests(TransactionTestCase):
 
     def test_stream_requires_valid_token_before_subscribe(self):
         async def scenario():
-            communicator = WebsocketCommunicator(application, '/ws/market/')
+            communicator = WebsocketCommunicator(application, '/ws/market/', headers=[(b'host', b'localhost'), (b'origin', b'http://localhost')])
             connected, _ = await communicator.connect()
             self.assertTrue(connected)
             greeting = await communicator.receive_json_from()
@@ -587,7 +587,7 @@ class MarketTickConsumerTests(TransactionTestCase):
 
     def test_authenticated_client_can_subscribe_receive_tick_and_unsubscribe(self):
         async def scenario():
-            communicator = WebsocketCommunicator(application, '/ws/market/')
+            communicator = WebsocketCommunicator(application, '/ws/market/', headers=[(b'host', b'localhost'), (b'origin', b'http://localhost')])
             connected, _ = await communicator.connect()
             self.assertTrue(connected)
             await communicator.receive_json_from()
@@ -617,7 +617,7 @@ class MarketTickConsumerTests(TransactionTestCase):
 
     def test_client_cannot_subscribe_outside_server_allowlist(self):
         async def scenario():
-            communicator = WebsocketCommunicator(application, '/ws/market/')
+            communicator = WebsocketCommunicator(application, '/ws/market/', headers=[(b'host', b'localhost'), (b'origin', b'http://localhost')])
             await communicator.connect()
             await communicator.receive_json_from()
             await communicator.send_json_to({'action': 'authenticate', 'token': self.token.key})
