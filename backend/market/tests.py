@@ -63,6 +63,36 @@ class UpstoxMarketDataTests(SimpleTestCase):
         self.assertTrue(payload['sectors'])
         self.assertIn('averages of tracked stocks', payload['disclaimer'])
 
+    def test_order_flow_calculates_bid_ask_depth_imbalance(self):
+        provider = UpstoxMarketDataProvider()
+        provider.access_token = 'test-token'
+        provider._instruments = lambda: {'SBIN': 'NSE_EQ|SBIN'}
+        provider._quotes = lambda keys: {
+            'NSE_EQ:SBIN': {
+                'instrument_token': 'NSE_EQ|SBIN',
+                'last_price': 100.0,
+                'volume': 25000,
+                'depth': {
+                    'buy': [
+                        {'price': 99.9, 'quantity': 400, 'orders': 4},
+                        {'price': 99.8, 'quantity': 300, 'orders': 3},
+                    ],
+                    'sell': [
+                        {'price': 100.1, 'quantity': 100, 'orders': 1},
+                        {'price': 100.2, 'quantity': 200, 'orders': 2},
+                    ],
+                },
+            },
+        }
+
+        result = provider.order_flow('SBIN')
+
+        self.assertEqual(result['total_bid_quantity'], 700)
+        self.assertEqual(result['total_ask_quantity'], 300)
+        self.assertEqual(result['depth_imbalance_percent'], 40.0)
+        self.assertEqual(result['interpretation'], 'bid-side depth stronger')
+        self.assertIn('do not identify the trader', result['disclaimer'])
+
     def test_overview_endpoint_does_not_fall_back_to_demo_on_provider_error(self):
         with patch.dict(os.environ, {'MARKET_DATA_PROVIDER': 'upstox', 'UPSTOX_ACCESS_TOKEN': ''}):
             response = APIClient().get('/api/market/overview/')
