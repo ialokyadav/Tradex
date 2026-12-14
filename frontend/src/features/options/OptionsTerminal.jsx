@@ -40,7 +40,7 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
   const [portfolioResult, setPortfolioResult] = useState(null);
   const [portfolioStress, setPortfolioStress] = useState(null);
   const [alertResults, setAlertResults] = useState([]);
-  const [alertForm, setAlertForm] = useState({ alert_type: 'PRICE', operator: 'ABOVE', threshold: '', symbol: 'NIFTY', option_type: 'CE', strike: '' });
+  const [alertForm, setAlertForm] = useState({ alert_type: 'PRICE', operator: 'ABOVE', threshold: '', symbol: 'NIFTY', option_type: 'CE', strike: '', email_on_trigger: false });
   const [riskForm, setRiskForm] = useState({ side: 'BUY', capital: '100000', risk_percent: '1', entry: '100', stop_loss: '75', lot_size: '25', daily_pnl: '0', max_daily_loss: '3000' });
   const [legs, setLegs] = useState([{ type: 'CE', side: 'BUY', strike: '', premium: '', quantity: '1' }]);
   const [scenario, setScenario] = useState('');
@@ -620,13 +620,14 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
         <label>Threshold <input required type="number" step="any" value={alertForm.threshold} onChange={e=>setAlertForm({...alertForm,threshold:e.target.value})}/></label>
         {alertForm.alert_type !== 'PCR' && <label>Underlying <input value={alertForm.symbol} onChange={e=>setAlertForm({...alertForm,symbol:e.target.value.toUpperCase()})}/></label>}
         {['OPTION_PREMIUM','OI','IV'].includes(alertForm.alert_type) && <><label>Option <select value={alertForm.option_type} onChange={e=>setAlertForm({...alertForm,option_type:e.target.value})}><option>CE</option><option>PE</option></select></label><label>Strike <input required type="number" value={alertForm.strike} onChange={e=>setAlertForm({...alertForm,strike:e.target.value})}/></label></>}
+        <label className="alert-email-toggle"><input type="checkbox" checked={alertForm.email_on_trigger} onChange={e=>setAlertForm({...alertForm,email_on_trigger:e.target.checked})}/> Email me when this alert triggers</label>
         <button type="submit">Create alert</button><button type="button" onClick={checkAlerts}>Check now</button>
       </form>
-      <div className="options-empty">Alerts are account-scoped and one-shot. Active alerts are checked while this workspace is open; the app polls every 30 seconds. Option-chain alerts require Upstox.</div>
+      <div className="options-empty">Alerts are account-scoped and one-shot. The workspace checks every 30 seconds; the scheduled worker can check while the browser is closed. Email is optional and requires an address on your account plus SMTP configuration (local development logs messages in the backend console). Option-chain alerts require Upstox.</div>
       {alertResults.filter(item=>item.triggered).map(item=><div className="options-error" key={item.id}>ALERT TRIGGERED · {item.symbol} · {item.alert_type} = {fmt(item.value)}</div>)}
-      {alerts.length ? alerts.map(alert=><div className="options-toolbar" key={alert.id}><b>{alert.symbol} · {alert.alert_type}</b><span>{alert.operator} {alert.threshold}</span><span>{alert.is_active ? 'ACTIVE' : alert.triggered_at ? 'TRIGGERED' : 'PAUSED'}</span><button onClick={()=>deleteAlert(alert.id)}>Delete</button></div>) : <div className="options-empty">No saved alerts. Sign in to create your first alert.</div>}
+      {alerts.length ? alerts.map(alert=><div className="options-toolbar" key={alert.id}><b>{alert.symbol} · {alert.alert_type}</b><span>{alert.operator} {alert.threshold}</span><span>{alert.is_active ? 'ACTIVE' : alert.triggered_at ? 'TRIGGERED' : 'PAUSED'}</span><span>{alert.email_on_trigger ? 'EMAIL ON' : 'EMAIL OFF'}</span><button onClick={()=>deleteAlert(alert.id)}>Delete</button></div>) : <div className="options-empty">No saved alerts. Sign in to create your first alert.</div>}
       <div className="options-panel-heading"><h3>Triggered alert history</h3><button onClick={loadAlertEvents}>Refresh history</button></div>
-      {alertEvents.length ? <div className="options-table-wrap"><table className="options-table"><thead><tr><th>TIME</th><th>SYMBOL</th><th>TYPE</th><th>VALUE</th><th>THRESHOLD</th><th>SOURCE</th></tr></thead><tbody>{alertEvents.map(event=><tr key={event.id}><td>{new Date(event.triggered_at).toLocaleString('en-IN')}</td><td>{event.symbol}</td><td>{event.alert_type}</td><td>{fmt(event.value)}</td><td>{fmt(event.threshold)}</td><td>{event.provider}</td></tr>)}</tbody></table></div> : <div className="options-empty">No triggered alerts have been recorded yet.</div>}
+      {alertEvents.length ? <div className="options-table-wrap"><table className="options-table"><thead><tr><th>TIME</th><th>SYMBOL</th><th>TYPE</th><th>VALUE</th><th>THRESHOLD</th><th>SOURCE</th><th>EMAIL DELIVERY</th></tr></thead><tbody>{alertEvents.map(event=><tr key={event.id}><td>{new Date(event.triggered_at).toLocaleString('en-IN')}</td><td>{event.symbol}</td><td>{event.alert_type}</td><td>{fmt(event.value)}</td><td>{fmt(event.threshold)}</td><td>{event.provider}</td><td>{event.email_status || '—'}{event.email_attempts ? ` · ${event.email_attempts}/3` : ''}</td></tr>)}</tbody></table></div> : <div className="options-empty">No triggered alerts have been recorded yet.</div>}
     </>}
 
     {tab === 'ai' && <>
