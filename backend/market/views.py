@@ -75,7 +75,7 @@ class OrderBlockView(APIView):
         except (MarketDataError, ValueError) as exc:
             return Response({'detail': str(exc)}, status=status.HTTP_502_BAD_GATEWAY)
         zones = detect_order_blocks(candles)
-        provider = get_provider()
+        provider = get_provider(request.query_params.get('provider'))
         return Response({'symbol': symbol.upper(), 'source': provider.name, 'method': 'swing break + displacement + opposite-candle heuristic', 'is_educational_heuristic': True, 'disclaimer': 'Candidate price-action zones only; these do not identify institutional orders.', 'zones': zones})
 
 
@@ -95,7 +95,7 @@ class MarketStructureView(APIView):
                 {'detail': str(exc)},
                 status=status.HTTP_502_BAD_GATEWAY,
             )
-        provider = get_provider()
+        provider = get_provider(request.query_params.get('provider'))
         return Response({
             'symbol': symbol.upper(),
             'interval': interval,
@@ -112,7 +112,7 @@ class MarketOrderFlowView(APIView):
 
     def get(self, request, symbol):
         try:
-            provider = get_provider()
+            provider = get_provider(request.query_params.get('provider'))
             if not hasattr(provider, 'order_flow'):
                 raise MarketDataError('Order-book depth snapshots are currently supported by the Upstox provider.')
             return Response(provider.order_flow(symbol))
