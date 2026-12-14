@@ -73,6 +73,7 @@ export default function PriceChart({ stock, provider }) {
     catch { return []; }
   });
   const [drawingMode, setDrawingMode] = useState(false);
+  const [reviewAnnotations, setReviewAnnotations] = useState([]);
   const [crosshair, setCrosshair] = useState(null);
   const API = import.meta.env.VITE_API_BASE || '';
 
@@ -84,7 +85,18 @@ export default function PriceChart({ stock, provider }) {
     setStructure(null);
     setOrderBlocks([]);
 
-    const refresh = () => Promise.allSettled([
+    setReviewAnnotations([]);
+    const refresh = () => {
+      const token = localStorage.getItem('tradex_token');
+      const reviewRequest = token
+        ? fetch(API + '/api/smc/review-journal/?symbol=' + encodeURIComponent(stock.symbol) + '&limit=100', {
+            headers: { Authorization: 'Token ' + token },
+          }).then(response => {
+            if (!response.ok) throw new Error('Saved review annotations unavailable.');
+            return response.json();
+          })
+        : Promise.resolve({ results: [] });
+      return Promise.allSettled([
       fetch(API + '/api/market/candles/' + encodeURIComponent(stock.symbol) + '/?interval=' + interval + '&outputsize=180&provider=' + encodeURIComponent(provider)).then(response => {
         if (!response.ok) throw new Error('No candle feed');
         return response.json();
@@ -97,11 +109,29 @@ export default function PriceChart({ stock, provider }) {
         if (!response.ok) throw new Error('No structure feed');
         return response.json();
       }),
+      reviewRequest,
     ]).then(results => {
       if (!alive) return;
       const candleResult = results[0];
       const zoneResult = results[1];
       const structureResult = results[2];
+      const reviewResult = results[3];
+
+      if (reviewResult.status === 'fulfilled') {
+        const rows = reviewResult.value.results || [];
+        const annotations = rows
+          .filter(item => item.status !== 'ARCHIVED' && item.symbol === stock.symbol)
+          .flatMap(item => (item.annotations || []).map((annotation, index) => ({
+            ...annotation,
+            review_id: item.id,
+            key: String(item.id) + '-' + index,
+          })))
+          .filter(item => Number.isFinite(Number(item.price)) && Number(item.price) > 0)
+          .slice(0, 30);
+        setReviewAnnotations(annotations);
+      } else {
+        setReviewAnnotations([]);
+      }
 
       if (structureResult.status === 'fulfilled') {
         setStructure(structureResult.value);
@@ -118,7 +148,8 @@ export default function PriceChart({ stock, provider }) {
         setCandles([]);
         setChartSource('unavailable');
       }
-    });
+      });
+    };
 
     refresh();
     const timer = setInterval(refresh, 60000);
@@ -177,6 +208,7 @@ export default function PriceChart({ stock, provider }) {
     ...(structure?.structure_breaks || []).map(event => Number(event.level)),
     ...(structure?.liquidity_sweeps || []).map(event => Number(event.level)),
     ...manualLevels.map(level => Number(level.price)),
+    ...reviewAnnotations.map(annotation => Number(annotation.price)),
   ].filter(Number.isFinite);
   const ema20 = emaSeries(candles, 20);
   const ema50 = emaSeries(candles, 50);
@@ -239,7 +271,7 @@ export default function PriceChart({ stock, provider }) {
         <button className="icon-tool" onClick={() => setManualLevels([])} disabled={!manualLevels.length} title="Clear saved horizontal levels">Clear</button>
       </div>
     </div>
-    <div className="chart-legend"><span><i className="dot green"/> Bullish candle</span><span><i className="dot red"/> Bearish candle</span><span><i className="legend-zone"/> Order block</span><span><i className="legend-fvg"/> FVG</span><span><i className="legend-break"/> BOS / CHoCH</span>{indicators.ema20 && <span>EMA 20</span>}{indicators.ema50 && <span>EMA 50</span>}{indicators.vwap && <span>Session VWAP</span>}{indicators.bollinger && <span>BB (20,2)</span>}</div>
+    <div className="chart-legend"><span><i className="dot green"/> Bullish candle</span><span><i className="dot red"/> Bearish candle</span><span><i className="legend-zone"/> Order block</span><span><i className="legend-fvg"/> FVG</span><span><i className="legend-break"/> BOS / CHoCH</span>{reviewAnnotations.length > 0 && <span>Saved SMC review levels</span>}{indicators.ema20 && <span>EMA 20</span>}{indicators.ema50 && <span>EMA 50</span>}{indicators.vwap && <span>Session VWAP</span>}{indicators.bollinger && <span>BB (20,2)</span>}</div>
     {drawingMode && <div className="chart-foot"><span>DRAWING MODE · Click inside the price area to add a horizontal level.</span></div>}
     {crosshairCandle && <div className="chart-foot"><span>{crosshairCandle.time || 'Selected candle'} · O {Number(crosshairCandle.open).toFixed(2)} H {Number(crosshairCandle.high).toFixed(2)} L {Number(crosshairCandle.low).toFixed(2)} C {Number(crosshairCandle.close).toFixed(2)} · Cursor ₹{crosshair.price.toFixed(2)}</span></div>}
     <svg className="price-svg" viewBox={'0 0 ' + w + ' ' + h} role="img" aria-label={stock.symbol + ' candlestick chart'}
@@ -307,6 +339,20 @@ export default function PriceChart({ stock, provider }) {
       <rect x={w - right + 4} y={priceLineY - 10} width="53" height="20" rx="4" fill="#537ee7"/>
       <text x={w - right + 30} y={priceLineY + 4} textAnchor="middle" fill="white" fontSize="10" fontFamily="DM Mono">{last.toFixed(2)}</text>
       {['09:15', '10:00', '11:00', '12:00', '13:00', '14:00', '15:30'].map((time, index) => <text key={time} x={left + index * ((w - left - right) / 6)} y={h - 5} fill="#64748b" fontSize="10" fontFamily="DM Mono">{time}</text>)}
+      {reviewAnnotations.map(annotation => {
+        const color = {
+          ENTRY: '#61d6a5',
+          INVALIDATION: '#ed7381',
+          SUPPORT: '#7caeff',
+          RESISTANCE: '#e4b35f',
+          TARGET: '#b497e6',
+          NOTE: '#9aa9bb',
+        }[annotation.kind] || '#9aa9bb';
+        return <g key={annotation.key}>
+          <line x1={left} x2={w - right} y1={y(Number(annotation.price))} y2={y(Number(annotation.price))} stroke={color} strokeWidth="1.4" strokeDasharray="7 4" opacity=".95"/>
+          <text x={left + 8} y={y(Number(annotation.price)) - 6} fill={color} fontSize="9">{'REVIEW ' + annotation.kind + ' · ' + Number(annotation.price).toFixed(2) + (annotation.label ? ' · ' + annotation.label : '')}</text>
+        </g>;
+      })}
       {manualLevels.map(level => <g key={level.id}>
         <line x1={left} x2={w - right} y1={y(level.price)} y2={y(level.price)} stroke="#e5a85f" strokeWidth="1.2" strokeDasharray="5 4"/>
         <text x={left + 8} y={y(level.price) - 5} fill="#e5a85f" fontSize="9">USER LEVEL {Number(level.price).toFixed(2)}</text>
