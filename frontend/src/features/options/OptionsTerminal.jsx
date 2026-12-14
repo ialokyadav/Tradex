@@ -69,6 +69,11 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
   const [riskPolicy, setRiskPolicy] = useState({ risk_percent: '1', default_lot_size: '25', max_daily_loss: '', max_weekly_loss: '', max_trades_per_day: '', cooldown_minutes: '0', max_exposure: '', kill_switch_enabled: false });
   const [riskContext, setRiskContext] = useState(null);
   const [riskPolicySaving, setRiskPolicySaving] = useState(false);
+  const [riskPresets, setRiskPresets] = useState([]);
+  const [riskPresetName, setRiskPresetName] = useState('');
+  const [editingRiskPreset, setEditingRiskPreset] = useState(null);
+  const [riskPresetsLoading, setRiskPresetsLoading] = useState(false);
+  const [riskPresetSaving, setRiskPresetSaving] = useState(false);
   const [legs, setLegs] = useState([{ type: 'CE', side: 'BUY', strike: '', premium: '', quantity: '1' }]);
   const [scenario, setScenario] = useState('');
 
@@ -557,6 +562,91 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
     } catch (err) { setError(err.message); }
   }
 
+
+  async function loadRiskPresets() {
+    const token = localStorage.getItem('tradex_token');
+    if (!token) { setRiskPresets([]); return; }
+    setRiskPresetsLoading(true);
+    try {
+      const response = await fetch(API + '/api/options/risk/presets/', { headers: { Authorization: 'Token ' + token } });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Unable to load saved risk presets.');
+      setRiskPresets(data.results || []);
+    } catch (err) { setError(err.message); }
+    finally { setRiskPresetsLoading(false); }
+  }
+
+  function riskPresetPayload() {
+    const optional = ['max_daily_loss', 'max_weekly_loss', 'max_trades_per_day', 'max_exposure'];
+    const integer = ['default_lot_size', 'max_trades_per_day', 'cooldown_minutes'];
+    const settings = {};
+    Object.entries(riskPolicy).forEach(([key, value]) => {
+      if (value === '' && optional.includes(key)) settings[key] = null;
+      else if (key === 'kill_switch_enabled') settings[key] = Boolean(value);
+      else if (integer.includes(key)) settings[key] = Number(value);
+      else settings[key] = String(value);
+    });
+    return settings;
+  }
+
+  async function saveRiskPreset(event) {
+    event.preventDefault();
+    const token = localStorage.getItem('tradex_token');
+    if (!token) { setError('Sign in to save personal risk presets.'); return; }
+    const name = riskPresetName.trim();
+    if (!name) { setError('Enter a name for this risk preset.'); return; }
+    setRiskPresetSaving(true); setError('');
+    try {
+      const editing = editingRiskPreset !== null;
+      const response = await fetch(API + (editing ? '/api/options/risk/presets/' + editingRiskPreset + '/' : '/api/options/risk/presets/'), {
+        method: editing ? 'PATCH' : 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Token ' + token },
+        body: JSON.stringify({ name, settings: riskPresetPayload() }),
+      });
+      const data = response.status === 204 ? {} : await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Unable to save risk preset.');
+      setRiskPresetName(''); setEditingRiskPreset(null);
+      await loadRiskPresets();
+    } catch (err) { setError(err.message); }
+    finally { setRiskPresetSaving(false); }
+  }
+
+  function editRiskPreset(preset) {
+    setEditingRiskPreset(preset.id);
+    setRiskPresetName(preset.name);
+    setRiskPolicy(current => ({ ...current, ...Object.fromEntries(Object.entries(preset.settings || {}).map(([key, value]) => [key, typeof value === 'boolean' ? value : value == null ? '' : String(value)])) }));
+  }
+
+  async function applyRiskPreset(preset) {
+    const token = localStorage.getItem('tradex_token');
+    if (!token) { setError('Sign in to apply personal risk presets.'); return; }
+    setError('');
+    try {
+      const response = await fetch(API + '/api/options/risk/presets/' + preset.id + '/apply/', {
+        method: 'POST', headers: { Authorization: 'Token ' + token },
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Unable to apply risk preset.');
+      setRiskPolicy(Object.fromEntries(Object.entries(data.settings).map(([key, value]) => [key, typeof value === 'boolean' ? value : value == null ? '' : String(value)])));
+      setRiskContext(data.context);
+      setRiskForm(current => ({ ...current, risk_percent: String(data.settings.risk_percent), lot_size: String(data.settings.default_lot_size) }));
+    } catch (err) { setError(err.message); }
+  }
+
+  async function deleteRiskPreset(preset) {
+    const token = localStorage.getItem('tradex_token');
+    if (!token || !window.confirm('Delete the saved preset "' + preset.name + '"?')) return;
+    try {
+      const response = await fetch(API + '/api/options/risk/presets/' + preset.id + '/', { method: 'DELETE', headers: { Authorization: 'Token ' + token } });
+      if (!response.ok && response.status !== 204) {
+        const data = await response.json();
+        throw new Error(data.detail || 'Unable to delete risk preset.');
+      }
+      if (editingRiskPreset === preset.id) { setEditingRiskPreset(null); setRiskPresetName(''); }
+      await loadRiskPresets();
+    } catch (err) { setError(err.message); }
+  }
+
   async function saveRiskPolicy(event) {
     event?.preventDefault();
     const token = localStorage.getItem('tradex_token');
@@ -622,7 +712,7 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
   }
 
   useEffect(() => {
-    if (tab === 'risk') loadRiskPolicy();
+    if (tab === 'risk') { loadRiskPolicy(); loadRiskPresets(); }
     if (tab === 'history') loadHistory();
     if (tab === 'strategy') loadStrategyPresets();
     if (tab === 'journal') loadOptionJournal();
@@ -898,7 +988,27 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
           <p className="options-footnote">{riskContext.scope_note}</p>
         </>}
       </section>
-      <div className="options-panel-heading"><h3>Position sizing calculator</h3></div>
+
+      <section className="options-risk-presets">
+        <div className="options-panel-heading"><div><h3>Saved risk presets</h3><p>Save different risk policies for scalping, intraday and positional setups. Applying a preset changes your active risk policy only.</p></div><button type="button" onClick={loadRiskPresets} disabled={riskPresetsLoading}>{riskPresetsLoading ? 'Refreshing…' : 'Refresh presets'}</button></div>
+        <form className="options-toolbar risk-preset-form" onSubmit={saveRiskPreset}>
+          <label>Preset name <input maxLength="48" value={riskPresetName} onChange={e=>setRiskPresetName(e.target.value)} placeholder="e.g. Conservative intraday" required /></label>
+          <button type="submit" disabled={riskPresetSaving}>{riskPresetSaving ? 'Saving…' : editingRiskPreset ? 'Update preset' : 'Save current policy'}</button>
+          {editingRiskPreset && <button type="button" onClick={()=>{setEditingRiskPreset(null);setRiskPresetName('');}}>Cancel edit</button>}
+        </form>
+        {riskPresets.length ? <div className="risk-preset-list">
+          {riskPresets.map(preset=><article className="risk-preset-card" key={preset.id}>
+            <div className="risk-preset-summary"><b>{preset.name}</b><small>{fmt(preset.settings.risk_percent)}% risk · {fmt(preset.settings.default_lot_size)} lot size · {preset.settings.kill_switch_enabled ? 'Kill switch ON' : 'Kill switch OFF'}</small></div>
+            <div className="risk-preset-actions">
+              <button type="button" onClick={()=>applyRiskPreset(preset)}>Apply</button>
+              <button type="button" onClick={()=>editRiskPreset(preset)}>Edit</button>
+              <button type="button" className="danger" onClick={()=>deleteRiskPreset(preset)}>Delete</button>
+            </div>
+          </article>)}
+        </div> : <div className="options-empty">{riskPresetsLoading ? 'Loading saved presets…' : 'No saved risk presets yet. Configure your policy above and save it with a name.'}</div>}
+      </section>
+
+            <div className="options-panel-heading"><h3>Position sizing calculator</h3></div>
       <div className="options-toolbar strategy-inputs">
         {Object.entries(riskForm).map(([key,value]) => <label key={key}>{key.replaceAll('_',' ')}{key === 'side' ? <select value={value} onChange={e=>setRiskForm({...riskForm,side:e.target.value})}><option value="BUY">BUY / LONG</option><option value="SELL">SELL / SHORT</option></select> : <input type="number" value={value} onChange={e => setRiskForm({...riskForm,[key]:e.target.value})}/>}</label>)}
         <button onClick={calculateRisk}>Calculate position risk</button>
