@@ -254,7 +254,7 @@ def backtest_order_block_retests(candles, reward_risk=2.0, max_hold=30):
     hold = min(max(int(max_hold), 1), 100)
     trades, seen = [], set()
     for end in range(25, len(rows) - 2):
-        analysis = analyze_market_structure(candles[:end + 1])
+        analysis = analyze_market_structure(rows[:end + 1])
         for zone in analysis["order_blocks"]:
             key = (zone["side"], zone["break_index"], zone["index"])
             if key in seen:
@@ -269,26 +269,27 @@ def backtest_order_block_retests(candles, reward_risk=2.0, max_hold=30):
             target = entry + risk * rr if side == "bullish" else entry - risk * rr
             outcome, exit_price, exit_index = "open", None, None
             start = zone["break_index"] + 1
+            entry_index = None
             for i in range(start, min(len(rows), start + hold)):
                 candle = rows[i]
                 touched = candle["low"] <= zone["high"] and candle["high"] >= zone["low"]
-                if i == start and not touched:
-                    continue
-                if touched and exit_index is None:
+                if touched:
                     entry_index = i
-                    for j in range(i, min(len(rows), i + hold)):
-                        bar = rows[j]
-                        stop_hit = bar["low"] <= stop if side == "bullish" else bar["high"] >= stop
-                        target_hit = bar["high"] >= target if side == "bullish" else bar["low"] <= target
-                        if stop_hit:
-                            outcome, exit_price, exit_index = "loss", stop, j
-                            break
-                        if target_hit:
-                            outcome, exit_price, exit_index = "win", target, j
-                            break
-                    if exit_index is None:
-                        outcome = "open"
                     break
+            if entry_index is None:
+                continue
+            for j in range(entry_index, min(len(rows), entry_index + hold)):
+                bar = rows[j]
+                stop_hit = bar["low"] <= stop if side == "bullish" else bar["high"] >= stop
+                target_hit = bar["high"] >= target if side == "bullish" else bar["low"] <= target
+                if stop_hit:
+                    outcome, exit_price, exit_index = "loss", stop, j
+                    break
+                if target_hit:
+                    outcome, exit_price, exit_index = "win", target, j
+                    break
+            if exit_index is None:
+                outcome = "open"
             if exit_index is not None:
                 trades.append({"side": side, "entry": round(entry, 4), "stop": round(stop, 4), "target": round(target, 4), "outcome": outcome, "r_multiple": -1.0 if outcome == "loss" else rr, "entry_index": entry_index, "exit_index": exit_index})
     closed = [trade for trade in trades if trade["outcome"] in ("win", "loss")]
