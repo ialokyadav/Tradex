@@ -1318,6 +1318,25 @@ class OptionTradeDeleteView(APIView):
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
+class BrokerPortfolioSnapshotView(APIView):
+    """Authenticated, read-only Upstox positions and holdings snapshot."""
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        provider_name = str(request.query_params.get('provider', 'upstox')).lower()
+        if provider_name != 'upstox':
+            return Response(
+                {'detail': 'Broker portfolio sync is supported only through Upstox. Yahoo Finance has no account portfolio API.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        try:
+            snapshot = get_provider('upstox').portfolio_snapshot()
+        except MarketDataError as exc:
+            return Response({'status': 'UNAVAILABLE', 'source': 'upstox', 'detail': str(exc)},
+                            status=status.HTTP_503_SERVICE_UNAVAILABLE)
+        return Response(snapshot)
+
+
 class PortfolioCorrelationView(APIView):
     """Measure historical diversification context from provider-returned daily candles."""
     permission_classes = [IsAuthenticated]
