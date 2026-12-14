@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Activity, ArrowUpRight, BrainCircuit, RefreshCw } from 'lucide-react';
-import { backtestSMC, createSMCReview, deleteSavedSMCScan, deleteSMCReview, getSavedSMCScans, getSMCAnalysis, getSMCMultiTimeframe, getSMCReviewJournal, saveSMCScan, scanSMC, updateSMCReview, evaluateSMCReviews } from './api';
+import { backtestSMC, createSMCReview, deleteSavedSMCScan, deleteSMCReview, getSavedSMCScans, getSMCAnalysis, getSMCMultiTimeframe, getSMCReviewJournal, saveSMCScan, scanSMC, updateSMCReview, evaluateSMCReviews, uploadSMCReviewEvidence, downloadSMCReviewEvidence, deleteSMCReviewEvidence } from './api';
 import './smc.css';
 
 const INTERVALS = [
@@ -74,6 +74,8 @@ export default function SmartMoneyScanner({ provider, stocks = [], onOpenChart }
   const [reviewAnnotationNote, setReviewAnnotationNote] = useState('');
 
   const [reviewDrafts, setReviewDrafts] = useState({});
+  const [reviewEvidenceDrafts, setReviewEvidenceDrafts] = useState({});
+  const [reviewEvidenceUploading, setReviewEvidenceUploading] = useState({});
 
 
   const symbols = useMemo(() => stocks.map(item => item.symbol).filter(Boolean), [stocks]);
@@ -272,6 +274,56 @@ export default function SmartMoneyScanner({ provider, stocks = [], onOpenChart }
       setReviewError(err.message);
     } finally {
       setReviewSaving(false);
+    }
+  }
+
+  async function uploadReviewEvidence(reviewId, event) {
+    const input = event.currentTarget;
+    const file = input.files?.[0];
+    if (!file) return;
+    const token = localStorage.getItem('tradex_token');
+    if (!token) { setReviewError('Sign in to upload private screenshot evidence.'); input.value = ''; return; }
+    setReviewEvidenceUploading(current => ({ ...current, [reviewId]: true }));
+    setReviewError('');
+    try {
+      const caption = reviewEvidenceDrafts[reviewId]?.caption || '';
+      await uploadSMCReviewEvidence(reviewId, file, caption, token);
+      setReviewEvidenceDrafts(current => ({ ...current, [reviewId]: { caption: '' } }));
+      await loadReviewJournal();
+    } catch (err) {
+      setReviewError(err.message);
+    } finally {
+      setReviewEvidenceUploading(current => ({ ...current, [reviewId]: false }));
+      input.value = '';
+    }
+  }
+
+  async function downloadReviewEvidence(evidenceId) {
+    const token = localStorage.getItem('tradex_token');
+    if (!token) { setReviewError('Sign in to download private screenshot evidence.'); return; }
+    try {
+      const result = await downloadSMCReviewEvidence(evidenceId, token);
+      const url = window.URL.createObjectURL(result.blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = result.filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.URL.revokeObjectURL(url);
+    } catch (err) {
+      setReviewError(err.message);
+    }
+  }
+
+  async function removeReviewEvidence(evidenceId) {
+    const token = localStorage.getItem('tradex_token');
+    if (!token) { setReviewError('Sign in to delete private screenshot evidence.'); return; }
+    try {
+      await deleteSMCReviewEvidence(evidenceId, token);
+      await loadReviewJournal();
+    } catch (err) {
+      setReviewError(err.message);
     }
   }
 
@@ -593,6 +645,18 @@ export default function SmartMoneyScanner({ provider, stocks = [], onOpenChart }
                 <b>{annotation.kind}</b> · {money(annotation.price)} {annotation.label !== annotation.kind ? '· ' + annotation.label : ''}{annotation.note ? ' · ' + annotation.note : ''}
               </span>)}
             </div>}
+            <div className="smc-review-evidence">
+              <b>Screenshot evidence</b>
+              <div className="smc-review-evidence-upload">
+                <label>Caption<input value={reviewEvidenceDrafts[item.id]?.caption || ''} maxLength="240" onChange={event=>setReviewEvidenceDrafts(current=>({...current,[item.id]:{caption:event.target.value}}))} placeholder="What does this chart screenshot show?"/></label>
+                <label>Upload PNG / JPEG / WebP (max 5 MB)<input type="file" accept="image/png,image/jpeg,image/webp" onChange={event=>uploadReviewEvidence(item.id,event)} disabled={Boolean(reviewEvidenceUploading[item.id]) || (item.evidence?.length || 0) >= 5}/></label>
+                <small>{reviewEvidenceUploading[item.id] ? 'Uploading private evidence…' : (item.evidence?.length || 0) + ' / 5 attachments'}</small>
+              </div>
+              {item.evidence?.length > 0 && <div className="smc-review-evidence-list">{item.evidence.map(evidence=><div key={evidence.id}>
+                <span><b>{evidence.original_name}</b><small>{evidence.caption || 'No caption'} · {(evidence.size_bytes / 1024).toFixed(0)} KB · {new Date(evidence.uploaded_at).toLocaleString('en-IN')}</small></span>
+                <span><button type="button" className="control-btn" onClick={()=>downloadReviewEvidence(evidence.id)}>Download</button><button type="button" className="control-btn" onClick={()=>removeReviewEvidence(evidence.id)}>Delete</button></span>
+              </div>)}</div>}
+            </div>
             <div className="smc-review-edit">
               <label>Status<select className="select-dark" value={draft.status} onChange={event=>setReviewDrafts(current=>({...current,[item.id]:{...draft,status:event.target.value}}))}><option value="OPEN">Open</option><option value="REVIEWED">Reviewed</option><option value="ARCHIVED">Archived</option></select></label>
               <label>Outcome<select className="select-dark" value={draft.outcome} onChange={event=>setReviewDrafts(current=>({...current,[item.id]:{...draft,outcome:event.target.value}}))}><option value="PENDING">Not reviewed</option><option value="WORKED">Worked as expected</option><option value="FAILED">Invalidated / failed</option><option value="UNCLEAR">Unclear</option><option value="NOT_TAKEN">Not traded</option></select></label>
