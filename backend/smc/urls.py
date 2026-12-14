@@ -1,6 +1,6 @@
 from django.urls import path
 
-from .views import SMCAnalyzeView, SMCBacktestView, SMCMultiTimeframeView, SMCScanView
+from .views import (\n    SMCAnalyzeView, SMCBacktestView, SMCMultiTimeframeView, SMCScanView,\n    SavedSMCScanDeleteView, SavedSMCScanListCreateView,\n)
 
 
 urlpatterns = [
