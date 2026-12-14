@@ -75,3 +75,21 @@
 .alert-email-toggle{display:flex;align-items:center;gap:8px;color:#aab7c7;font-size:9px;padding:8px 10px;border:1px solid #283244;border-radius:8px}.alert-email-toggle input{width:auto!important;min-width:0;accent-color:#67d5ae}
 
 .options-risk-policy{padding:14px;margin:12px 0 18px;background:#101722;border:1px solid #283648;border-radius:10px}.options-risk-policy .options-panel-heading{display:flex;align-items:center;justify-content:space-between;gap:12px}.options-risk-policy .options-panel-heading h3{margin:0 0 4px}.options-risk-policy .options-panel-heading p{margin:0;color:#92a0b2;font-size:10px}.options-risk-policy form{margin-top:14px}.options-risk-policy label{min-width:135px}.options-risk-policy .risk-kill-toggle{display:flex;align-items:center;gap:9px}.options-risk-policy .risk-kill-toggle input{width:auto;min-width:0;accent-color:#ed6978}.options-risk-policy .options-kpis{margin-top:12px}
+
+
+.options-risk-presets{padding:14px;margin:12px 0 18px;background:#101722;border:1px solid #283648;border-radius:10px}
+.options-risk-presets .options-panel-heading{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.options-risk-presets .options-panel-heading h3{margin:0 0 4px}
+.options-risk-presets .options-panel-heading p{margin:0;color:#92a0b2;font-size:10px;line-height:1.6}
+.options-risk-presets .options-panel-heading button,.risk-preset-actions button{border:1px solid #2c6956;background:#15352d;color:#61ddb4;border-radius:6px;padding:8px 11px;font-size:9px;font-weight:800}
+.risk-preset-form{margin:14px 0}
+.risk-preset-form label{display:flex;flex-direction:column;gap:6px;color:#8090a4;font-size:8px}
+.risk-preset-form input{background:#0b131d;color:#dce5ef;border:1px solid #2a3a4d;border-radius:5px;padding:8px;font-size:9px;min-width:220px}
+.risk-preset-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:9px}
+.risk-preset-card{display:flex;flex-direction:column;justify-content:space-between;gap:14px;padding:12px;background:#0d1621;border:1px solid #29394b;border-radius:8px}
+.risk-preset-summary{display:flex;flex-direction:column;gap:6px;min-width:0}
+.risk-preset-summary b{font-size:11px;color:#e1eaf4;overflow-wrap:anywhere}
+.risk-preset-summary small{font-size:8px;color:#8292a7}
+.risk-preset-actions{display:flex;gap:7px;flex-wrap:wrap}
+.risk-preset-actions button.danger{border-color:#70414a;background:#2a1c24;color:#f18b94}
+@media(max-width:600px){.options-risk-presets .options-panel-heading{align-items:flex-start;flex-direction:column}.risk-preset-form label,.risk-preset-form input{width:100%;min-width:0}.risk-preset-actions button{flex:1}}
