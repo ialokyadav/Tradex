@@ -24,6 +24,7 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
   const [expiryData, setExpiryData] = useState(null);
   const [riskResult, setRiskResult] = useState(null);
   const [alerts, setAlerts] = useState([]);
+  const [alertEvents, setAlertEvents] = useState([]);
   const [alertResults, setAlertResults] = useState([]);
   const [alertForm, setAlertForm] = useState({ alert_type: 'PRICE', operator: 'ABOVE', threshold: '', symbol: 'NIFTY', option_type: 'CE', strike: '' });
   const [riskForm, setRiskForm] = useState({ capital: '100000', risk_percent: '1', entry: '100', stop_loss: '75', lot_size: '25', daily_pnl: '0', max_daily_loss: '3000' });
@@ -173,6 +174,17 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
     try { const response = await fetch(`${API}/api/options/alerts/`, { headers: { Authorization: `Token ${token}` } }); const data = await response.json(); if (!response.ok) throw new Error(data.detail || 'Unable to load alerts.'); setAlerts(data); } catch (err) { setError(err.message); }
   }
 
+  async function loadAlertEvents() {
+    const token = localStorage.getItem('tradex_token');
+    if (!token) { setAlertEvents([]); return; }
+    try {
+      const response = await fetch(`${API}/api/options/alerts/events/?limit=50`, { headers: { Authorization: `Token ${token}` } });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Unable to load alert history.');
+      setAlertEvents(data);
+    } catch (err) { setError(err.message); }
+  }
+
   async function createAlert(event) {
     event.preventDefault();
     const token = localStorage.getItem('tradex_token');
@@ -183,7 +195,7 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
   async function checkAlerts() {
     const token = localStorage.getItem('tradex_token');
     if (!token) return;
-    try { const response = await fetch(`${API}/api/options/alerts/check/`, { method: 'POST', headers: { Authorization: `Token ${token}` } }); const data = await response.json(); if (!response.ok) throw new Error(data.detail || 'Alert check failed.'); setAlertResults(data.results || []); await loadAlerts(); } catch (err) { setError(err.message); }
+    try { const response = await fetch(`${API}/api/options/alerts/check/`, { method: 'POST', headers: { Authorization: `Token ${token}` } }); const data = await response.json(); if (!response.ok) throw new Error(data.detail || 'Alert check failed.'); setAlertResults(data.results || []); await loadAlerts(); await loadAlertEvents(); } catch (err) { setError(err.message); }
   }
 
   async function deleteAlert(id) {
@@ -215,6 +227,7 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
   useEffect(() => {
     if (tab !== 'alerts') return undefined;
     loadAlerts();
+    loadAlertEvents();
     const timer = setInterval(checkAlerts, 30000);
     return () => clearInterval(timer);
   }, [tab, provider]);
@@ -331,6 +344,8 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
       <div className="options-empty">Alerts are account-scoped and one-shot. Active alerts are checked while this workspace is open; the app polls every 30 seconds. Option-chain alerts require Upstox.</div>
       {alertResults.filter(item=>item.triggered).map(item=><div className="options-error" key={item.id}>ALERT TRIGGERED · {item.symbol} · {item.alert_type} = {fmt(item.value)}</div>)}
       {alerts.length ? alerts.map(alert=><div className="options-toolbar" key={alert.id}><b>{alert.symbol} · {alert.alert_type}</b><span>{alert.operator} {alert.threshold}</span><span>{alert.is_active ? 'ACTIVE' : alert.triggered_at ? 'TRIGGERED' : 'PAUSED'}</span><button onClick={()=>deleteAlert(alert.id)}>Delete</button></div>) : <div className="options-empty">No saved alerts. Sign in to create your first alert.</div>}
+      <div className="options-panel-heading"><h3>Triggered alert history</h3><button onClick={loadAlertEvents}>Refresh history</button></div>
+      {alertEvents.length ? <div className="options-table-wrap"><table className="options-table"><thead><tr><th>TIME</th><th>SYMBOL</th><th>TYPE</th><th>VALUE</th><th>THRESHOLD</th><th>SOURCE</th></tr></thead><tbody>{alertEvents.map(event=><tr key={event.id}><td>{new Date(event.triggered_at).toLocaleString('en-IN')}</td><td>{event.symbol}</td><td>{event.alert_type}</td><td>{fmt(event.value)}</td><td>{fmt(event.threshold)}</td><td>{event.provider}</td></tr>)}</tbody></table></div> : <div className="options-empty">No triggered alerts have been recorded yet.</div>}
     </>}
 
     {tab === 'ai' && <>
