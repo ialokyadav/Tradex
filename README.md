@@ -201,7 +201,7 @@ The options workspace is isolated in `backend/ai_options/` and `frontend/src/fea
 | POST | `/api/options/journal/{id}/close/` | Close a journal record with actual exit premium and charges |
 | DELETE | `/api/options/journal/{id}/` | Delete a user-owned journal record |
 | POST | `/api/options/ai/train/` | Train NIFTY XGBoost from selected-provider historical candles |
-| GET | `/api/options/ai/recommendation/?provider=upstox` | CE / PE / NO TRADE recommendation with premium risk levels |
+| GET | `/api/options/ai/recommendation/?provider=upstox` | CE / PE / NO TRADE recommendation using timestamped V3 contract snapshots, complete option Greeks and liquidity gates |
 | GET/POST | `/api/options/paper-signals/` | Authenticated paper-signal log and outcome summary |
 | POST | `/api/options/paper-signals/evaluate/` | Evaluate pending directional signals using only new NIFTY underlying candles |
 | POST | `/api/options/ai/premium/train/` | Train a next-observation premium-return model from archived real Upstox chain snapshots |
@@ -234,7 +234,7 @@ The separate options-premium regressor is trained only from the archived Upstox 
 
 
 
-Default AI option-liquidity gates are maximum spread 5%, minimum open interest 1,000, minimum traded volume 100, and minimum displayed bid and ask quantities of 1 each. These are configurable research safeguards rather than exchange rules; change them only with an understood reason. Missing bid/ask or depth values are not imputed.
+Default AI contract-quality gates are maximum snapshot age 60 seconds, maximum spread 5%, minimum open interest 1,000, minimum traded volume 100 and minimum displayed best-bid/best-ask quantities of 1 each. All five Greeks (IV, delta, gamma, theta and vega) must also be present and valid. The recommendation endpoint fetches the selected chain's contract instrument keys through Upstox Full Market Quotes V3 (up to 500 keys per request) and uses that response's exchange snapshot timestamp and D0 book depth; it does not infer freshness from the option-chain retrieval time. Missing, stale or unverifiable V3 snapshots, missing depth or incomplete Greeks cause NO TRADE. These are configurable research safeguards rather than exchange rules; change them only with an understood reason. The underlying option-chain API by itself does not include a per-contract quote timestamp. See [Upstox option-chain documentation](https://upstox.com/developer/api-documentation/get-pc-option-chain/) and [Full Market Quotes V3](https://upstox.com/developer/api-documentation/get-full-market-quote-v3/).
 
 ### Options archive, IV history and advanced tools
 
