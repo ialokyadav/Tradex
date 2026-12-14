@@ -384,3 +384,31 @@ class OptionContractMasterTests(SimpleTestCase):
     def test_yahoo_contract_master_is_explicitly_unavailable(self):
         with self.assertRaises(Exception):
             get_option_contracts('yahoo')
+
+
+class RiskAndGreeksInputValidationTests(SimpleTestCase):
+    def test_risk_rejects_non_finite_values(self):
+        for value in (float('nan'), float('inf'), float('-inf')):
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError):
+                    calculate_position_risk(100000, 1, value, 75, 25)
+
+    def test_risk_supports_short_trade_target_direction(self):
+        result = calculate_position_risk(100000, 1, 100, 125, 25, side='SELL')
+        self.assertEqual(result['quantity_units'], 40)
+        self.assertEqual(result['max_profit_targets'], [-1000, -2000, -3000])
+        self.assertEqual(result['side'], 'SELL')
+
+    def test_risk_requires_stop_on_correct_side(self):
+        with self.assertRaisesMessage(ValueError, 'stop_loss must be below'):
+            calculate_position_risk(100000, 1, 100, 105, 25)
+        with self.assertRaisesMessage(ValueError, 'stop_loss must be above'):
+            calculate_position_risk(100000, 1, 100, 95, 25, side='SELL')
+
+    def test_greeks_reject_non_finite_values_and_unknown_option_type(self):
+        for value in (float('nan'), float('inf'), float('-inf')):
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError):
+                    black_scholes_greeks(100, 100, 30, .07, value, 'CE')
+        with self.assertRaisesMessage(ValueError, 'option_type must be'):
+            black_scholes_greeks(100, 100, 30, .07, .2, 'CALL')
