@@ -205,10 +205,16 @@ The options workspace is isolated in `backend/ai_options/` and `frontend/src/fea
 | GET | `/api/options/alerts/events/` | Authenticated history of triggered alerts |
 | GET | `/api/options/expiry/?provider=upstox` | Days to expiry, ATM IV, expected move, historical volatility and observed archived IV statistics |
 | POST | `/api/options/risk/calculate/` | Risk-budget sizing, lot rounding and daily-loss/exposure guardrails |
+| GET/PATCH | `/api/options/risk/settings/` | Read/update global per-user loss, exposure, cooldown and kill-switch policy |
+| GET/POST | `/api/options/risk/presets/` | List/create named personal global risk-policy presets |
+| PATCH/DELETE | `/api/options/risk/presets/{id}/` | Update/delete an owned risk-policy preset |
+| POST | `/api/options/risk/presets/{id}/apply/` | Apply a saved preset to the active risk policy |
+| GET/POST | `/api/options/risk/strategy-budgets/` | Manage named per-strategy risk percent, daily loss and open-trade limits |
+| PATCH/DELETE | `/api/options/risk/strategy-budgets/{id}/` | Update/delete a user-owned strategy budget |
 | POST | `/api/options/portfolio/greeks/` | Model-based aggregation of manually entered option positions |
 | POST | `/api/options/portfolio/stress/` | Reprice manually entered positions across spot, IV and time-decay shocks using BSM |
 | POST | `/api/options/portfolio/correlation/` | Authenticated pairwise-aligned daily-return correlation matrix for 2–12 provider-resolved symbols |
-| GET/POST | `/api/options/journal/` | Authenticated manual options journal and performance summary |
+| GET/POST | `/api/options/journal/` | Authenticated manual options journal and performance summary | The journal stores a dedicated optional strategy preset ID separately from free-text setup notes, so strategy risk budgets can match records reliably.
 | POST | `/api/options/journal/{id}/close/` | Close a journal record with actual exit premium and charges |
 | DELETE | `/api/options/journal/{id}/` | Delete a user-owned journal record |
 | POST | `/api/options/ai/train/` | Train NIFTY XGBoost from selected-provider historical candles |
@@ -350,3 +356,8 @@ The stream worker is separate from the REST market-data provider and requires Re
 ### Portfolio correlation and concentration context
 
 The Options Terminal **Correlation** workspace lets a signed-in user compare two to twelve symbols using up to 120 daily candles from the currently selected Upstox or Yahoo Finance provider. The workspace also accepts signed percentage weights in the same symbol order and reports gross-normalized portfolio volatility, concentration HHI, effective number of positions and per-symbol variance contribution when every symbol has enough common dates. Returns are aligned by Asia/Kolkata session date, and each matrix cell reports its actual paired-observation count. A pair is shown as unavailable when it has fewer than 20 aligned returns or no return variance; symbols with missing provider data remain explicitly unavailable. Weighted risk requires at least 20 dates shared by all weighted symbols, so one missing symbol or an incomplete calendar can make the weighted result unavailable even while pairwise correlations are still shown. TradeX does not fill missing closes, invent returns, infer portfolio weights or claim the matrix is a forecast. This is historical correlation context only and does not replace broker holdings or position-risk aggregation.
+
+
+### Strategy-specific risk budgets
+
+Strategy-specific budgets apply a saved maximum risk percentage, daily realized-loss cap and maximum open journal-entry count to a selected preset. A matching journal entry must select that preset ID; arbitrary free-text setup notes do not count as a match. Legacy rows whose setup text exactly equals the preset ID remain compatible. These controls affect new position sizing only and use journaled trades, not broker-synced orders or positions.
