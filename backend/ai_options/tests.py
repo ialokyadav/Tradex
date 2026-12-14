@@ -1317,3 +1317,102 @@ class PortfolioCorrelationAPITests(TestCase):
             'symbols': ['AAA'],
         }, format='json')
         self.assertEqual(invalid.status_code, 400)
+
+
+from .signals import build_recommendation, _contract_quality
+
+
+class OptionRecommendationLiquidityGateTests(SimpleTestCase):
+    @staticmethod
+    def _model():
+        return {
+            'available': True,
+            'bullish_score': 0.82,
+            'bearish_score': 0.12,
+            'neutral_score': 0.06,
+            'model_version': 'test',
+        }
+
+    @staticmethod
+    def _leg(**overrides):
+        item = {
+            'instrument_key': 'NSE_FO|NIFTY_TEST_CE',
+            'ltp': 100.0,
+            'bid': 99.0,
+            'ask': 101.0,
+            'bid_qty': 50,
+            'ask_qty': 60,
+            'volume': 1200,
+            'oi': 15000,
+        }
+        item.update(overrides)
+        return item
+
+    @staticmethod
+    def _chain(leg):
+        return {
+            'underlying': 'NIFTY',
+            'spot': 25000,
+            'atm_strike': 25000,
+            'expiry': '2027-01-07',
+            'source': 'upstox',
+            'retrieved_at': '2026-12-15T10:00:00+00:00',
+            'chain': [{'strike': 25000, 'call': leg, 'put': {}}],
+        }
+
+    def _recommend(self, chain):
+        with patch('ai_options.signals.predict', return_value=self._model()), \
+             patch('ai_options.signals.option_analytics', return_value={'pcr': 1.1, 'max_pain': 25000}), \
+             patch('ai_options.signals.shap_explanation', return_value=[]):
+            return build_recommendation([], chain, 'upstox', '15min')
+
+    def test_eligible_contract_uses_ask_and_reports_spread_depth_and_unverifiable_quote_time(self):
+        result = self._recommend(self._chain(self._leg()))
+        self.assertEqual(result['signal'], 'CE')
+        self.assertEqual(result['status'], 'RECOMMENDATION_ONLY')
+        self.assertEqual(result['entry'], 101.0)
+        self.assertAlmostEqual(result['option']['spread_percent'], 2.0, places=3)
+        self.assertEqual(result['option']['bid_qty'], 50)
+        self.assertEqual(result['option']['ask_qty'], 60)
+        self.assertEqual(result['option']['quote_timestamp_status'], 'NOT_SUPPLIED_BY_OPTION_CHAIN_ENDPOINT')
+        self.assertEqual(len(result['targets']), 3)
+        self.assertEqual(result['execution'], 'DISABLED_RECOMMENDATION_ONLY')
+
+    def test_missing_two_sided_quote_forces_no_trade(self):
+        result = self._recommend(self._chain(self._leg(bid=None, ask=None)))
+        self.assertEqual(result['signal'], 'NO TRADE')
+        self.assertEqual(result['status'], 'INSUFFICIENT_LIQUIDITY')
+        self.assertIn('Two-sided bid and ask prices are not both available.', result['liquidity']['rejection_reasons'])
+
+    def test_excessive_spread_forces_no_trade(self):
+        result = self._recommend(self._chain(self._leg(bid=90, ask=110)))
+        self.assertEqual(result['status'], 'INSUFFICIENT_LIQUIDITY')
+        self.assertTrue(any('exceeds the configured' in reason for reason in result['liquidity']['rejection_reasons']))
+
+    def test_low_volume_or_open_interest_forces_no_trade(self):
+        low_volume = self._recommend(self._chain(self._leg(volume=10)))
+        self.assertEqual(low_volume['signal'], 'NO TRADE')
+        self.assertTrue(any('Traded volume' in reason for reason in low_volume['liquidity']['rejection_reasons']))
+
+        low_oi = self._recommend(self._chain(self._leg(oi=100)))
+        self.assertEqual(low_oi['signal'], 'NO TRADE')
+        self.assertTrue(any('Open interest' in reason for reason in low_oi['liquidity']['rejection_reasons']))
+
+    def test_recommendation_selects_nearest_liquid_contract_not_nearest_illiquid_contract(self):
+        illiquid = self._leg(instrument_key='NSE_FO|ILLIQUID', bid=90, ask=110)
+        liquid = self._leg(instrument_key='NSE_FO|LIQUID')
+        chain = self._chain(illiquid)
+        chain['chain'].append({'strike': 25100, 'call': liquid, 'put': {}})
+        result = self._recommend(chain)
+        self.assertEqual(result['signal'], 'CE')
+        self.assertEqual(result['option']['instrument_key'], 'NSE_FO|LIQUID')
+        self.assertEqual(result['liquidity']['rejected_contracts'], 1)
+        self.assertEqual(result['liquidity']['eligible_contracts'], 1)
+
+    def test_contract_quality_rejects_crossed_quote_and_missing_depth(self):
+        crossed = _contract_quality(self._leg(bid=102, ask=101))
+        self.assertFalse(crossed['eligible'])
+        self.assertIn('The option quote is crossed (ask below bid).', crossed['rejection_reasons'])
+        no_depth = _contract_quality(self._leg(bid_qty=None))
+        self.assertFalse(no_depth['eligible'])
+        self.assertTrue(any('Bid depth' in reason for reason in no_depth['rejection_reasons']))
