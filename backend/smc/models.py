@@ -54,6 +54,7 @@ class SMCReview(models.Model):
     support = models.DecimalField(max_digits=16, decimal_places=4, null=True, blank=True)
     resistance = models.DecimalField(max_digits=16, decimal_places=4, null=True, blank=True)
     event_snapshot = models.JSONField(default=dict, blank=True)
+    annotations = models.JSONField(default=list, blank=True)
     thesis = models.TextField(blank=True)
     invalidation_condition = models.TextField(blank=True)
     tags = models.JSONField(default=list, blank=True)
