@@ -28,7 +28,7 @@ class OverviewView(APIView):
     authentication_classes = []
     def get(self, request):
         try:
-            provider = get_provider()
+            provider = get_provider(request.query_params.get('provider'))
         except MarketDataError as exc:
             return Response({'detail': str(exc)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
         try:
@@ -41,7 +41,7 @@ class StockListView(APIView):
     authentication_classes = []
     def get(self, request):
         try:
-            data = get_provider().overview()
+            data = get_provider(request.query_params.get('provider')).overview()
         except (MarketDataError, ValueError) as exc:
             return Response({'detail': str(exc)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
         stocks = data.get('stocks', [])
@@ -60,10 +60,10 @@ class CandleView(APIView):
         interval = request.query_params.get('interval', '15min')
         try:
             outputsize = int(request.query_params.get('outputsize', '60'))
-            candles = get_provider().candles(symbol, interval, outputsize)
+            candles = get_provider(request.query_params.get('provider')).candles(symbol, interval, outputsize)
         except (MarketDataError, ValueError) as exc:
             return Response({'detail': str(exc)}, status=status.HTTP_502_BAD_GATEWAY)
-        provider = get_provider()
+        provider = get_provider(request.query_params.get('provider'))
         return Response({'symbol': symbol.upper(), 'interval': interval, 'source': provider.name, 'candles': candles})
 
 class OrderBlockView(APIView):
@@ -71,7 +71,7 @@ class OrderBlockView(APIView):
     authentication_classes = []
     def get(self, request, symbol):
         try:
-            candles = get_provider().candles(symbol, request.query_params.get('interval', '15min'), 100)
+            candles = get_provider(request.query_params.get('provider')).candles(symbol, request.query_params.get('interval', '15min'), 100)
         except (MarketDataError, ValueError) as exc:
             return Response({'detail': str(exc)}, status=status.HTTP_502_BAD_GATEWAY)
         zones = detect_order_blocks(candles)
@@ -88,7 +88,7 @@ class MarketStructureView(APIView):
     def get(self, request, symbol):
         interval = request.query_params.get('interval', '15min')
         try:
-            candles = get_provider().candles(symbol, interval, 180)
+            candles = get_provider(request.query_params.get('provider')).candles(symbol, interval, 180)
             analysis = analyze_market_structure(candles)
         except (MarketDataError, ValueError) as exc:
             return Response(
