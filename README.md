@@ -159,7 +159,10 @@ The scanner's score is a rule-based confluence ranking, not a probability of pro
 - Upstox's API usage policy permits private-use analysis but does not permit redistributing Upstox market data to other users.
 - The yfinance project documents Yahoo Finance API use as personal-use only; do not expose Yahoo-derived market data as a public feed without the required rights.
 - Set `DJANGO_DEBUG=false`, a strong unique `DJANGO_SECRET_KEY`, and explicit `DJANGO_ALLOWED_HOSTS` / `CORS_ALLOWED_ORIGINS`.
-- Use PostgreSQL and persistent storage rather than SQLite for production.
+- Configure `DATABASE_URL` for PostgreSQL and `REDIS_URL` for a shared Redis cache (both optional locally; SQLite/LocMem remain the defaults). Installations include `dj-database-url`, `psycopg[binary]` and `django-redis`.
+- In production, set a unique `DJANGO_SECRET_KEY` (minimum 40 characters), `DJANGO_DEBUG=false`, explicit `DJANGO_ALLOWED_HOSTS`, `CORS_ALLOWED_ORIGINS`, and `CSRF_TRUSTED_ORIGINS`. HTTPS redirect and secure cookies are enabled by default when debug is false. Configure HSTS only after HTTPS is verified.
+- Set `DJANGO_SECURE_PROXY_SSL_HEADER=true` only behind a trusted reverse proxy that overwrites `X-Forwarded-Proto`. Do not trust that header from arbitrary clients.
+- Configure persistent backups, database migrations, process supervision and a single scheduled host for the alert worker.
 
 ## Analytics and risk note
 
@@ -188,6 +191,7 @@ The options workspace is isolated in `backend/ai_options/` and `frontend/src/fea
 | GET | `/api/options/expiry/?provider=upstox` | Days to expiry, ATM IV, expected move, historical volatility and observed archived IV statistics |
 | POST | `/api/options/risk/calculate/` | Risk-budget sizing, lot rounding and daily-loss/exposure guardrails |
 | POST | `/api/options/portfolio/greeks/` | Model-based aggregation of manually entered option positions |
+| POST | `/api/options/portfolio/stress/` | Reprice manually entered positions across spot, IV and time-decay shocks using BSM |
 | GET/POST | `/api/options/journal/` | Authenticated manual options journal and performance summary |
 | POST | `/api/options/journal/{id}/close/` | Close a journal record with actual exit premium and charges |
 | DELETE | `/api/options/journal/{id}/` | Delete a user-owned journal record |
@@ -223,7 +227,7 @@ Every successful Upstox option-chain read is now retained as an append-only snap
 
 The Greeks workspace includes a Black–Scholes–Merton sensitivity surface. It is a model scenario grid, not a broker margin engine. The Strategy Builder can load common structures using strikes and premiums returned in the currently loaded option chain. The Charges tab requires the user to enter their current broker and statutory schedule; TradeX does not guess rates and labels the result as an estimate. No margin estimate is displayed in the absence of a supported broker/exchange margin source.
 
-The Market Breadth workspace derives advance/decline and sector information only from the returned tracked-stock universe. Its extended 20-session internals endpoint computes new highs/lows, volume expansion and relative strength only where the selected provider returns at least 21 valid daily candles. It is not complete exchange-wide market breadth. Provider Health probes historical NIFTY candles and reports the latest returned timestamp; a successful probe is not proof of a live streaming quote.
+The portfolio stress endpoint requires a current mark premium for every manually entered position. It reports only the best/worst tested scenarios over the selected shock grid, not theoretical maximum loss or broker margin. Each mark-to-scenario P&L uses Black–Scholes–Merton assumptions. The Market Breadth workspace derives advance/decline and sector information only from the returned tracked-stock universe. Its extended 20-session internals endpoint computes new highs/lows, volume expansion and relative strength only where the selected provider returns at least 21 valid daily candles. It is not complete exchange-wide market breadth. Provider Health probes historical NIFTY candles and reports the latest returned timestamp; a successful probe is not proof of a live streaming quote.
 
 ### Running alerts when the browser is closed
 
