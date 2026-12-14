@@ -132,3 +132,105 @@ def calculate_option_charges(legs, schedule):
         'rate_schedule': rates,
         'disclaimer': 'Illustrative calculator only. Enter the current schedule for your broker, segment and trade date; confirm statutory rates and rounding with your broker before trading.',
     }
+
+
+
+def strategy_risk_profile(legs):
+    """Calculate expiry max P/L and break-evens from validated option legs.
+
+    The curve is piecewise linear between strikes. Above the highest strike,
+    only net call quantity contributes to the terminal slope. Naked short calls
+    therefore have explicitly unlimited loss; net long calls have unlimited
+    upside. Amounts are before charges, margin and execution costs.
+    """
+    if not isinstance(legs, list) or not legs or len(legs) > 8:
+        raise ValueError('Provide between one and eight strategy legs.')
+
+    normalized = []
+    for leg in legs:
+        kind = str(leg.get('type', '')).upper()
+        side = str(leg.get('side', '')).upper()
+        strike = _finite_number(leg['strike'], 'strike')
+        premium = _finite_number(leg['premium'], 'premium')
+        raw_quantity = _finite_number(leg['quantity'], 'quantity')
+        if not raw_quantity.is_integer():
+            raise ValueError('quantity must be a positive integer.')
+        quantity = int(raw_quantity)
+        if kind not in ('CE', 'PE') or side not in ('BUY', 'SELL'):
+            raise ValueError('Each leg requires valid CE/PE and BUY/SELL.')
+        if strike <= 0 or premium < 0 or quantity <= 0:
+            raise ValueError('Strike and quantity must be positive; premium cannot be negative.')
+        normalized.append({
+            'type': kind,
+            'side': side,
+            'strike': strike,
+            'premium': premium,
+            'quantity': quantity,
+        })
+
+    knots = sorted({0.0, *[leg['strike'] for leg in normalized]})
+    points = [
+        {'spot': spot, 'pnl': strategy_payoff(normalized, spot)}
+        for spot in knots
+    ]
+    pnl_values = [point['pnl'] for point in points]
+
+    call_tail_slope = sum(
+        leg['quantity'] * (1 if leg['side'] == 'BUY' else -1)
+        for leg in normalized if leg['type'] == 'CE'
+    )
+    max_profit_unlimited = call_tail_slope > 0
+    max_loss_unlimited = call_tail_slope < 0
+
+    maximum_pnl = max(pnl_values)
+    minimum_pnl = min(pnl_values)
+    maximum_profit = None if max_profit_unlimited else round(max(0.0, maximum_pnl), 2)
+    maximum_loss = None if max_loss_unlimited else round(max(0.0, -minimum_pnl), 2)
+
+    breakevens = []
+    def add_breakeven(value):
+        if value < -1e-8 or not math.isfinite(value):
+            return
+        value = round(max(0.0, value), 6)
+        if not any(abs(existing - value) < 1e-5 for existing in breakevens):
+            breakevens.append(value)
+
+    for point in points:
+        if abs(point['pnl']) < 1e-8:
+            add_breakeven(point['spot'])
+
+    for left, right in zip(points, points[1:]):
+        left_pnl, right_pnl = left['pnl'], right['pnl']
+        if left_pnl * right_pnl < 0:
+            root = left['spot'] + (
+                -left_pnl * (right['spot'] - left['spot'])
+                / (right_pnl - left_pnl)
+            )
+            add_breakeven(root)
+
+    last = points[-1]
+    if call_tail_slope:
+        tail_root = last['spot'] - last['pnl'] / call_tail_slope
+        if tail_root >= last['spot'] - 1e-8 and abs(last['pnl']) > 1e-8:
+            add_breakeven(tail_root)
+
+    breakevens.sort()
+    risk_amount = maximum_loss
+    reward_amount = maximum_profit
+    risk_reward = (
+        round(reward_amount / risk_amount, 4)
+        if reward_amount is not None and risk_amount not in (None, 0)
+        else None
+    )
+    return {
+        'maximum_profit': maximum_profit,
+        'maximum_loss': maximum_loss,
+        'max_profit_unlimited': max_profit_unlimited,
+        'max_loss_unlimited': max_loss_unlimited,
+        'breakeven_points': breakevens,
+        'net_call_tail_slope_per_spot_point': call_tail_slope,
+        'risk_reward_ratio': risk_reward,
+        'breakpoint_scenarios': points,
+        'method': 'Exact expiry payoff at spot 0 and every strike; the payoff is piecewise linear between strikes. Tail risk is derived from net call quantity above the highest strike.',
+        'limitations': 'Before brokerage, statutory charges, slippage, spread, margin, assignment and execution risk. Option exercise and settlement assumptions are simplified.',
+    }
