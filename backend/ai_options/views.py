@@ -18,7 +18,7 @@ from .data import archive_option_chain, get_option_chain
 from .expiry import expiry_analytics
 from .greeks import black_scholes_greeks
 from .ml import train
-from .models import OptionChainSnapshot, SmartAlert
+from .models import OptionChainSnapshot, SmartAlert, SmartAlertEvent
 from .risk import calculate_position_risk
 from .signals import build_recommendation
 
@@ -396,11 +396,15 @@ class SmartAlertCheckView(APIView):
 
     def post(self, request):
         results = []
+        overview_cache = {}
+        chain_cache = {}
         for alert in SmartAlert.objects.filter(user=request.user, is_active=True):
             try:
                 provider = get_provider(alert.provider)
                 if alert.alert_type == SmartAlert.PRICE:
-                    overview = provider.overview()
+                    if alert.provider not in overview_cache:
+                        overview_cache[alert.provider] = provider.overview()
+                    overview = overview_cache[alert.provider]
                     target = alert.symbol.upper()
                     candidates = overview.get('indices', []) + overview.get('stocks', [])
                     item = next((row for row in candidates if str(row.get('symbol', '')).upper() in (target, 'NIFTY 50' if target == 'NIFTY' else target)), None)
@@ -408,8 +412,10 @@ class SmartAlertCheckView(APIView):
                         raise MarketDataError('Selected underlying is not present in the provider overview response.')
                     value = float(item.get('value', item.get('price')))
                 else:
-                    chain = get_option_chain(alert.provider)
-                    archive_option_chain(chain)
+                    if alert.provider not in chain_cache:
+                        chain_cache[alert.provider] = get_option_chain(alert.provider)
+                        archive_option_chain(chain_cache[alert.provider])
+                    chain = chain_cache[alert.provider]
                     if alert.alert_type == SmartAlert.PCR:
                         value = option_analytics(chain).get('pcr')
                     else:
@@ -431,6 +437,17 @@ class SmartAlertCheckView(APIView):
                     alert.is_active = False
                     alert.triggered_at = timezone.now()
                 alert.save(update_fields=['last_value', 'is_active', 'triggered_at'])
+                if triggered:
+                    SmartAlertEvent.objects.create(
+                        user=request.user,
+                        alert=alert,
+                        symbol=alert.symbol,
+                        alert_type=alert.alert_type,
+                        provider=alert.provider,
+                        value=Decimal(str(value)),
+                        threshold=alert.threshold,
+                        payload={'operator': alert.operator, 'option_type': alert.option_type, 'strike': str(alert.strike) if alert.strike is not None else None},
+                    )
                 results.append({
                     'id': alert.id,
                     'triggered': triggered,
@@ -452,3 +469,27 @@ class SmartAlertDeleteView(APIView):
         alert = get_object_or_404(SmartAlert, user=request.user, id=alert_id)
         alert.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+
+class SmartAlertEventListView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        try:
+            limit = int(request.query_params.get('limit', '100'))
+        except (TypeError, ValueError):
+            return Response({'detail': 'limit must be an integer.'}, status=status.HTTP_400_BAD_REQUEST)
+        limit = min(max(limit, 1), 250)
+        events = SmartAlertEvent.objects.filter(user=request.user).select_related('alert')[:limit]
+        return Response([{
+            'id': event.id,
+            'alert_id': event.alert_id,
+            'symbol': event.symbol,
+            'alert_type': event.alert_type,
+            'provider': event.provider,
+            'value': str(event.value),
+            'threshold': str(event.threshold),
+            'payload': event.payload,
+            'triggered_at': event.triggered_at,
+        } for event in events])
