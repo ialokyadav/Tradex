@@ -41,17 +41,21 @@ def train(candles):
         raise RuntimeError('Install optional ML packages from backend/requirements-ml.txt.') from exc
     x, y = _features(candles)
     n = len(x)
-    train_end, valid_end = int(n*.70), int(n*.80)
-    if train_end < 60 or valid_end-train_end < 15 or n-valid_end < 20:
-        raise ValueError('Not enough labeled candles for chronological train/validation/holdout partitions.')
+    train_end = int(n*.70)-2
+    valid_end = int(n*.80)-2
+    valid_start = train_end+2
+    holdout_start = valid_end+2
+    if train_end < 60 or valid_end-valid_start < 15 or n-holdout_start < 20:
+        raise ValueError('Not enough labeled candles for chronological train/validation/holdout partitions after purging the two-bar label horizon.')
+    # Purge two samples at each boundary so a forward two-bar label cannot cross into the next partition.
     xa, ya = np.asarray(x[:train_end]), np.asarray(y[:train_end])
-    xv, yv = np.asarray(x[train_end:valid_end]), np.asarray(y[train_end:valid_end])
-    xt, yt = np.asarray(x[valid_end:]), np.asarray(y[valid_end:])
+    xv, yv = np.asarray(x[valid_start:valid_end]), np.asarray(y[valid_start:valid_end])
+    xt, yt = np.asarray(x[holdout_start:]), np.asarray(y[holdout_start:])
     model = XGBClassifier(n_estimators=300, max_depth=3, learning_rate=.03, subsample=.85, colsample_bytree=.85, reg_lambda=2, objective='multi:softprob', num_class=3, eval_metric='mlogloss', random_state=42, n_jobs=2, early_stopping_rounds=25)
     model.fit(xa, ya, eval_set=[(xv, yv)], verbose=False)
     probabilities = model.predict_proba(xt)
     predictions = probabilities.argmax(axis=1)
-    metrics = {'accuracy': float(accuracy_score(yt, predictions)), 'balanced_accuracy': float(balanced_accuracy_score(yt, predictions)), 'log_loss': float(log_loss(yt, probabilities, labels=[0,1,2])), 'train_rows': len(ya), 'validation_rows': len(yv), 'untouched_holdout_rows': len(yt), 'partition': 'chronological 70/10/20; no shuffle', 'label_horizon_bars': 2, 'label_threshold': .0015, 'classes': {'0':'bearish','1':'neutral','2':'bullish'}, 'probabilities_calibrated': False}
+    metrics = {'accuracy': float(accuracy_score(yt, predictions)), 'balanced_accuracy': float(balanced_accuracy_score(yt, predictions)), 'log_loss': float(log_loss(yt, probabilities, labels=[0,1,2])), 'train_rows': len(ya), 'validation_rows': len(yv), 'untouched_holdout_rows': len(yt), 'partition': 'chronological 70/10/20; no shuffle; two-sample purge between partitions', 'label_horizon_bars': 2, 'label_threshold': .0015, 'classes': {'0':'bearish','1':'neutral','2':'bullish'}, 'probabilities_calibrated': False}
     # Refit after evaluation using train + validation; holdout remains untouched.
     final = XGBClassifier(n_estimators=max(30, int(model.best_iteration or 100)+1), max_depth=3, learning_rate=.03, subsample=.85, colsample_bytree=.85, reg_lambda=2, objective='multi:softprob', num_class=3, eval_metric='mlogloss', random_state=42, n_jobs=2)
     final.fit(np.asarray(x[:valid_end]), np.asarray(y[:valid_end]), verbose=False)
