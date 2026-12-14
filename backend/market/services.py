@@ -447,6 +447,100 @@ class UpstoxMarketDataProvider:
         cache.set('tradex_upstox_overview', payload, timeout=30)
         return payload
 
+    def option_contracts_for_keys(self, instrument_keys):
+        """Return current NSE/BSE equity/index F&O contract metadata for requested keys.
+
+        The official complete instrument master is cached locally for 12 hours.
+        No broker order or account mutation is performed.
+        """
+        from django.core.cache import cache
+
+        requested = {str(key).strip() for key in (instrument_keys or []) if str(key).strip()}
+        if not requested:
+            return {}
+        cached = cache.get('tradex_upstox_supported_fo_master_v1')
+        if cached is None:
+            try:
+                response = self.session.get(self.instruments_url, timeout=max(self.timeout, 30))
+                response.raise_for_status()
+                rows = json.loads(gzip.decompress(response.content))
+            except (requests.RequestException, OSError, ValueError) as exc:
+                raise MarketDataError('Unable to load the Upstox F&O instrument master.') from exc
+            if not isinstance(rows, list):
+                raise MarketDataError('Upstox F&O instrument master is not a valid list.')
+            cached = []
+            for row in rows:
+                if not isinstance(row, dict):
+                    continue
+                if row.get('segment') not in ('NSE_FO', 'BSE_FO'):
+                    continue
+                if row.get('instrument_type') not in ('CE', 'PE', 'FUT'):
+                    continue
+                if row.get('underlying_type') not in ('EQUITY', 'INDEX'):
+                    continue
+                key = str(row.get('instrument_key') or '').strip()
+                if not key:
+                    continue
+                expiry = row.get('expiry')
+                try:
+                    if isinstance(expiry, (int, float)) or str(expiry).isdigit():
+                        stamp = float(expiry)
+                        if stamp > 100_000_000_000:
+                            stamp /= 1000
+                        expiry = datetime.fromtimestamp(stamp, tz=ZoneInfo('Asia/Kolkata')).date().isoformat()
+                    else:
+                        expiry = datetime.fromisoformat(str(expiry).replace('Z', '+00:00')).date().isoformat()
+                except (TypeError, ValueError, OverflowError, OSError):
+                    continue
+                cached.append({
+                    'instrument_key': key,
+                    'trading_symbol': str(row.get('trading_symbol') or ''),
+                    'name': str(row.get('name') or ''),
+                    'segment': row.get('segment'),
+                    'exchange': row.get('exchange'),
+                    'instrument_type': row.get('instrument_type'),
+                    'underlying_key': str(row.get('underlying_key') or ''),
+                    'underlying_symbol': str(row.get('underlying_symbol') or ''),
+                    'underlying_type': row.get('underlying_type'),
+                    'expiry': expiry,
+                    'strike_price': row.get('strike_price'),
+                    'lot_size': row.get('lot_size'),
+                    'tick_size': row.get('tick_size'),
+                    'freeze_quantity': row.get('freeze_quantity'),
+                })
+            cache.set('tradex_upstox_supported_fo_master_v1', cached, timeout=60 * 60 * 12)
+        return {
+            str(row['instrument_key']): row
+            for row in cached
+            if str(row.get('instrument_key') or '') in requested
+        }
+
+    def option_greeks(self, instrument_keys):
+        """Fetch Upstox V3 broker Greeks in documented batches of at most 50 keys."""
+        self._require_token()
+        keys = list(dict.fromkeys(
+            str(value).strip()
+            for value in (instrument_keys or [])
+            if str(value).strip()
+        ))
+        if len(keys) > 500:
+            raise MarketDataError('Portfolio option-Greeks request exceeds the 500-contract safety limit.')
+        result = {}
+        for offset in range(0, len(keys), 50):
+            batch = keys[offset:offset + 50]
+            payload = self._request(
+                f'{self.base_url}/v3/market-quote/option-greek',
+                {'instrument_key': ','.join(batch)},
+            )
+            if not isinstance(payload, dict):
+                raise MarketDataError('Upstox returned an invalid option-Greeks response.')
+            for lookup_key, item in payload.items():
+                if not isinstance(item, dict):
+                    continue
+                instrument_key = str(item.get('instrument_token') or str(lookup_key).replace(':', '|', 1))
+                result[instrument_key] = item
+        return result
+
     def full_market_quotes(self, instrument_keys):
         """Fetch an exchange-snapshot quote for up to 500 instrument keys (Upstox V3)."""
         self._require_token()
