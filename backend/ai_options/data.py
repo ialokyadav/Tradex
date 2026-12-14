@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from market.services import MarketDataError, get_provider
 
 NIFTY_INSTRUMENT_KEY = 'NSE_INDEX|Nifty 50'
@@ -50,15 +50,25 @@ def _annualized_atm_iv(chain_payload):
 def archive_option_chain(payload):
     """Persist one observed broker snapshot; never synthesizes missing option fields."""
     from decimal import Decimal
+    from django.utils import timezone as django_timezone
     from .models import OptionChainSnapshot
 
     if payload.get('source') != 'upstox' or not payload.get('chain'):
         return None
+    expiry = str(payload['expiry'])
+    recent = OptionChainSnapshot.objects.filter(
+        provider=payload['source'],
+        underlying=payload.get('underlying', 'NIFTY'),
+        expiry=expiry,
+        captured_at__gte=django_timezone.now() - timedelta(minutes=15),
+    ).first()
+    if recent is not None:
+        return recent
     iv = _annualized_atm_iv(payload)
     snapshot = OptionChainSnapshot.objects.create(
         provider=payload['source'],
         underlying=payload.get('underlying', 'NIFTY'),
-        expiry=str(payload['expiry']),
+        expiry=expiry,
         spot=Decimal(str(payload['spot'])),
         atm_iv=Decimal(str(iv)) if iv is not None else None,
         chain=payload['chain'],
