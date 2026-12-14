@@ -139,6 +139,46 @@ class OptionTrade(models.Model):
 
 
 
+def option_trade_evidence_upload_path(instance, filename):
+    from pathlib import Path
+    from uuid import uuid4
+
+    extension = Path(filename).suffix.lower()
+    if extension not in ('.png', '.jpg', '.jpeg', '.webp'):
+        extension = '.img'
+    return f'option_trade_evidence/{instance.trade.user_id}/{instance.trade_id}/{uuid4().hex}{extension}'
+
+
+class OptionTradeEvidence(models.Model):
+    trade = models.ForeignKey(
+        OptionTrade,
+        on_delete=models.CASCADE,
+        related_name='evidence',
+    )
+    file = models.FileField(upload_to=option_trade_evidence_upload_path)
+    original_name = models.CharField(max_length=255)
+    content_type = models.CharField(max_length=32)
+    size_bytes = models.PositiveIntegerField()
+    caption = models.CharField(max_length=240, blank=True)
+    uploaded_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-uploaded_at']
+        indexes = [
+            models.Index(fields=['trade', 'uploaded_at'], name='opt_trade_evidence_idx'),
+        ]
+
+
+from django.db.models.signals import post_delete
+from django.dispatch import receiver
+
+
+@receiver(post_delete, sender=OptionTradeEvidence)
+def delete_option_trade_evidence_file(sender, instance, **kwargs):
+    if instance.file and instance.file.name:
+        instance.file.storage.delete(instance.file.name)
+
+
 class UserRiskProfile(models.Model):
     user = models.OneToOneField(
         settings.AUTH_USER_MODEL,
