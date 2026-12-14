@@ -40,6 +40,10 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
   const [historyData, setHistoryData] = useState(null);
   const [historyFilter, setHistoryFilter] = useState({ strike: '', option_type: 'CE' });
   const [chargeResult, setChargeResult] = useState(null);
+  const [marginProduct, setMarginProduct] = useState('I');
+  const [marginLegs, setMarginLegs] = useState([{ instrument_key: '', quantity: '', transaction_type: 'BUY', price: '' }]);
+  const [marginEstimate, setMarginEstimate] = useState(null);
+  const [marginEstimateLoading, setMarginEstimateLoading] = useState(false);
   const [chargeSchedule, setChargeSchedule] = useState({ brokerage_per_order: '0', exchange_transaction_percent: '0', stt_percent: '0', gst_percent: '0', sebi_per_crore: '0', stamp_duty_percent: '0' });
   const [greeksSurface, setGreeksSurface] = useState(null);
   const [strategyPresets, setStrategyPresets] = useState([]);
@@ -189,6 +193,49 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
       setScannerData(data);
     } catch (err) { setError(err.message); }
     finally { setScannerLoading(false); }
+  }
+
+  async function estimateBrokerMargin(event) {
+    event.preventDefault();
+    const token = localStorage.getItem('tradex_token');
+    if (!token) { setError('Sign in to request your account-linked Upstox margin estimate.'); return; }
+    if (provider !== 'upstox') { setError('Official basket margin estimates require Upstox. Yahoo Finance has no margin API.'); return; }
+    const selectedContracts = marginLegs.map(leg => contracts?.contracts?.find(item => item.instrument_key === leg.instrument_key));
+    if (selectedContracts.some(item => !item)) { setError('Select a valid NIFTY option contract for every margin leg.'); return; }
+    const selectedExpiry = selectedContracts[0].expiry;
+    if (selectedContracts.some(item => item.expiry !== selectedExpiry)) { setError('All margin legs must use the same expiry.'); return; }
+    setMarginEstimateLoading(true); setMarginEstimate(null); setError('');
+    try {
+      const response = await fetch(`${API}/api/options/risk/margin-estimate/`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Token ${token}` },
+        body: JSON.stringify({
+          provider: 'upstox', expiry: selectedExpiry, product: marginProduct,
+          instruments: marginLegs.map(leg => ({
+            instrument_key: leg.instrument_key,
+            quantity: Number(leg.quantity),
+            transaction_type: leg.transaction_type,
+            ...(leg.price ? { price: Number(leg.price) } : {}),
+          })),
+        }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Upstox margin estimate unavailable.');
+      setMarginEstimate(data);
+    } catch (err) { setError(err.message); }
+    finally { setMarginEstimateLoading(false); }
+  }
+
+  function updateMarginLeg(index, field, value) {
+    setMarginLegs(current => current.map((leg, i) => {
+      if (i !== index) return leg;
+      const next = { ...leg, [field]: value };
+      if (field === 'instrument_key') {
+        const contract = contracts?.contracts?.find(item => item.instrument_key === value);
+        if (contract) next.quantity = String(contract.lot_size);
+      }
+      return next;
+    }));
   }
 
   async function loadContracts() {
@@ -898,6 +945,7 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
   useEffect(() => {
     if (tab === 'scanner') loadSavedScans();
     if (tab === 'risk') { loadRiskPolicy(); loadRiskPresets(); loadStrategyRiskBudgets(); loadStrategyPresets(); }
+    if (tab === 'margin' && provider === 'upstox') loadContracts();
     if (tab === 'history') loadHistory();
     if (tab === 'strategy') loadStrategyPresets();
     if (tab === 'journal') { loadOptionJournal(); loadStrategyPresets(); loadPaperSignals(); }
@@ -931,7 +979,7 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
     </div>
 
     <div className="options-tabs">
-      {['chain','scanner','contracts','history','greeks','strategy','charges','expiry','risk','portfolio','correlation','journal','paper','alerts','ai'].map(item => <button key={item} className={tab === item ? 'active' : ''} onClick={() => setTab(item)}>{item === 'ai' ? 'AI Assistant' : item === 'chain' ? 'Option Chain' : item === 'scanner' ? 'Options Scanner' : item === 'contracts' ? 'Contracts' : item === 'history' ? 'Chain History' : item === 'greeks' ? 'Greeks' : item === 'strategy' ? 'Strategy Builder' : item === 'charges' ? 'Charges' : item === 'expiry' ? 'Expiry & Volatility' : item === 'risk' ? 'Risk Manager' : item === 'portfolio' ? 'Portfolio Greeks' : item === 'correlation' ? 'Correlation' : item === 'journal' ? 'Trade Journal' : item === 'paper' ? 'Paper Tracker' : item === 'alerts' ? 'Smart Alerts' : 'Risk Manager'}</button>)}
+      {['chain','scanner','contracts','history','greeks','strategy','charges','expiry','risk','margin','portfolio','correlation','journal','paper','alerts','ai'].map(item => <button key={item} className={tab === item ? 'active' : ''} onClick={() => setTab(item)}>{item === 'ai' ? 'AI Assistant' : item === 'chain' ? 'Option Chain' : item === 'scanner' ? 'Options Scanner' : item === 'contracts' ? 'Contracts' : item === 'history' ? 'Chain History' : item === 'greeks' ? 'Greeks' : item === 'strategy' ? 'Strategy Builder' : item === 'charges' ? 'Charges' : item === 'expiry' ? 'Expiry & Volatility' : item === 'risk' ? 'Risk Manager' : item === 'margin' ? 'Broker Margin' : item === 'portfolio' ? 'Portfolio Greeks' : item === 'correlation' ? 'Correlation' : item === 'journal' ? 'Trade Journal' : item === 'paper' ? 'Paper Tracker' : item === 'alerts' ? 'Smart Alerts' : 'Risk Manager'}</button>)}
     </div>
 
     {error && <div className="options-error">{error}</div>}
@@ -1273,6 +1321,33 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
       </div>
       {riskResult && <><div className="options-kpis"><div><small>RISK BUDGET</small><b>{money(riskResult.risk_budget)}</b></div><div><small>QUANTITY</small><b>{fmt(riskResult.quantity_units)}</b></div><div><small>LOTS</small><b>{fmt(riskResult.lots)}</b></div><div><small>LOSS AT STOP</small><b>{money(riskResult.max_loss_at_stop)}</b></div><div><small>1R / 2R / 3R PROFIT</small><b>{riskResult.max_profit_targets.map(value=>money(value)).join(' / ')}</b></div><div><small>STATUS</small><b>{riskResult.status}</b></div></div>{riskResult.warnings.map((warning,index)=><div className="options-error" key={index}>{warning}</div>)}</>}
       <p className="options-footnote">The kill switch and limits block new risk sizing only. They do not close, hedge or modify existing broker positions and are not an exchange risk control.</p>
+    </>}
+
+    {tab === 'margin' && <>
+      <div className="options-panel-heading"><div><h3>Official Upstox basket margin estimate</h3><p>Uses the broker's read-only margin calculator for hypothetical NIFTY CE/PE legs. It does not place or modify orders.</p></div><button type="button" onClick={loadContracts} disabled={contractsLoading || provider !== 'upstox'}>{contractsLoading ? 'Loading contracts…' : 'Refresh contract master'}</button></div>
+      {provider !== 'upstox' && <div className="options-empty">Switch to Upstox to request official broker margin estimates. No Yahoo or estimated substitute is shown.</div>}
+      <form className="options-toolbar strategy-inputs" onSubmit={estimateBrokerMargin}>
+        <label>Product <select value={marginProduct} onChange={e=>setMarginProduct(e.target.value)}><option value="I">Intraday (I)</option><option value="D">Carry-forward (D)</option></select></label>
+        {marginLegs.map((leg,index)=><div className="options-toolbar strategy-inputs" key={index}>
+          <label>Contract <select required value={leg.instrument_key} onChange={e=>updateMarginLeg(index,'instrument_key',e.target.value)}><option value="">Choose NIFTY contract</option>{(contracts?.contracts || []).map(item=><option key={item.instrument_key} value={item.instrument_key}>{item.trading_symbol || item.name} · {item.instrument_type} · lot {item.lot_size}</option>)}</select></label>
+          <label>Quantity (units) <input type="number" min="1" step="1" required value={leg.quantity} onChange={e=>updateMarginLeg(index,'quantity',e.target.value)} placeholder="Lot multiple"/></label>
+          <label>Transaction <select value={leg.transaction_type} onChange={e=>updateMarginLeg(index,'transaction_type',e.target.value)}><option value="BUY">BUY</option><option value="SELL">SELL</option></select></label>
+          <label>Price (optional) <input type="number" min="0.01" step="any" value={leg.price} onChange={e=>updateMarginLeg(index,'price',e.target.value)} placeholder="Broker default"/></label>
+          {marginLegs.length > 1 && <button type="button" onClick={()=>setMarginLegs(current=>current.filter((_,i)=>i!==index))}>Remove leg</button>}
+        </div>)}
+        <button type="button" disabled={marginLegs.length>=20} onClick={()=>setMarginLegs(current=>[...current,{instrument_key:'',quantity:'',transaction_type:'BUY',price:''}])}>Add leg</button>
+        <button type="submit" disabled={marginEstimateLoading || provider !== 'upstox' || contractsLoading}>{marginEstimateLoading ? 'Requesting broker estimate…' : 'Calculate official margin'}</button>
+      </form>
+      {marginEstimate && <section className="options-risk-policy">
+        <div className="options-kpis">
+          <div><small>REQUIRED MARGIN</small><b>{money(marginEstimate.margin.required_margin)}</b></div>
+          <div><small>FINAL MARGIN</small><b>{money(marginEstimate.margin.final_margin)}</b></div>
+          <div><small>LEGS</small><b>{marginEstimate.instrument_count}</b></div>
+          <div><small>PRODUCT</small><b>{marginEstimate.product}</b></div>
+        </div>
+        <div className="options-table-wrap"><table className="options-table"><thead><tr><th>LEG</th><th>SPAN</th><th>EXPOSURE</th><th>NET BUY PREMIUM</th><th>TOTAL</th></tr></thead><tbody>{(marginEstimate.margin.margins || []).map((item,index)=><tr key={index}><td>{index+1}</td><td>{money(item.span_margin)}</td><td>{money(item.exposure_margin)}</td><td>{money(item.net_buy_premium)}</td><td>{money(item.total_margin)}</td></tr>)}</tbody></table></div>
+        <p className="options-footnote">{marginEstimate.disclaimer}</p>
+      </section>}
     </>}
 
     {tab === 'journal' && <>
