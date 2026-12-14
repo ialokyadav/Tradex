@@ -843,7 +843,7 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
             <div className="options-kpis">
               <div><small>ANNUALIZED VOLATILITY</small><b>{fmt(portfolioCorrelation.weighted_portfolio.annualized_volatility_percent)}%</b></div>
               <div><small>ANNUALIZED MEAN RETURN</small><b>{fmt(portfolioCorrelation.weighted_portfolio.annualized_mean_return_percent)}%</b></div>
-              <div><small>CONCENTRATION HHI</small><b>{fmt(portfolioCorrelation.weighted_portfolio.concentration_hhi, 4)}</b></div>
+              <div><small>CONCENTRATION HHI</small><b>{Number(portfolioCorrelation.weighted_portfolio.concentration_hhi).toFixed(4)}</b></div>
               <div><small>EFFECTIVE POSITIONS</small><b>{fmt(portfolioCorrelation.weighted_portfolio.effective_number_of_positions)}</b></div>
               <div><small>WORST DAILY RETURN</small><b className="negative">{fmt(portfolioCorrelation.weighted_portfolio.worst_daily_return_percent)}%</b></div>
               <div><small>BEST DAILY RETURN</small><b className="positive">{fmt(portfolioCorrelation.weighted_portfolio.best_daily_return_percent)}%</b></div>
