@@ -24,6 +24,16 @@ def market_tick_group_name(instrument_key):
     return 'tradex_market_tick_' + digest
 
 
+def upstox_websocket_headers(access_token):
+    token = str(access_token or '').strip()
+    if not token:
+        raise ValueError('An Upstox access token is required.')
+    return [
+        f'Authorization: Bearer {token}',
+        'Accept: */*',
+    ]
+
+
 def subscription_message(instrument_keys, mode='full'):
     if mode not in ('ltpc', 'full'):
         raise ValueError('Upstox V3 stream mode must be ltpc or full.')
@@ -174,7 +184,7 @@ def decode_upstox_feed(raw_message):
 def _set_stream_status(**updates):
     existing = cache.get(STREAM_STATUS_CACHE_KEY) or {}
     existing.update(updates)
-    cache.set(STREAM_STATUS_CACHE_KEY, existing, timeout=120)
+    cache.set(STREAM_STATUS_CACHE_KEY, existing, timeout=180)
     return existing
 
 
@@ -274,6 +284,20 @@ def run_upstox_market_stream(instrument_keys=None, mode='full'):
                 logger.exception('Failed to decode or publish Upstox V3 feed packet.')
                 _set_stream_status(last_error=f'Feed decode/publish error: {type(exc).__name__}')
 
+        def on_ping(ws, message):
+            _set_stream_status(
+                status='CONNECTED',
+                last_heartbeat_at=datetime.now(timezone.utc).isoformat(),
+                reconnect_attempt=reconnect_attempt,
+            )
+
+        def on_pong(ws, message):
+            _set_stream_status(
+                status='CONNECTED',
+                last_heartbeat_at=datetime.now(timezone.utc).isoformat(),
+                reconnect_attempt=reconnect_attempt,
+            )
+
         def on_error(ws, error):
             logger.warning('Upstox market stream error: %s', error)
             _set_stream_status(status='RECONNECTING', last_error=str(error)[:240])
@@ -288,9 +312,11 @@ def run_upstox_market_stream(instrument_keys=None, mode='full'):
 
         app = websocket.WebSocketApp(
             'wss://api.upstox.com/v3/feed/market-data-feed',
-            header=[f'Authorization: Bearer {token}'],
+            header=upstox_websocket_headers(token),
             on_open=on_open,
             on_message=on_message,
+            on_ping=on_ping,
+            on_pong=on_pong,
             on_error=on_error,
             on_close=on_close,
         )
