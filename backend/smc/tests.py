@@ -90,3 +90,44 @@ class ProviderAdapterTests(SimpleTestCase):
         self.assertEqual(result["provider"], "yahoo")
         self.assertEqual(result["symbol"], "SBIN")
         self.assertGreater(result["candle_count"], 0)
+
+
+class ExpandedTechnicalIndicatorTests(SimpleTestCase):
+    def test_full_indicator_suite_returns_finite_latest_values(self):
+        rows, rejected = normalize_candles(sample_candles())
+        self.assertEqual(rejected, 0)
+        result = calculate_indicators(rows)
+        required = [
+            'sma_20', 'sma_50',
+            'bollinger_mid_20', 'bollinger_upper_20', 'bollinger_lower_20',
+            'stochastic_k_14', 'stochastic_d_3',
+            'adx_14', 'plus_di_14', 'minus_di_14',
+            'supertrend_10_3', 'supertrend_direction',
+            'last_candle_pivot', 'last_candle_r1', 'last_candle_s1',
+            'last_candle_r2', 'last_candle_s2',
+            'volume_profile_high_volume_nodes',
+        ]
+        for key in required:
+            self.assertIn(key, result)
+        for key in required:
+            value = result[key]
+            if isinstance(value, (int, float)):
+                self.assertTrue(isfinite(value), key)
+        self.assertIn(result['supertrend_direction'], ('bullish', 'bearish'))
+        self.assertLessEqual(len(result['volume_profile_high_volume_nodes']), 3)
+        self.assertLessEqual(result['stochastic_k_14'], 100)
+        self.assertGreaterEqual(result['stochastic_k_14'], 0)
+        self.assertGreaterEqual(result['adx_14'], 0)
+        self.assertLessEqual(result['adx_14'], 100)
+
+    def test_indicator_suite_handles_flat_price_and_zero_volume_history(self):
+        candles = [
+            {'time': index, 'open': 100, 'high': 100, 'low': 100, 'close': 100, 'volume': 0}
+            for index in range(25)
+        ]
+        rows, _ = normalize_candles(candles)
+        result = calculate_indicators(rows)
+        self.assertEqual(result['rsi_14'], 50)
+        self.assertIsNone(result['vwap'])
+        self.assertEqual(result['stochastic_k_14'], 50)
+        self.assertEqual(result['volume_profile_high_volume_nodes'], [])
