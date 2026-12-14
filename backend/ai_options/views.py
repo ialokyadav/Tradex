@@ -26,6 +26,7 @@ from .expiry import expiry_analytics
 from .greeks import black_scholes_greeks
 from .ml import train
 from .models import OptionChainSnapshot, OptionTrade, PaperSignal, SmartAlert, SmartAlertEvent, UserRiskProfile, RiskPreset, StrategyRiskBudget
+from .permissions import IsBrokerAccountUser
 from .premium_ml import forecast_chain_premiums, train_premium_forecaster
 from .risk import calculate_position_risk
 from .signals import build_recommendation
@@ -1181,7 +1182,7 @@ class OptionTradeCloseView(APIView):
 
 class OptionMarginEstimateView(APIView):
     """Read-only margin estimate from Upstox; this endpoint never places orders."""
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, IsBrokerAccountUser]
 
     def post(self, request):
         provider_name = str(request.data.get('provider', 'upstox')).lower()
@@ -1320,7 +1321,7 @@ class OptionTradeDeleteView(APIView):
 
 class BrokerPortfolioSnapshotView(APIView):
     """Authenticated, read-only Upstox positions and holdings snapshot."""
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, IsBrokerAccountUser]
 
     def get(self, request):
         provider_name = str(request.query_params.get('provider', 'upstox')).lower()
