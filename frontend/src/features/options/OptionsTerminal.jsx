@@ -41,6 +41,9 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
   const [portfolioPositions, setPortfolioPositions] = useState([{ spot: '', strike: '', days: '', iv: '', mark_premium: '', type: 'CE', side: 'BUY', quantity: '1', contract_multiplier: '1' }]);
   const [portfolioResult, setPortfolioResult] = useState(null);
   const [portfolioStress, setPortfolioStress] = useState(null);
+  const [correlationSymbols, setCorrelationSymbols] = useState('NIFTY 50, RELIANCE, TCS, HDFCBANK, ICICIBANK');
+  const [portfolioCorrelation, setPortfolioCorrelation] = useState(null);
+  const [correlationLoading, setCorrelationLoading] = useState(false);
   const [alertResults, setAlertResults] = useState([]);
   const [paperSignals, setPaperSignals] = useState([]);
   const [paperStats, setPaperStats] = useState({});
@@ -203,6 +206,28 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
       if (!response.ok) throw new Error(data.detail || 'Portfolio stress calculation failed.');
       setPortfolioStress(data);
     } catch (err) { setError(err.message); }
+  }
+
+  async function calculatePortfolioCorrelation() {
+    const token = localStorage.getItem('tradex_token');
+    if (!token) { setError('Sign in to calculate portfolio correlation.'); return; }
+    const symbols = correlationSymbols.split(',').map(value => value.trim().toUpperCase()).filter(Boolean);
+    if (symbols.length < 2 || symbols.length > 12) {
+      setError('Enter between two and twelve comma-separated symbols.');
+      return;
+    }
+    setCorrelationLoading(true); setPortfolioCorrelation(null); setError('');
+    try {
+      const response = await fetch(API + '/api/options/portfolio/correlation/', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Token ' + token },
+        body: JSON.stringify({ provider, symbols, outputsize: 120 }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Portfolio correlation is unavailable.');
+      setPortfolioCorrelation(data);
+    } catch (err) { setError(err.message); }
+    finally { setCorrelationLoading(false); }
   }
 
   async function loadHistory() {
@@ -607,7 +632,7 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
     </div>
 
     <div className="options-tabs">
-      {['chain','contracts','history','greeks','strategy','charges','expiry','risk','portfolio','journal','paper','alerts','ai'].map(item => <button key={item} className={tab === item ? 'active' : ''} onClick={() => setTab(item)}>{item === 'ai' ? 'AI Assistant' : item === 'chain' ? 'Option Chain' : item === 'contracts' ? 'Contracts' : item === 'history' ? 'Chain History' : item === 'greeks' ? 'Greeks' : item === 'strategy' ? 'Strategy Builder' : item === 'charges' ? 'Charges' : item === 'expiry' ? 'Expiry & Volatility' : item === 'risk' ? 'Risk Manager' : item === 'portfolio' ? 'Portfolio Greeks' : item === 'journal' ? 'Trade Journal' : item === 'paper' ? 'Paper Tracker' : item === 'alerts' ? 'Smart Alerts' : 'Risk Manager'}</button>)}
+      {['chain','contracts','history','greeks','strategy','charges','expiry','risk','portfolio','correlation','journal','paper','alerts','ai'].map(item => <button key={item} className={tab === item ? 'active' : ''} onClick={() => setTab(item)}>{item === 'ai' ? 'AI Assistant' : item === 'chain' ? 'Option Chain' : item === 'contracts' ? 'Contracts' : item === 'history' ? 'Chain History' : item === 'greeks' ? 'Greeks' : item === 'strategy' ? 'Strategy Builder' : item === 'charges' ? 'Charges' : item === 'expiry' ? 'Expiry & Volatility' : item === 'risk' ? 'Risk Manager' : item === 'portfolio' ? 'Portfolio Greeks' : item === 'correlation' ? 'Correlation' : item === 'journal' ? 'Trade Journal' : item === 'paper' ? 'Paper Tracker' : item === 'alerts' ? 'Smart Alerts' : 'Risk Manager'}</button>)}
     </div>
 
     {error && <div className="options-error">{error}</div>}
@@ -762,6 +787,44 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
         <p className="options-footnote">{portfolioStress.method} {portfolioStress.assumptions} {portfolioStress.disclaimer}</p>
       </>}
 
+    </>}
+
+    {tab === 'correlation' && <>
+      <div className="options-panel-heading"><div><h3>Portfolio concentration & correlation</h3><p>Historical daily-return correlation from the selected provider, not inferred holdings.</p></div></div>
+      <div className="options-toolbar">
+        <label className="correlation-symbols-field">Symbols (comma-separated, max 12)
+          <input value={correlationSymbols} onChange={e=>setCorrelationSymbols(e.target.value)} placeholder="NIFTY 50, RELIANCE, TCS, HDFCBANK"/>
+        </label>
+        <button onClick={calculatePortfolioCorrelation} disabled={correlationLoading}>{correlationLoading ? 'Calculating…' : 'Calculate correlation matrix'}</button>
+      </div>
+      <div className="options-empty">Uses up to 120 daily candles from {provider === 'upstox' ? 'Upstox' : 'Yahoo Finance'}. A pair needs at least 20 aligned daily returns. Symbols that the selected provider cannot resolve are marked unavailable; no missing data is filled. Correlation is historical context, not a forecast or a guarantee of diversification.</div>
+      {portfolioCorrelation && <>
+        <div className="options-kpis">
+          <div><small>PROVIDER</small><b>{portfolioCorrelation.provider?.toUpperCase()}</b></div>
+          <div><small>SYMBOLS</small><b>{portfolioCorrelation.symbols.length}</b></div>
+          <div><small>PAIRS</small><b>{portfolioCorrelation.pairs.length}</b></div>
+          <div><small>INSUFFICIENT PAIRS</small><b>{portfolioCorrelation.insufficient_pairs}</b></div>
+        </div>
+        <div className="options-table-wrap">
+          <table className="options-table">
+            <thead><tr><th>SYMBOL</th>{portfolioCorrelation.symbols.map(symbol=><th key={symbol}>{symbol}</th>)}</tr></thead>
+            <tbody>{portfolioCorrelation.matrix.map((row,index)=><tr key={portfolioCorrelation.symbols[index]}>
+              <th>{portfolioCorrelation.symbols[index]}</th>
+              {row.map((value,column)=><td key={column}>
+                <b className={value == null ? '' : value >= 0.65 ? 'positive' : value <= -0.65 ? 'negative' : ''}>{value == null ? 'N/A' : value.toFixed(2)}</b>
+                <small>{portfolioCorrelation.observation_counts[index][column]} obs.</small>
+              </td>)}
+            </tr>)}</tbody>
+          </table>
+        </div>
+        <div className="options-table-wrap">
+          <table className="options-table">
+            <thead><tr><th>SYMBOL</th><th>STATUS</th><th>CANDLES</th><th>DAILY RETURNS</th><th>DATE RANGE</th></tr></thead>
+            <tbody>{portfolioCorrelation.coverage.map(item=><tr key={item.symbol}><td>{item.symbol}</td><td>{item.status}</td><td>{item.candles_returned}</td><td>{item.daily_returns}</td><td>{item.first_return_date || '—'} → {item.last_return_date || '—'}</td></tr>)}</tbody>
+          </table>
+        </div>
+        <p className="options-footnote">{portfolioCorrelation.method} {portfolioCorrelation.scope_note}</p>
+      </>}
     </>}
 
     {tab === 'risk' && <>
