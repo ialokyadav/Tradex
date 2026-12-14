@@ -13,7 +13,7 @@ Legend:
 - [x] No demo or synthetic market-price fallback; selected-provider failures are surfaced.
 - [x] Shared provider adapter used by market, SMC and options services.
 - [~] Validate Upstox credentials, instrument keys, entitlements, rate limits and all endpoints with the user's live account.
-- [ ] Add provider health diagnostics, latency, last-success timestamps and clear stale-data banners across every workspace.
+- [x] Add provider health diagnostics with latest returned candle timestamp and explicit source capabilities.\n- [~] Add latency, last-success timestamps and clear stale-data banners across every workspace.
 - [ ] Add bounded retries, backoff, request timeouts, circuit breakers and provider-specific error taxonomy.
 - [ ] Add durable PostgreSQL configuration, Redis cache/queue, secrets management and production deployment profile.
 - [ ] Add audit logs, structured application logs, metrics, tracing and operational health dashboard.
@@ -21,9 +21,9 @@ Legend:
 ## 2. Market overview and market breadth
 - [x] Market overview, provider-backed quotes/candles, index cards and sector averages.
 - [x] Watchlist and price chart foundation.
-- [~] Expand index coverage to NIFTY 50, BANK NIFTY, FINNIFTY, MIDCPNIFTY, India VIX and relevant global indices where licensed feeds exist.
+- [~] Expand index coverage to NIFTY 50, BANK NIFTY, FINNIFTY, MIDCPNIFTY and relevant global indices where licensed feeds exist; current universe remains limited to configured provider instruments.
 - [ ] GIFT NIFTY and global market session context using an explicitly supported data source.
-- [ ] Advance/decline breadth, new highs/lows, volume breadth, sector heatmap and relative-strength matrix.
+- [x] Advance/decline breadth for the tracked universe and sector heatmap with constituent breadth/leaders/laggards.\n- [ ] Add exchange-wide new highs/lows, volume breadth and relative-strength matrix.
 - [ ] Market calendar: holidays, expiry dates, events and session status.
 - [ ] Configurable multi-symbol watchlists, watchlist alerts and sortable columns.
 - [ ] Intraday market dashboard with configurable refresh and stale-feed protection.
@@ -55,10 +55,10 @@ Legend:
 - [x] Multi-leg expiry payoff calculator (up to eight legs).
 - [x] Expiry days, ATM IV, expected move and historical volatility where source data permits.
 - [~] Historical option-chain archive and replay; required for robust IV history and premium research.
-- [ ] IV Rank / IV Percentile from stored historical IV observations.
-- [ ] Greeks sensitivity surfaces and scenario-based delta/gamma/vega/theta risk.
-- [ ] Full strategy presets and payoff/risk comparison (covered call, protective put, spreads, straddles, strangles, iron condors, butterflies, calendars).
-- [ ] Margin, brokerage, STT, exchange charges, GST, stamp duty and break-even calculator with configurable broker/exchange schedules.
+- [~] IV Rank / IV Percentile computed from archived ATM IV observations for the selected expiry; accuracy is limited by the archive start date and sample size.
+- [x] Greeks sensitivity surfaces for spot/volatility scenarios using Black–Scholes–Merton; portfolio aggregation and broker margin sensitivity remain pending.
+- [~] Common presets implemented (long call/put, vertical spreads, straddle, strangle, iron condor, butterfly) and loaded using actual broker chain premiums. Covered calls, protective puts, calendar spreads and advanced comparison remain pending.
+- [~] User-configurable brokerage, exchange, STT, GST, SEBI and stamp-duty estimates with net scenario P&L implemented. Official broker margin calculation and full charges schedule automation remain pending.
 - [ ] Contract master and expiry calendar refresh with lot-size/tick-size validation.
 - [ ] Option chain filters, strike ladder, ATM-centred navigation and export.
 - [ ] Validate option-chain and Greeks fields against live Upstox responses and clearly show source timestamp/entitlement.
