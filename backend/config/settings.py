@@ -204,3 +204,10 @@ LOGGING = {
         },
     },
 }
+
+
+TRADEX_BROKER_API_ALLOWED_USERS = {
+    username.strip().lower()
+    for username in os.getenv('TRADEX_BROKER_API_ALLOWED_USERS', '').split(',')
+    if username.strip()
+}
