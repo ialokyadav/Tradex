@@ -16,6 +16,8 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
   const [greeksSurface, setGreeksSurface] = useState(null);
   const [strategyPresets, setStrategyPresets] = useState([]);
   const [selectedPreset, setSelectedPreset] = useState('');
+  const [comparisonPreset, setComparisonPreset] = useState('bull_call_spread');
+  const [strategyComparison, setStrategyComparison] = useState(null);
   const [recommendation, setRecommendation] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -254,6 +256,58 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
     setChargeResult(null);
     setError('');
     setTab('strategy');
+  }
+
+  async function compareStrategies() {
+    setStrategyComparison(null); setError('');
+    try {
+      if (!chain?.chain?.length) throw new Error('Load the Upstox NIFTY option chain before comparing strategies.');
+      const currentLegs = legs.map(item => ({
+        type: item.type,
+        side: item.side,
+        strike: Number(item.strike),
+        premium: Number(item.premium),
+        quantity: Number(item.quantity),
+      }));
+      if (currentLegs.some(item => !Number.isFinite(item.strike) || item.strike <= 0 || !Number.isFinite(item.premium) || item.premium < 0 || !Number.isFinite(item.quantity) || item.quantity <= 0)) {
+        throw new Error('Complete every current strategy leg using actual strikes, premiums and quantities.');
+      }
+      const preset = strategyPresets.find(item => item.id === comparisonPreset);
+      if (!preset) throw new Error('Choose a comparison preset.');
+      const rows = chain.chain;
+      const atmIndex = rows.findIndex(row => row.strike === chain.atm_strike);
+      const presetLegs = preset.legs.map(leg => {
+        const row = rows[atmIndex + leg.strike_offset];
+        const quote = row?.[leg.type === 'CE' ? 'call' : 'put'];
+        return {
+          type: leg.type,
+          side: leg.side,
+          strike: Number(row?.strike),
+          premium: Number(quote?.ltp),
+          quantity: Number(leg.ratio || 1),
+        };
+      });
+      if (presetLegs.some(item => !Number.isFinite(item.strike) || !Number.isFinite(item.premium) || item.premium < 0)) {
+        throw new Error('The comparison preset requires a strike or live premium outside the returned chain range.');
+      }
+      const center = Number(scenario || chain.spot);
+      if (!Number.isFinite(center) || center <= 0) throw new Error('Enter a valid expiry spot center.');
+      const expirySpots = [0.90, 0.95, 0.975, 1, 1.025, 1.05, 1.10].map(factor => Number((center * factor).toFixed(2)));
+      const response = await fetch(API + '/api/options/strategy/compare/', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          expiry_spots: expirySpots,
+          strategies: [
+            { name: 'Current strategy', legs: currentLegs },
+            { name: preset.name, legs: presetLegs },
+          ],
+        }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Strategy comparison failed.');
+      setStrategyComparison(data);
+    } catch (err) { setError(err.message); }
   }
 
   async function calculateCharges() {
@@ -621,6 +675,10 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
 
     {tab === 'strategy' && <>
       <div className="options-toolbar"><label>Strategy preset <select value={selectedPreset} onChange={e=>setSelectedPreset(e.target.value)}><option value="">Choose a preset</option>{strategyPresets.map(item=><option key={item.id} value={item.id}>{item.name} · {item.bias}</option>)}</select></label><button onClick={applyStrategyPreset} disabled={!selectedPreset || !chain}>Load preset using current chain prices</button></div>
+      <div className="options-toolbar">
+        <label>Compare current strategy with <select value={comparisonPreset} onChange={e=>setComparisonPreset(e.target.value)}>{strategyPresets.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+        <button onClick={compareStrategies} disabled={!chain || !strategyPresets.length}>Compare expiry payoff and risk</button>
+      </div>
       {legs.map((leg,index) => <div className="options-toolbar strategy-inputs" key={index}>
         <label>Leg {index+1} <select value={leg.type} onChange={e => setLegs(legs.map((item,i)=>i===index?{...item,type:e.target.value}:item))}><option>CE</option><option>PE</option></select></label>
         <label>Side <select value={leg.side} onChange={e => setLegs(legs.map((item,i)=>i===index?{...item,side:e.target.value}:item))}><option>BUY</option><option>SELL</option></select></label>
@@ -639,6 +697,12 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
       </div>}
       {payoffRisk && <p className="options-footnote">{payoffRisk.method} {payoffRisk.limitations}</p>}
       {payoff && <div className="options-kpis">{payoff.map(point => <div key={point.spot}><small>EXPIRY SPOT {fmt(point.spot)}</small><b className={point.pnl >= 0 ? 'positive' : 'negative'}>{money(point.pnl)}</b></div>)}</div>}
+      {strategyComparison && <section className="panel institution-panel">
+        <div className="panel-heading"><div><h3>Expiry strategy comparison</h3><p>Same expiry scenarios · gross values before charges</p></div></div>
+        <div className="options-kpis">{strategyComparison.strategies.map(item=><div key={item.name}><small>{item.name.toUpperCase()}</small><b>Max profit: {item.risk_profile.max_profit_unlimited ? 'UNLIMITED' : money(item.risk_profile.maximum_profit)}</b><b className="negative">Max loss: {item.risk_profile.max_loss_unlimited ? 'UNLIMITED' : money(item.risk_profile.maximum_loss)}</b><small>Breakeven: {item.risk_profile.breakeven_points?.length ? item.risk_profile.breakeven_points.map(fmt).join(' / ') : '—'}</small></div>)}</div>
+        <div className="options-table-wrap"><table className="options-table"><thead><tr><th>EXPIRY SPOT</th>{strategyComparison.strategies.map(item=><th key={item.name}>{item.name.toUpperCase()} P&amp;L</th>)}</tr></thead><tbody>{strategyComparison.expiry_spots.map((spot,index)=><tr key={spot}><td>{fmt(spot)}</td>{strategyComparison.strategies.map(item=><td key={item.name} className={item.gross_scenarios[index].pnl>=0?'positive':'negative'}>{money(item.gross_scenarios[index].pnl)}</td>)}</tr>)}</tbody></table></div>
+        <p className="options-footnote">{strategyComparison.limitations}</p>
+      </section>}
     </>}
 
     {tab === 'charges' && <>
