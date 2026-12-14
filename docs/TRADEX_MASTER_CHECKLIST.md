@@ -57,9 +57,11 @@ Legend:
 - [x] Add equal-high/equal-low liquidity-pool candidates with resting/swept status and a recent confirmed-swing premium/discount/equilibrium dealing-range context.
 - [x] Timestamp-aware NSE session context: current/previous session high-low, 15-minute opening range and sweeps of previous-session extremes where provider timestamps support it.
 - [~] Broader time-of-day windows for non-NSE sessions and richer multi-session profiles remain pending.
-- [~] Backtest remains a simplified candle simulation; realistic spread, slippage, fees, liquidity, partial fills and portfolio position sizing are not fully modeled.
+- [x] Cost-aware OB-retest backtest accepts explicit round-trip spread, per-side slippage, per-unit fees, point value, risk budget and quantity step; reports gross/net R and P&L.
+- [~] Historical bid/ask, queue position, actual fills, liquidity, partial fills, corporate actions and survivorship bias remain unmodeled; costs are user-entered assumptions.
 - [x] User-scoped SMC event alerts, trigger history and opt-in email delivery use the shared alert subsystem.
-- [ ] Add an SMC-specific signal-review journal with screenshots, annotations and post-event outcomes.
+- [x] Add authenticated user-scoped SMC review journal with provider-derived event snapshots, thesis, invalidation condition, tags, outcome, review status and notes.
+- [~] Screenshot attachments, chart annotations and automated price-path outcomes are not included yet; outcome labels are user-entered reviews.
 - [ ] Add broader scanner catalogue and configurable strategy-specific scans.
 
 ## 5. NIFTY options terminal
@@ -161,7 +163,7 @@ Legend:
 1. Run live Upstox + Redis smoke tests, then add browser E2E, load/backpressure and reconnect tests for the streaming gateway.
 2. Extend calendar support when new official NSE circulars are published; add full-universe market breadth using an entitled source.
 3. Add portfolio weights, actual holdings integration and cross-asset risk aggregation; complete remaining supported option strategy work.
-4. SMC event-alert workflows and richer backtest cost/position sizing model.
+4. SMC screenshot evidence, chart annotations and automated post-event review outcomes; extend execution realism only when historical quote data is available.
 5. Expand paper-signal review into option-premium outcome attribution; add model registry and drift monitoring.
 6. Notification channels, production infrastructure and end-to-end security/test coverage.
 
