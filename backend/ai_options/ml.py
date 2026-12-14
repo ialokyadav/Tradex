@@ -73,6 +73,9 @@ def predict(candles, provider_name='upstox', interval='15min'):
         metadata = json.loads(META_PATH.read_text())
         if metadata.get('provider') != provider_name or metadata.get('interval') != interval:
             return {'available': False, 'reason': 'The saved model was trained with a different data provider or timeframe. Retrain using the currently selected source and interval.'}
+        metadata = json.loads(META_PATH.read_text())
+        if metadata.get('provider') != provider_name or metadata.get('interval') != interval:
+            return {'available': False, 'reason': 'The saved model was trained with a different data provider or timeframe. Retrain using the currently selected source and interval.'}
         rows, _ = _features(candles + [candles[-1], candles[-1], candles[-1]])
         model = XGBClassifier()
         model.load_model(str(MODEL_PATH))
