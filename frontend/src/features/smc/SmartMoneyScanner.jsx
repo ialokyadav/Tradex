@@ -42,6 +42,16 @@ export default function SmartMoneyScanner({ provider, stocks = [], onOpenChart }
   const [analysis, setAnalysis] = useState(null);
   const [multiTimeframe, setMultiTimeframe] = useState(null);
   const [backtest, setBacktest] = useState(null);
+  const [backtestSettings, setBacktestSettings] = useState({
+    reward_risk: '2',
+    max_hold: '30',
+    spread_bps: '0',
+    slippage_bps: '0',
+    fee_per_unit_round_trip: '0',
+    risk_budget: '',
+    point_value: '1',
+    quantity_step: '1',
+  });
   const [loadingScan, setLoadingScan] = useState(false);
   const [loadingAnalysis, setLoadingAnalysis] = useState(false);
   const [loadingBacktest, setLoadingBacktest] = useState(false);
@@ -160,7 +170,19 @@ export default function SmartMoneyScanner({ provider, stocks = [], onOpenChart }
     if (!symbol) return;
     setLoadingBacktest(true);
     try {
-      const result = await backtestSMC(symbol, { provider, interval, outputsize: 300, reward_risk: 2, max_hold: 30 });
+      const result = await backtestSMC(symbol, {
+        provider,
+        interval,
+        outputsize: 300,
+        reward_risk: Number(backtestSettings.reward_risk),
+        max_hold: Number(backtestSettings.max_hold),
+        spread_bps: Number(backtestSettings.spread_bps),
+        slippage_bps: Number(backtestSettings.slippage_bps),
+        fee_per_unit_round_trip: Number(backtestSettings.fee_per_unit_round_trip),
+        risk_budget: backtestSettings.risk_budget === '' ? undefined : Number(backtestSettings.risk_budget),
+        point_value: Number(backtestSettings.point_value),
+        quantity_step: Number(backtestSettings.quantity_step),
+      });
       setBacktest(result);
     } catch (err) {
       setBacktest({ error: err.message });
@@ -300,17 +322,53 @@ export default function SmartMoneyScanner({ provider, stocks = [], onOpenChart }
             <p key={'sweep-' + event.index + '-' + index}><i className="smart-sweep-dot"/><strong>{event.side.includes('buy') ? 'BSL' : 'SSL'}</strong><span>{money(event.level)}</span><em>{event.side}</em></p>}/>
         </div>
         <div className="smc-backtest">
-          <div><b>Historical OB retest study</b><small>Rule-based candle simulation · 2R target · stop-first tie handling</small></div>
+          <div><b>Historical OB retest study</b><small>Rule-based candle simulation · midpoint retest entry · stop-first tie handling</small></div>
           <button className="refresh-btn" onClick={runBacktest} disabled={loadingBacktest}><Activity size={13}/>{loadingBacktest ? 'Testing…' : 'Run backtest'}</button>
         </div>
+        <div className="smc-backtest-inputs">
+          {Object.entries(backtestSettings).map(([key, value]) => <label key={key}>
+            {key.replaceAll('_', ' ')}
+            <input
+              type="number"
+              min="0"
+              step="any"
+              value={value}
+              placeholder={key === 'risk_budget' ? 'No sizing' : ''}
+              onChange={event => setBacktestSettings(current => ({ ...current, [key]: event.target.value }))}
+            />
+          </label>)}
+        </div>
+        <p className="local-note">Spread is entered as a round-trip basis-point estimate; slippage is per side; fees are currency per unit round trip. Leave costs at zero only when you intentionally want a gross baseline. A risk budget sizes units by stop distance × point value, rounded down to the quantity step.</p>
         {backtest?.error && <div className="data-notice sample"><span>BACKTEST ERROR</span>{backtest.error}</div>}
         {backtest?.summary && <div className="smc-backtest-results">
           <Metric label="CLOSED TRADES" value={backtest.summary.trades}/>
-          <Metric label="WIN RATE" value={backtest.summary.win_rate == null ? 'N/A' : backtest.summary.win_rate + '%'}/>
-          <Metric label="EXPECTANCY" value={backtest.summary.expectancy_r == null ? 'N/A' : backtest.summary.expectancy_r + 'R'}/>
+          <Metric label="GROSS WIN RATE" value={backtest.summary.win_rate == null ? 'N/A' : backtest.summary.win_rate + '%'}/>
+          <Metric label="GROSS EXPECTANCY" value={backtest.summary.gross_expectancy_r == null ? 'N/A' : backtest.summary.gross_expectancy_r + 'R'}/>
+          <Metric label="NET EXPECTANCY" value={backtest.summary.net_expectancy_r == null ? 'N/A' : backtest.summary.net_expectancy_r + 'R'}/>
+          <Metric label="NET WIN RATE" value={backtest.summary.net_win_rate == null ? 'N/A' : backtest.summary.net_win_rate + '%'}/>
+          <Metric label="TOTAL COSTS" value={money(backtest.summary.total_estimated_costs)}/>
+          <Metric label="NET P&L" value={money(backtest.summary.total_net_pnl)}/>
           <Metric label="OPEN / UNRESOLVED" value={backtest.summary.open}/>
         </div>}
-        <p className="smart-money-disclaimer">{analysis.disclaimer} The backtest excludes brokerage, taxes, spreads, slippage, liquidity and partial fills. Historical results do not predict future performance.</p>
+        {backtest?.trades?.length > 0 && <div className="table-scroll">
+          <table className="stock-table wide-table smc-table">
+            <thead><tr><th>SIDE</th><th>ENTRY</th><th>STOP</th><th>TARGET</th><th>OUTCOME</th><th>UNITS</th><th>GROSS R</th><th>NET R</th><th>EST. COSTS</th><th>NET P&L</th></tr></thead>
+            <tbody>{backtest.trades.slice(-20).reverse().map((trade, index) => <tr key={trade.entry_index + '-' + index}>
+              <td>{trade.side}</td>
+              <td className="mono">{money(trade.entry)}</td>
+              <td className="mono">{money(trade.stop)}</td>
+              <td className="mono">{money(trade.target)}</td>
+              <td>{trade.outcome}</td>
+              <td className="mono">{trade.quantity_units}</td>
+              <td className="mono">{trade.gross_r_multiple == null ? '—' : trade.gross_r_multiple + 'R'}</td>
+              <td className="mono">{trade.net_r_multiple == null ? '—' : trade.net_r_multiple + 'R'}</td>
+              <td className="mono">{money(trade.estimated_costs)}</td>
+              <td className="mono">{money(trade.net_pnl)}</td>
+            </tr>)}</tbody>
+          </table>
+        </div>}
+        {backtest?.settings && <p className="local-note">Applied assumptions: {backtest.settings.spread_bps_round_trip} bps spread round trip · {backtest.settings.slippage_bps_per_side} bps slippage per side · {money(backtest.settings.fee_per_unit_round_trip)} per unit fee · risk budget {money(backtest.settings.risk_budget)} · point value {backtest.settings.point_value} · quantity step {backtest.settings.quantity_step}.</p>}
+        <p className="smart-money-disclaimer">{analysis.disclaimer} Costs are user-entered assumptions, not historical bid/ask or guaranteed fills. Entry remains an order-block midpoint, and the simulation excludes actual liquidity, queue position and partial execution. Historical results do not predict future performance.</p>
       </>}
     </section>
   </div>;
