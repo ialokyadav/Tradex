@@ -772,7 +772,10 @@ class PortfolioStressView(APIView):
             return Response({'detail': 'Provide one to five values for each scenario axis.'}, status=status.HTTP_400_BAD_REQUEST)
 
         def finite(value, label):
-            number = float(value)
+            try:
+                number = float(value)
+            except (TypeError, ValueError, OverflowError) as exc:
+                raise ValueError(f'{label} must be a finite numeric value.') from exc
             if not math.isfinite(number):
                 raise ValueError(f'{label} must be finite.')
             return number
