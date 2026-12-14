@@ -407,6 +407,88 @@ from market.services import MarketDataError
 
 
 
+
+
+from datetime import datetime, timedelta
+from .reviews import evaluate_smc_review
+
+
+class SMCReviewFollowThroughTests(TestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(username='smc-followthrough-user', password='test-password-123')
+        self.review = SMCReview.objects.create(
+            user=self.user,
+            symbol='NIFTY 50',
+            provider='upstox',
+            interval='15min',
+            bias='bullish',
+            reference_price='25000',
+            tracking_horizon_bars=2,
+            baseline_candle_time='2026-12-15T09:15:00+05:30',
+            last_candle_time='2026-12-15T09:15:00+05:30',
+            captured_at=django_timezone.now() - timedelta(minutes=30),
+        )
+
+    def test_followthrough_consumes_only_new_provider_candles_and_scores_favourable_bias_move(self):
+        class Provider:
+            def candles(self, symbol, interval, outputsize):
+                return [
+                    {'time': '2026-12-15T09:15:00+05:30', 'close': 25000},
+                    {'time': '2026-12-15T09:30:00+05:30', 'close': 25040},
+                    {'time': '2026-12-15T09:45:00+05:30', 'close': 25100},
+                    {'time': '2026-12-15T10:00:00+05:30', 'close': 24900},
+                ]
+
+        with patch('smc.reviews.get_provider', return_value=Provider()):
+            result = evaluate_smc_review(self.review)
+        self.review.refresh_from_db()
+        self.assertTrue(result['updated'])
+        self.assertEqual(self.review.observed_bars, 2)
+        self.assertEqual(self.review.latest_price, Decimal('25100'))
+        self.assertEqual(self.review.price_change_percent, Decimal('0.4000'))
+        self.assertEqual(self.review.market_followthrough, 'FAVOURABLE')
+        self.assertEqual(self.review.last_candle_time, '2026-12-15T09:45:00+05:30')
+        self.assertEqual(self.review.outcome, 'PENDING')
+
+    def test_bearish_bias_with_price_increase_is_adverse(self):
+        self.review.bias = 'bearish'
+        self.review.save(update_fields=['bias'])
+
+        class Provider:
+            def candles(self, symbol, interval, outputsize):
+                return [
+                    {'time': '2026-12-15T09:15:00+05:30', 'close': 25000},
+                    {'time': '2026-12-15T09:30:00+05:30', 'close': 25050},
+                    {'time': '2026-12-15T09:45:00+05:30', 'close': 25100},
+                ]
+
+        with patch('smc.reviews.get_provider', return_value=Provider()):
+            result = evaluate_smc_review(self.review)
+        self.review.refresh_from_db()
+        self.assertEqual(result['market_followthrough'], 'ADVERSE')
+        self.assertEqual(self.review.market_followthrough, 'ADVERSE')
+
+    def test_no_new_candles_does_not_advance_tracking_horizon(self):
+        class Provider:
+            def candles(self, symbol, interval, outputsize):
+                return [{'time': '2026-12-15T09:15:00+05:30', 'close': 25000}]
+
+        with patch('smc.reviews.get_provider', return_value=Provider()):
+            result = evaluate_smc_review(self.review)
+        self.review.refresh_from_db()
+        self.assertFalse(result['updated'])
+        self.assertEqual(self.review.observed_bars, 0)
+        self.assertEqual(self.review.market_followthrough, 'PENDING')
+
+    def test_neutral_bias_is_not_misclassified_as_a_directional_signal(self):
+        self.review.bias = 'neutral'
+        self.review.save(update_fields=['bias'])
+        result = evaluate_smc_review(self.review)
+        self.review.refresh_from_db()
+        self.assertEqual(result['market_followthrough'], 'NOT_DIRECTIONAL')
+        self.assertEqual(self.review.market_followthrough, 'NOT_DIRECTIONAL')
+
+
 class SMCReviewJournalAPITests(TestCase):
     def setUp(self):
         self.user = get_user_model().objects.create_user(username='smc-review-owner', password='test-password-123')
@@ -416,6 +498,7 @@ class SMCReviewJournalAPITests(TestCase):
             'provider': 'upstox',
             'symbol': 'NIFTY 50',
             'interval': '15min',
+            'candles': [{'time': '2026-12-15T09:15:00+05:30', 'close': 25125.5}],
             'candle_count': 240,
             'method': 'confirmed pivots + displacement',
             'summary': {
