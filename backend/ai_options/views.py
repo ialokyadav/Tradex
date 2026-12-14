@@ -1,4 +1,4 @@
-from decimal import Decimal, InvalidOperation
+from datetime import date\nfrom decimal import Decimal, InvalidOperation
 
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -18,7 +18,7 @@ from .data import archive_option_chain, get_option_chain
 from .expiry import expiry_analytics
 from .greeks import black_scholes_greeks
 from .ml import train
-from .models import OptionChainSnapshot, SmartAlert, SmartAlertEvent
+from .models import OptionChainSnapshot, OptionTrade, SmartAlert, SmartAlertEvent
 from .risk import calculate_position_risk
 from .signals import build_recommendation
 
@@ -493,3 +493,197 @@ class SmartAlertEventListView(APIView):
             'payload': event.payload,
             'triggered_at': event.triggered_at,
         } for event in events])
+
+
+def _serialize_option_trade(trade):
+    closed = trade.exit_premium is not None
+    gross = None
+    net = None
+    if closed:
+        direction = 1 if trade.side == 'BUY' else -1
+        gross = (trade.exit_premium - trade.entry_premium) * trade.quantity * direction
+        net = gross - trade.charges
+    return {
+        'id': trade.id,
+        'underlying': trade.underlying,
+        'expiry': trade.expiry,
+        'strike': str(trade.strike),
+        'option_type': trade.option_type,
+        'side': trade.side,
+        'quantity': trade.quantity,
+        'entry_premium': str(trade.entry_premium),
+        'exit_premium': str(trade.exit_premium) if closed else None,
+        'charges': str(trade.charges),
+        'setup': trade.setup,
+        'entry_notes': trade.entry_notes,
+        'exit_notes': trade.exit_notes,
+        'entry_at': trade.entry_at,
+        'exit_at': trade.exit_at,
+        'status': 'CLOSED' if closed else 'OPEN',
+        'gross_pnl': round(float(gross), 2) if gross is not None else None,
+        'net_pnl': round(float(net), 2) if net is not None else None,
+    }
+
+
+def _option_journal_performance(trades):
+    closed = sorted(
+        [trade for trade in trades if trade.exit_premium is not None],
+        key=lambda trade: trade.exit_at or trade.entry_at,
+    )
+    net_results = []
+    for trade in closed:
+        direction = 1 if trade.side == 'BUY' else -1
+        gross = (trade.exit_premium - trade.entry_premium) * trade.quantity * direction
+        net_results.append(float(gross - trade.charges))
+    wins = [value for value in net_results if value > 0]
+    losses = [value for value in net_results if value < 0]
+    total = sum(net_results)
+    equity = 0.0
+    peak = 0.0
+    max_drawdown = 0.0
+    for value in net_results:
+        equity += value
+        peak = max(peak, equity)
+        max_drawdown = max(max_drawdown, peak - equity)
+    return {
+        'closed_trades': len(closed),
+        'open_trades': sum(1 for trade in trades if trade.exit_premium is None),
+        'wins': len(wins),
+        'losses': len(losses),
+        'win_rate_percent': round(len(wins) / len(closed) * 100, 2) if closed else None,
+        'net_realized_pnl': round(total, 2),
+        'average_win': round(sum(wins) / len(wins), 2) if wins else None,
+        'average_loss': round(sum(losses) / len(losses), 2) if losses else None,
+        'expectancy_per_closed_trade': round(total / len(closed), 2) if closed else None,
+        'profit_factor': round(sum(wins) / abs(sum(losses)), 3) if losses else (None if not wins else 'NO_LOSSES_IN_SAMPLE'),
+        'maximum_drawdown': round(max_drawdown, 2),
+        'method': 'Closed manual journal records only. Net P&L subtracts user-entered total charges; open trades are excluded.',
+    }
+
+
+class OptionTradeJournalView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        trades = list(OptionTrade.objects.filter(user=request.user))
+        return Response({
+            'trades': [_serialize_option_trade(trade) for trade in trades],
+            'performance': _option_journal_performance(trades),
+            'disclaimer': 'Manual journal analytics, not broker-synced positions or verified fills. Enter actual quantities, fills and charges.',
+        })
+
+    def post(self, request):
+        data = request.data
+        try:
+            expiry = date.fromisoformat(str(data.get('expiry', '')))
+            strike = Decimal(str(data.get('strike')))
+            entry = Decimal(str(data.get('entry_premium')))
+            charges = Decimal(str(data.get('charges', '0')))
+            quantity = int(data.get('quantity'))
+            if not all(value.is_finite() for value in (strike, entry, charges)):
+                raise InvalidOperation
+        except (ValueError, TypeError, InvalidOperation):
+            return Response({'detail': 'Provide a valid expiry date, strike, entry premium, quantity and charges.'}, status=status.HTTP_400_BAD_REQUEST)
+        option_type = str(data.get('option_type', '')).upper()
+        side = str(data.get('side', '')).upper()
+        underlying = str(data.get('underlying', 'NIFTY')).upper()
+        if expiry < date.today() or strike <= 0 or entry <= 0 or charges < 0 or quantity <= 0:
+            return Response({'detail': 'Expiry must not be past; strike, premium and quantity must be positive; charges cannot be negative.'}, status=status.HTTP_400_BAD_REQUEST)
+        if option_type not in ('CE', 'PE') or side not in ('BUY', 'SELL') or underlying != 'NIFTY':
+            return Response({'detail': 'This options journal currently supports NIFTY CE/PE BUY/SELL records.'}, status=status.HTTP_400_BAD_REQUEST)
+        trade = OptionTrade.objects.create(
+            user=request.user,
+            underlying=underlying,
+            expiry=expiry.isoformat(),
+            strike=strike,
+            option_type=option_type,
+            side=side,
+            quantity=quantity,
+            entry_premium=entry,
+            charges=charges,
+            setup=str(data.get('setup', ''))[:80],
+            entry_notes=str(data.get('entry_notes', ''))[:5000],
+        )
+        return Response(_serialize_option_trade(trade), status=status.HTTP_201_CREATED)
+
+
+class OptionTradeCloseView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, trade_id):
+        trade = get_object_or_404(OptionTrade, user=request.user, id=trade_id)
+        if trade.exit_premium is not None:
+            return Response({'detail': 'This journal trade is already closed.'}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            exit_premium = Decimal(str(request.data.get('exit_premium')))
+            charges = Decimal(str(request.data.get('charges', trade.charges)))
+            if not exit_premium.is_finite() or not charges.is_finite():
+                raise InvalidOperation
+        except (InvalidOperation, TypeError):
+            return Response({'detail': 'Exit premium and charges must be finite numbers.'}, status=status.HTTP_400_BAD_REQUEST)
+        if exit_premium <= 0 or charges < 0:
+            return Response({'detail': 'Exit premium must be positive and charges cannot be negative.'}, status=status.HTTP_400_BAD_REQUEST)
+        trade.exit_premium = exit_premium
+        trade.charges = charges
+        trade.exit_notes = str(request.data.get('exit_notes', ''))[:5000]
+        trade.exit_at = timezone.now()
+        trade.save(update_fields=['exit_premium', 'charges', 'exit_notes', 'exit_at'])
+        return Response(_serialize_option_trade(trade))
+
+
+class OptionTradeDeleteView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def delete(self, request, trade_id):
+        trade = get_object_or_404(OptionTrade, user=request.user, id=trade_id)
+        trade.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class PortfolioGreeksView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        positions = request.data.get('positions') or []
+        if not isinstance(positions, list) or not positions or len(positions) > 50:
+            return Response({'detail': 'Provide between one and fifty manual option positions.'}, status=status.HTTP_400_BAD_REQUEST)
+        totals = {'delta': 0.0, 'gamma': 0.0, 'theta_per_day': 0.0, 'vega_per_1pct_iv': 0.0}
+        output = []
+        try:
+            for position in positions:
+                side = str(position.get('side', 'BUY')).upper()
+                quantity = int(position.get('quantity', 1))
+                multiplier = int(position.get('contract_multiplier', 1))
+                if side not in ('BUY', 'SELL') or quantity <= 0 or multiplier <= 0:
+                    raise ValueError('Each position requires BUY/SELL and positive quantity and contract multiplier.')
+                sign = 1 if side == 'BUY' else -1
+                greeks = black_scholes_greeks(
+                    float(position['spot']),
+                    float(position['strike']),
+                    float(position['days']),
+                    float(position.get('rate', '.07')),
+                    float(position['iv']),
+                    str(position['type']).upper(),
+                )
+                scale = sign * quantity * multiplier
+                exposure = {
+                    key: greeks[key] * scale
+                    for key in totals
+                }
+                for key, value in exposure.items():
+                    totals[key] += value
+                output.append({
+                    'type': str(position['type']).upper(),
+                    'side': side,
+                    'quantity': quantity,
+                    'contract_multiplier': multiplier,
+                    'greeks_per_position': exposure,
+                })
+        except (KeyError, TypeError, ValueError) as exc:
+            return Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        return Response({
+            'positions': output,
+            'portfolio_greeks': {key: round(value, 6) for key, value in totals.items()},
+            'assumptions': 'Manual positions scaled by quantity × user-entered contract multiplier. Black–Scholes–Merton; European exercise, constant volatility, dividends ignored.',
+            'disclaimer': 'This is a model-based sensitivity aggregation, not broker margin, liquidation value or a verified portfolio sync.',
+        })
