@@ -1179,7 +1179,7 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
 
     {tab === 'portfolio' && <>
       <section className="options-risk-policy">
-        <div className="options-panel-heading"><div><h3>Live Upstox positions and holdings</h3><p>Read-only broker account snapshot. Requires valid account API access and any static-IP restriction configured by Upstox.</p></div><button type="button" onClick={loadBrokerPortfolio} disabled={brokerPortfolioLoading || provider !== 'upstox'}>{brokerPortfolioLoading ? 'Syncing…' : 'Sync broker portfolio'}</button></div>
+        <div className="options-panel-heading"><div><h3>Live Upstox positions and holdings</h3><p>Read-only broker account snapshot. Only staff or allowlisted TradeX usernames can access the shared token; valid account API access and any static-IP restriction configured by Upstox are required.</p></div><button type="button" onClick={loadBrokerPortfolio} disabled={brokerPortfolioLoading || provider !== 'upstox'}>{brokerPortfolioLoading ? 'Syncing…' : 'Sync broker portfolio'}</button></div>
         {brokerPortfolio && <>
           <div className="options-kpis"><div><small>OPEN POSITIONS</small><b>{brokerPortfolio.positions.length}</b></div><div><small>LONG-TERM HOLDINGS</small><b>{brokerPortfolio.holdings.length}</b></div><div><small>SNAPSHOT TIME</small><b>{new Date(brokerPortfolio.captured_at).toLocaleTimeString('en-IN')}</b></div></div>
           <div className="options-table-wrap"><table className="options-table"><thead><tr><th>POSITION</th><th>INSTRUMENT</th><th>QTY</th><th>AVG PRICE</th><th>LTP</th><th>UNREALIZED P&L</th><th>REALIZED P&L</th></tr></thead><tbody>{brokerPortfolio.positions.map((item,index)=><tr key={item.instrument_token || index}><td>{item.trading_symbol || '—'}</td><td>{item.instrument_token || '—'}</td><td>{item.quantity ?? '—'}</td><td>{money(item.average_price)}</td><td>{money(item.last_price)}</td><td>{money(item.unrealised)}</td><td>{money(item.realised)}</td></tr>)}</tbody></table></div>
@@ -1351,7 +1351,7 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
     </>}
 
     {tab === 'margin' && <>
-      <div className="options-panel-heading"><div><h3>Official Upstox basket margin estimate</h3><p>Uses the broker's read-only margin calculator for hypothetical NIFTY CE/PE legs. It does not place or modify orders.</p></div><button type="button" onClick={loadContracts} disabled={contractsLoading || provider !== 'upstox'}>{contractsLoading ? 'Loading contracts…' : 'Refresh contract master'}</button></div>
+      <div className="options-panel-heading"><div><h3>Official Upstox basket margin estimate</h3><p>Uses the broker's read-only margin calculator for hypothetical NIFTY CE/PE legs. Access is restricted to staff or usernames in TRADEX_BROKER_API_ALLOWED_USERS. It does not place or modify orders.</p></div><button type="button" onClick={loadContracts} disabled={contractsLoading || provider !== 'upstox'}>{contractsLoading ? 'Loading contracts…' : 'Refresh contract master'}</button></div>
       {provider !== 'upstox' && <div className="options-empty">Switch to Upstox to request official broker margin estimates. No Yahoo or estimated substitute is shown.</div>}
       <form className="options-toolbar strategy-inputs" onSubmit={estimateBrokerMargin}>
         <label>Product <select value={marginProduct} onChange={e=>setMarginProduct(e.target.value)}><option value="I">Intraday (I)</option><option value="D">Carry-forward (D)</option></select></label>
