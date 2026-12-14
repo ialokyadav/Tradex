@@ -2122,3 +2122,43 @@ class OptionJournalReviewAndAttributionTests(TestCase):
         self.assertEqual(response.status_code, 404)
         trade.refresh_from_db()
         self.assertEqual(trade.review_status, 'PENDING')
+
+
+class OptionJournalSignalAttributionSummaryTests(TestCase):
+    def test_journal_reports_associated_signal_outcomes_and_manual_trade_pnl(self):
+        user = get_user_model().objects.create_user(username='attribution-owner', password='test-password-123')
+        expiry = (date.today() + timedelta(days=14)).isoformat()
+        signal = PaperSignal.objects.create(
+            user=user,
+            provider='upstox',
+            signal='CE',
+            underlying='NIFTY',
+            reference_spot='25000',
+            expiry=expiry,
+            strike='25000',
+            entry_premium='100',
+            premium_status='POSITIVE',
+            outcome='CORRECT',
+        )
+        trade = OptionTrade.objects.create(
+            user=user,
+            expiry=expiry,
+            strike='25000',
+            option_type='CE',
+            side='BUY',
+            quantity=25,
+            entry_premium='100',
+            exit_premium='120',
+            charges='20',
+            paper_signal=signal,
+        )
+        client = APIClient()
+        client.force_authenticate(user=user)
+        response = client.get('/api/options/journal/')
+        self.assertEqual(response.status_code, 200)
+        attribution = response.data['paper_signal_attribution']
+        self.assertEqual(attribution['linked_trade_count'], 1)
+        self.assertEqual(attribution['underlying_signal_outcomes']['CORRECT'], 1)
+        self.assertEqual(attribution['signal_premium_statuses']['POSITIVE'], 1)
+        self.assertEqual(attribution['closed_trade_net_pnl_by_signal_outcome']['CORRECT'], 480)
+        self.assertIn('Associational grouping only', attribution['method'])
