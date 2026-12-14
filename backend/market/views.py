@@ -221,3 +221,135 @@ class JournalDetailView(APIView):
         if not deleted:
             return Response({'detail': 'Trade entry not found.'}, status=status.HTTP_404_NOT_FOUND)
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+
+class ProviderHealthView(APIView):
+    """Probe the selected provider and report the timestamp it actually returned."""
+
+    permission_classes = [AllowAny]
+    authentication_classes = []
+
+    def get(self, request):
+        from datetime import datetime, timezone as dt_timezone
+
+        provider_name = request.query_params.get('provider')
+        interval = request.query_params.get('interval', '15min')
+        try:
+            provider = get_provider(provider_name)
+            candles = provider.candles('NIFTY 50', interval=interval, outputsize=2)
+            if not candles:
+                raise MarketDataError('Provider returned no NIFTY candles.')
+            latest = candles[-1]
+            timestamp = latest.get('time')
+            age_seconds = None
+            if timestamp:
+                try:
+                    parsed = datetime.fromisoformat(str(timestamp).replace('Z', '+00:00'))
+                    if parsed.tzinfo is None:
+                        parsed = parsed.replace(tzinfo=dt_timezone.utc)
+                    age_seconds = max(0, int((datetime.now(dt_timezone.utc) - parsed.astimezone(dt_timezone.utc)).total_seconds()))
+                except (TypeError, ValueError):
+                    age_seconds = None
+            return Response({
+                'status': 'CONNECTED',
+                'provider': provider.name,
+                'instrument': 'NIFTY 50',
+                'interval': interval,
+                'checked_at': datetime.now(dt_timezone.utc).isoformat(),
+                'last_candle_at': timestamp,
+                'last_candle_age_seconds': age_seconds,
+                'capabilities': {
+                    'historical_candles': True,
+                    'order_book_depth': hasattr(provider, 'order_flow'),
+                    'nifty_option_chain': provider.name == 'upstox',
+                    'order_execution': False,
+                },
+                'freshness_note': 'Connection success does not guarantee a real-time quote. Compare the returned candle timestamp with the exchange session and the selected provider entitlement.',
+            })
+        except (MarketDataError, ValueError) as exc:
+            return Response({
+                'status': 'UNAVAILABLE',
+                'provider': (provider_name or 'configured').lower(),
+                'checked_at': datetime.now(dt_timezone.utc).isoformat(),
+                'detail': str(exc),
+                'capabilities': {
+                    'historical_candles': False,
+                    'order_book_depth': False,
+                    'nifty_option_chain': False,
+                    'order_execution': False,
+                },
+            }, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+
+
+class MarketBreadthView(APIView):
+    """Compute breadth only from the real, successfully returned tracked-stock universe."""
+
+    permission_classes = [AllowAny]
+    authentication_classes = []
+
+    def get(self, request):
+        try:
+            data = get_provider(request.query_params.get('provider')).overview()
+        except (MarketDataError, ValueError) as exc:
+            return Response({'detail': str(exc)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+        stocks = data.get('stocks', [])
+        advancers = sum(1 for item in stocks if float(item.get('change') or 0) > 0.01)
+        decliners = sum(1 for item in stocks if float(item.get('change') or 0) < -0.01)
+        unchanged = len(stocks) - advancers - decliners
+        return Response({
+            'source': data.get('source'),
+            'updated_at': data.get('updated_at'),
+            'universe_size': len(stocks),
+            'advancers': advancers,
+            'decliners': decliners,
+            'unchanged': unchanged,
+            'net_advances': advancers - decliners,
+            'advance_decline_ratio': round(advancers / decliners, 3) if decliners else None,
+            'advance_share_percent': round(advancers / len(stocks) * 100, 2) if stocks else None,
+            'scope_note': 'Breadth covers only the stocks successfully returned in TradeX tracked universe; it is not full-NSE market breadth.',
+        })
+
+
+class SectorHeatmapView(APIView):
+    """Return comparable sector averages and constituent breadth from provider quotes."""
+
+    permission_classes = [AllowAny]
+    authentication_classes = []
+
+    def get(self, request):
+        from statistics import median
+
+        try:
+            data = get_provider(request.query_params.get('provider')).overview()
+        except (MarketDataError, ValueError) as exc:
+            return Response({'detail': str(exc)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+        grouped = {}
+        for stock in data.get('stocks', []):
+            grouped.setdefault(stock.get('sector') or 'Unclassified', []).append(stock)
+        sectors = []
+        for name, members in grouped.items():
+            changes = [float(item.get('change') or 0) for item in members]
+            sectors.append({
+                'sector': name,
+                'constituent_count': len(members),
+                'average_change_percent': round(sum(changes) / len(changes), 2),
+                'median_change_percent': round(median(changes), 2),
+                'advancers': sum(1 for value in changes if value > 0.01),
+                'decliners': sum(1 for value in changes if value < -0.01),
+                'leaders': [
+                    {'symbol': item.get('symbol'), 'change': item.get('change')}
+                    for item in sorted(members, key=lambda row: float(row.get('change') or 0), reverse=True)[:3]
+                ],
+                'laggards': [
+                    {'symbol': item.get('symbol'), 'change': item.get('change')}
+                    for item in sorted(members, key=lambda row: float(row.get('change') or 0))[:3]
+                ],
+            })
+        sectors.sort(key=lambda item: item['average_change_percent'], reverse=True)
+        return Response({
+            'source': data.get('source'),
+            'updated_at': data.get('updated_at'),
+            'sectors': sectors,
+            'scope_note': 'Sector returns are equally weighted averages of tracked stocks with available provider quotes, not official index returns.',
+        })
