@@ -16,7 +16,7 @@ Legend:
 - [x] Upstox GET requests use bounded retries for timeouts, HTTP 429 and transient 5xx responses; 401/403/429 errors have clearer messages.
 - [~] Validate Upstox credentials, instrument keys, entitlements, rate limits and every endpoint with the user's live account.
 - [~] Show request latency, last-success timestamps and stale-data warnings consistently across all workspaces.
-- [ ] Add equivalent explicit retry/error taxonomy for Yahoo Finance requests, plus circuit breakers and provider-wide request budgets.
+- [~] Yahoo Finance now has bounded retries and a process-local circuit breaker with explicit unavailable errors; provider-wide request budgets and distributed circuit state remain pending.
 - [x] Add environment-driven PostgreSQL DATABASE_URL and Redis cache configuration; SQLite and LocMem remain local defaults.
 - [~] Managed secrets, production host/reverse-proxy configuration, external database provisioning and deployment runbooks remain operator-managed.
 - [ ] Add audit logs, structured logs, metrics, tracing and operational health dashboard.
