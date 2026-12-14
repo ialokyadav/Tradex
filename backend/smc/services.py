@@ -76,7 +76,7 @@ def scan_market(provider_name=None, interval="15min", symbols=None, limit=40):
             symbol = futures[future]
             try:
                 results.append(future.result())
-            except (MarketDataError, ValueError, TypeError) as exc:
+            except (MarketDataError, ValueError, TypeError, KeyError) as exc:
                 errors.append({"symbol": symbol, "detail": str(exc)})
     results.sort(key=lambda item: item["score"], reverse=True)
     return {"provider": provider.name, "interval": interval, "count": len(results), "results": results, "errors": errors, "disclaimer": "Scanner ranks rule-based confluence only; it does not provide guaranteed trade signals."}
