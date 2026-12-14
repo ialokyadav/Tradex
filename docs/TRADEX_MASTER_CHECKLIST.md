@@ -61,7 +61,9 @@ Legend:
 - [~] Historical bid/ask, queue position, actual fills, liquidity, partial fills, corporate actions and survivorship bias remain unmodeled; costs are user-entered assumptions.
 - [x] User-scoped SMC event alerts, trigger history and opt-in email delivery use the shared alert subsystem.
 - [x] Add authenticated user-scoped SMC review journal with provider-derived event snapshots, thesis, invalidation condition, tags, outcome, review status and notes.
-- [~] Screenshot attachments, chart annotations and automated price-path outcomes are not included yet; outcome labels are user-entered reviews.
+- [x] Add a separate market-follow-through measure from the next 2–50 provider candles after capture; report favourable/adverse/flat against the saved directional bias without changing the manual outcome.
+- [x] Add authenticated on-demand evaluation API and `evaluate_smc_reviews` management command for scheduled updates.
+- [~] Screenshot attachments and chart annotations remain pending; follow-through is candle-close context, not fill-level execution or realized P&L.
 - [ ] Add broader scanner catalogue and configurable strategy-specific scans.
 
 ## 5. NIFTY options terminal
@@ -150,6 +152,7 @@ Legend:
 - [x] Add portfolio-correlation tests for return calculation, pairwise timestamp alignment, minimum observation count, unavailable symbols and authentication.
 - [x] Add weighted portfolio tests for HHI, effective positions, volatility, variance contribution and missing-date abstention.
 - [x] Add API and evaluator tests for paper-signal capture, user scoping, abstention behavior, new-candle gating and outcome labels.
+- [x] Add SMC review-journal API tests for provider snapshot capture, user scoping, manual outcome updates, and bullish/bearish/neutral candle follow-through.
 - [x] Deterministic tests cover provider behavior, SMC analytics, options analytics/risk, journal/alerts, market internals calculations and Upstox retry policy.
 - [~] CI must be green on the latest commit; the latest premium-SHAP and terminal UI changes are awaiting the active run before merge.
 - [ ] Add frontend component/integration tests and browser-based end-to-end workflows.
