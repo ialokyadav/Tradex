@@ -48,9 +48,9 @@ from market.services import MarketDataError
 class OptionsScannerAPITests(SimpleTestCase):
     def test_scanner_endpoint_returns_ranked_contracts(self):
         payload = OptionsScannerTests().payload()
-        with patch('ai_options.scanner_views.get_option_chain', return_value=payload), \\
-             patch('ai_options.scanner_views.enrich_option_chain_quotes', return_value=payload), \\
-             patch('ai_options.scanner_views.archive_option_chain'):
+        with (patch('ai_options.scanner_views.get_option_chain', return_value=payload),
+              patch('ai_options.scanner_views.enrich_option_chain_quotes', return_value=payload),
+              patch('ai_options.scanner_views.archive_option_chain')):
             response = APIClient().get('/api/options/scanner/?provider=upstox&scan_type=call_momentum')
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.data['scan_type'], 'call_momentum')
