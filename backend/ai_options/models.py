@@ -143,3 +143,48 @@ class UserRiskProfile(models.Model):
     class Meta:
         verbose_name = 'User options risk profile'
         verbose_name_plural = 'User options risk profiles'
+
+
+
+class PaperSignal(models.Model):
+    """User-scoped recommendation log; outcome is underlying direction, not option P&L."""
+    OUTCOMES = [
+        ('PENDING', 'Pending'),
+        ('CORRECT', 'Underlying moved in expected direction'),
+        ('INCORRECT', 'Underlying moved against expected direction'),
+        ('FLAT', 'Underlying move was within the neutral band'),
+    ]
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name='tradex_paper_signals',
+    )
+    provider = models.CharField(max_length=12, choices=[('upstox', 'Upstox'), ('yahoo', 'Yahoo Finance')])
+    interval = models.CharField(max_length=8, default='15min')
+    signal = models.CharField(max_length=2, choices=[('CE', 'Call / bullish'), ('PE', 'Put / bearish')])
+    underlying = models.CharField(max_length=24, default='NIFTY')
+    reference_spot = models.DecimalField(max_digits=14, decimal_places=4)
+    latest_spot = models.DecimalField(max_digits=14, decimal_places=4, null=True, blank=True)
+    change_percent = models.DecimalField(max_digits=10, decimal_places=4, null=True, blank=True)
+    expiry = models.CharField(max_length=10, blank=True)
+    strike = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
+    instrument_key = models.CharField(max_length=120, blank=True)
+    entry_premium = models.DecimalField(max_digits=14, decimal_places=4, null=True, blank=True)
+    stop_loss = models.DecimalField(max_digits=14, decimal_places=4, null=True, blank=True)
+    targets = models.JSONField(default=list, blank=True)
+    horizon_bars = models.PositiveSmallIntegerField(default=8)
+    observed_bars = models.PositiveSmallIntegerField(default=0)
+    baseline_candle_time = models.CharField(max_length=64, blank=True)
+    last_candle_time = models.CharField(max_length=64, blank=True)
+    outcome = models.CharField(max_length=12, choices=OUTCOMES, default='PENDING')
+    recommendation = models.JSONField(default=dict, blank=True)
+    resolved_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['-created_at']
+        indexes = [
+            models.Index(fields=['user', 'outcome', 'created_at'], name='paper_signal_user_idx'),
+        ]
