@@ -13,6 +13,7 @@ class OptionsAnalyticsTests(SimpleTestCase):
         self.assertEqual(strategy_payoff([{'type':'CE','side':'BUY','strike':100,'premium':5,'quantity':1}], 110), 5)
     def test_greeks_are_finite(self):
         result = black_scholes_greeks(100, 100, 30, 0.07, 0.2, 'CE')
+        self.assertGreater(result['theoretical_price'], 0)
         self.assertGreater(result['gamma'], 0)
         self.assertGreater(result['vega_per_1pct_iv'], 0)
     def test_position_size_respects_risk_and_lot(self):
