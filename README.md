@@ -186,6 +186,8 @@ The options workspace is isolated in `backend/ai_options/` and `frontend/src/fea
 | GET | `/api/options/greeks/surface/?spot=...&strike=...&days=...&iv=...&type=CE` | Bounded spot/volatility sensitivity surface |
 | GET | `/api/options/strategy/presets/` | Common strategy structures and relative strike offsets |
 | POST | `/api/options/strategy/payoff/` | Expiry payoff scenarios for up to eight option legs |
+| GET | `/api/options/strategy/presets/` | Same-expiry option-only strategy templates |
+| POST | `/api/options/strategy/compare/` | Side-by-side expiry scenarios and risk profiles for 2–8 user-priced strategies |
 | POST | `/api/options/strategy/charges/` | Estimated brokerage, exchange, STT, GST, SEBI and stamp charges using user-supplied rates |
 | GET/POST/DELETE | `/api/options/alerts/` | User-scoped smart alert management (authentication required) |
 | POST | `/api/options/alerts/check/` | Evaluate active alerts against the selected provider |
@@ -258,3 +260,6 @@ Paper-signal evaluation is separately scheduled with `python manage.py evaluate_
 ### NSE calendar
 
 TradeX currently bundles the official 2026 NSE equity and equity-derivatives holiday list, transcribed from circulars NSE/CMTR/71775 and NSE/FAOP/71777 dated December 12, 2025. The Market Calendar workspace shows holidays, the announced Diwali Muhurat special session and a local-time session estimate. It does not guess future-year holidays: a year is marked unavailable until an official list is added. NSE may revise the schedule or publish separate special-session timings; check the exchange's latest circular before planning a trade. [NSE holidays](https://www.nseindia.com/resources/exchange-communication-holidays).
+
+
+The strategy library provides common single-expiry option structures and an expiry payoff/risk calculator. Calendar and diagonal spreads are excluded from the expiry-only comparison because separate expiries require time-value repricing; covered calls and protective puts require an underlying-equity leg that this options-only builder does not model. Naked short calls can have unlimited loss, which the risk profile labels explicitly.
