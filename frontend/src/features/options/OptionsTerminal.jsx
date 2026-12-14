@@ -77,6 +77,8 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
   const [brokerPortfolioLoading, setBrokerPortfolioLoading] = useState(false);
   const [brokerPortfolioGreeks, setBrokerPortfolioGreeks] = useState(null);
   const [brokerHoldingsRisk, setBrokerHoldingsRisk] = useState(null);
+  const [brokerAggregateRisk, setBrokerAggregateRisk] = useState(null);
+  const [brokerAggregateRiskLoading, setBrokerAggregateRiskLoading] = useState(false);
   const [brokerHoldingsRiskLoading, setBrokerHoldingsRiskLoading] = useState(false);
   const [brokerPortfolioGreeksLoading, setBrokerPortfolioGreeksLoading] = useState(false);
   const [brokerPortfolioStress, setBrokerPortfolioStress] = useState(null);
@@ -432,6 +434,22 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
       setBrokerPortfolio(data);
     } catch (err) { setError(err.message); }
     finally { setBrokerPortfolioLoading(false); }
+  }
+
+  async function loadBrokerAggregateRisk() {
+    const token = localStorage.getItem('tradex_token');
+    if (!token) { setError('Sign in to calculate your combined Upstox portfolio exposure.'); return; }
+    if (provider !== 'upstox') { setError('Broker cross-asset risk is available only through Upstox.'); return; }
+    setBrokerAggregateRiskLoading(true); setBrokerAggregateRisk(null); setError('');
+    try {
+      const response = await fetch(`${API}/api/options/portfolio/broker/aggregate-risk/`, {
+        headers: { Authorization: `Token ${token}` },
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Combined broker portfolio risk unavailable.');
+      setBrokerAggregateRisk(data);
+    } catch (err) { setError(err.message); }
+    finally { setBrokerAggregateRiskLoading(false); }
   }
 
   async function loadBrokerHoldingsRisk() {
@@ -1304,7 +1322,7 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
 
     {tab === 'portfolio' && <>
       <section className="options-risk-policy">
-        <div className="options-panel-heading"><div><h3>Live Upstox positions and holdings</h3><p>Read-only broker account snapshot. Only staff or allowlisted TradeX usernames can access the shared token; valid account API access and any static-IP restriction configured by Upstox are required.</p></div><div className="options-toolbar"><button type="button" onClick={loadBrokerPortfolio} disabled={brokerPortfolioLoading || provider !== 'upstox'}>{brokerPortfolioLoading ? 'Syncing…' : 'Sync broker portfolio'}</button><button type="button" onClick={loadBrokerHoldingsRisk} disabled={brokerHoldingsRiskLoading || provider !== 'upstox'}>{brokerHoldingsRiskLoading ? 'Analyzing…' : 'Analyze equity / ETF risk'}</button><button type="button" onClick={loadBrokerPortfolioGreeks} disabled={brokerPortfolioGreeksLoading || provider !== 'upstox'}>{brokerPortfolioGreeksLoading ? 'Calculating…' : 'Calculate live NIFTY Greeks'}</button></div></div>
+        <div className="options-panel-heading"><div><h3>Live Upstox positions and holdings</h3><p>Read-only broker account snapshot. Only staff or allowlisted TradeX usernames can access the shared token; valid account API access and any static-IP restriction configured by Upstox are required.</p></div><div className="options-toolbar"><button type="button" onClick={loadBrokerPortfolio} disabled={brokerPortfolioLoading || provider !== 'upstox'}>{brokerPortfolioLoading ? 'Syncing…' : 'Sync broker portfolio'}</button><button type="button" onClick={loadBrokerAggregateRisk} disabled={brokerAggregateRiskLoading || provider !== 'upstox'}>{brokerAggregateRiskLoading ? 'Calculating…' : 'Calculate cross-asset risk'}</button><button type="button" onClick={loadBrokerHoldingsRisk} disabled={brokerHoldingsRiskLoading || provider !== 'upstox'}>{brokerHoldingsRiskLoading ? 'Analyzing…' : 'Analyze equity / ETF risk'}</button><button type="button" onClick={loadBrokerPortfolioGreeks} disabled={brokerPortfolioGreeksLoading || provider !== 'upstox'}>{brokerPortfolioGreeksLoading ? 'Calculating…' : 'Calculate live NIFTY Greeks'}</button></div></div>
         {brokerPortfolio && <>
           <div className="options-kpis"><div><small>OPEN POSITIONS</small><b>{brokerPortfolio.positions.length}</b></div><div><small>LONG-TERM HOLDINGS</small><b>{brokerPortfolio.holdings.length}</b></div><div><small>SNAPSHOT TIME</small><b>{new Date(brokerPortfolio.captured_at).toLocaleTimeString('en-IN')}</b></div></div>
           <div className="options-table-wrap"><table className="options-table"><thead><tr><th>POSITION</th><th>INSTRUMENT</th><th>QTY</th><th>AVG PRICE</th><th>LTP</th><th>UNREALIZED P&L</th><th>REALIZED P&L</th></tr></thead><tbody>{brokerPortfolio.positions.map((item,index)=><tr key={item.instrument_token || index}><td>{item.trading_symbol || '—'}</td><td>{item.instrument_token || '—'}</td><td>{item.quantity ?? '—'}</td><td>{money(item.average_price)}</td><td>{money(item.last_price)}</td><td>{money(item.unrealised)}</td><td>{money(item.realised)}</td></tr>)}</tbody></table></div>
@@ -1323,6 +1341,23 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
         {brokerHoldingsRisk.positions?.length > 0 ? <div className="options-table-wrap"><table className="options-table"><thead><tr><th>SYMBOL</th><th>SEGMENT</th><th>NET QTY</th><th>BROKER LTP</th><th>MARKET VALUE</th><th>GROSS WEIGHT</th><th>SOURCE</th></tr></thead><tbody>{brokerHoldingsRisk.positions.map(item=><tr key={item.instrument_key}><td>{item.trading_symbol}</td><td>{item.segment}</td><td>{item.quantity_units}</td><td>{money(item.last_price)}</td><td>{money(item.market_value)}</td><td>{fmt(item.gross_exposure_weight_percent)}%</td><td>{item.sources.join(' + ')}</td></tr>)}</tbody></table></div> : <div className="options-empty">No eligible NSE/BSE cash-equity or ETF rows with valid broker marks were returned.</div>}
         {brokerHoldingsRisk.skipped_positions?.length > 0 && <p className="options-footnote">Excluded rows: {brokerHoldingsRisk.skipped_positions.map(item=>item.instrument+': '+item.reason).join(' · ')}</p>}
         <p className="options-footnote">{brokerHoldingsRisk.method} {brokerHoldingsRisk.limitations?.join(' ')}</p>
+      </section>}
+      {brokerAggregateRisk && <section className="options-risk-policy">
+        <div className="options-panel-heading"><div><h3>Combined broker portfolio exposure</h3><p>{brokerAggregateRisk.status} · cash equity / ETF marks plus supported NSE/BSE equity/index F&amp;O delta exposure · {brokerAggregateRisk.captured_at ? new Date(brokerAggregateRisk.captured_at).toLocaleTimeString('en-IN') : '—'}.</p></div><span className="options-status">UPSTOX READ-ONLY</span></div>
+        <div className="options-kpis">
+          <div><small>CASH EQUITY GROSS</small><b>{money(brokerAggregateRisk.combined.summary.cash_equity_gross_market_value)}</b></div>
+          <div><small>DERIVATIVES GROSS DELTA</small><b>{money(brokerAggregateRisk.combined.summary.derivatives_gross_delta_notional)}</b></div>
+          <div><small>COMBINED GROSS DELTA-ADJUSTED</small><b>{money(brokerAggregateRisk.combined.summary.combined_gross_delta_adjusted_exposure)}</b></div>
+          <div><small>COMBINED NET DELTA-ADJUSTED</small><b>{money(brokerAggregateRisk.combined.summary.combined_net_delta_adjusted_exposure)}</b></div>
+        </div>
+        <h4>Sector concentration</h4>
+        {brokerAggregateRisk.equity.sector_breakdown?.length ? <div className="options-table-wrap"><table className="options-table"><thead><tr><th>SECTOR</th><th>INSTRUMENTS</th><th>GROSS VALUE</th><th>NET VALUE</th><th>GROSS WEIGHT</th></tr></thead><tbody>{brokerAggregateRisk.equity.sector_breakdown.map(item=><tr key={item.sector}><td>{item.sector}</td><td>{item.instrument_count}</td><td>{money(item.gross_market_value)}</td><td>{money(item.net_market_value)}</td><td>{item.gross_exposure_weight_percent == null ? '—' : fmt(item.gross_exposure_weight_percent)+'%'}</td></tr>)}</tbody></table></div> : <div className="options-empty">No eligible sector-classified cash equity or ETF holdings were returned.</div>}
+        <p className="options-footnote">{brokerAggregateRisk.equity.sector_classification_source}</p>
+        <h4>Non-NIFTY and other supported derivatives</h4>
+        {brokerAggregateRisk.derivatives.positions?.length ? <div className="options-table-wrap"><table className="options-table"><thead><tr><th>CONTRACT</th><th>UNDERLYING</th><th>TYPE</th><th>EXPIRY</th><th>NET QTY</th><th>UNDERLYING MARK</th><th>DELTA</th><th>DELTA NOTIONAL</th><th>GREEKS SOURCE</th></tr></thead><tbody>{brokerAggregateRisk.derivatives.positions.map(item=><tr key={item.instrument_key}><td>{item.trading_symbol}</td><td>{item.underlying_symbol}</td><td>{item.instrument_type}</td><td>{item.expiry || '—'}</td><td>{item.quantity_units}</td><td>{money(item.underlying_price)}</td><td>{item.exposure.delta_units == null || !item.quantity_units ? '—' : fmt(item.exposure.delta_units / item.quantity_units)}</td><td>{money(item.exposure.delta_notional)}</td><td>{item.greeks_source}</td></tr>)}</tbody></table></div> : <div className="options-empty">No supported, fresh NSE/BSE equity/index derivative positions were available.</div>}
+        {brokerAggregateRisk.derivatives.skipped_positions?.length > 0 && <p className="options-footnote">Excluded derivative rows: {brokerAggregateRisk.derivatives.skipped_positions.map(item=>item.instrument+': '+item.reason).join(' · ')}</p>}
+        <p className="options-footnote">{brokerAggregateRisk.derivatives.method} {brokerAggregateRisk.derivatives.limitations?.join(' ')}</p>
+        <p className="options-footnote">{brokerAggregateRisk.combined.limitations?.join(' ')}</p>
       </section>}
       {brokerPortfolioGreeks && <section className="options-risk-policy">
         <div className="options-panel-heading"><div><h3>Live broker portfolio Greeks</h3><p>{brokerPortfolioGreeks.status} · {brokerPortfolioGreeks.coverage?.greeks_calculated || 0} of {brokerPortfolioGreeks.coverage?.broker_open_positions || 0} open broker positions evaluated.</p></div><span className="options-status">{brokerPortfolioGreeks.source?.toUpperCase()}</span></div>
