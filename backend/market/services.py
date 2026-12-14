@@ -1,6 +1,8 @@
 import gzip
 import json
 import os
+import threading
+import time
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 from zoneinfo import ZoneInfo
@@ -448,6 +450,13 @@ class YahooFinanceProvider:
 
     def __init__(self):
         self.timeout = float(os.getenv('MARKET_DATA_TIMEOUT', '10'))
+        self.retry_attempts = min(4, max(1, int(os.getenv('YAHOO_RETRY_ATTEMPTS', '3'))))
+        self.retry_backoff = min(3.0, max(0.1, float(os.getenv('YAHOO_RETRY_BACKOFF', '0.4'))))
+        self.circuit_threshold = max(2, int(os.getenv('YAHOO_CIRCUIT_FAILURE_THRESHOLD', '4')))
+        self.circuit_cooldown = max(5, int(os.getenv('YAHOO_CIRCUIT_COOLDOWN_SECONDS', '30')))
+        self._failure_count = 0
+        self._circuit_open_until = 0.0
+        self._circuit_lock = threading.Lock()
 
     @staticmethod
     def _ticker_symbol(symbol):
@@ -473,20 +482,57 @@ class YahooFinanceProvider:
         return yf
 
     def _history(self, ticker_symbol, period='5d', interval='1d'):
-        try:
-            ticker = self._yf().Ticker(ticker_symbol)
-            frame = ticker.history(
-                period=period,
-                interval=interval,
-                auto_adjust=False,
-                actions=False,
-                timeout=self.timeout,
-            )
-        except Exception as exc:
-            raise MarketDataError(f'Yahoo Finance request failed for {ticker_symbol}.') from exc
-        if frame is None or frame.empty:
-            raise MarketDataError(f'Yahoo Finance returned no data for {ticker_symbol}.')
-        return ticker, frame
+        with self._circuit_lock:
+            remaining = self._circuit_open_until - time.monotonic()
+            if remaining > 0:
+                raise MarketDataError(
+                    f'Yahoo Finance circuit is open after repeated failures; retry in {max(1, int(remaining))} seconds.'
+                )
+            if self._circuit_open_until:
+                # Half-open: allow one request after cooldown; concurrent callers
+                # remain serialized by the lock only for state transitions.
+                self._circuit_open_until = 0.0
+
+        last_error = None
+        for attempt in range(self.retry_attempts):
+            try:
+                ticker = self._yf().Ticker(ticker_symbol)
+                frame = ticker.history(
+                    period=period,
+                    interval=interval,
+                    auto_adjust=False,
+                    actions=False,
+                    timeout=self.timeout,
+                )
+                if frame is None or frame.empty:
+                    raise MarketDataError(f'Yahoo Finance returned no data for {ticker_symbol}.')
+                with self._circuit_lock:
+                    self._failure_count = 0
+                    self._circuit_open_until = 0.0
+                return ticker, frame
+            except MarketDataError as exc:
+                last_error = exc
+                # Empty/invalid market data is not a transient transport failure.
+                if 'returned no data' in str(exc):
+                    break
+            except Exception as exc:
+                last_error = exc
+
+            if attempt + 1 < self.retry_attempts:
+                time.sleep(min(3.0, self.retry_backoff * (2 ** attempt)))
+
+        with self._circuit_lock:
+            self._failure_count += 1
+            if self._failure_count >= self.circuit_threshold:
+                self._circuit_open_until = time.monotonic() + self.circuit_cooldown
+
+        if isinstance(last_error, MarketDataError):
+            raise last_error
+        message = 'Yahoo Finance rate limit or temporary service failure.' if last_error and any(
+            marker in str(last_error).lower()
+            for marker in ('rate limit', 'too many requests', 'temporarily unavailable', 'timeout', '503', '502', '504')
+        ) else 'Yahoo Finance request failed after bounded retries.'
+        raise MarketDataError(f'{message} Symbol: {ticker_symbol}.') from last_error
 
     def _quote(self, symbol):
         ticker_symbol = self._ticker_symbol(symbol)
