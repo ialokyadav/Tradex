@@ -1416,3 +1416,35 @@ class OptionRecommendationLiquidityGateTests(SimpleTestCase):
         no_depth = _contract_quality(self._leg(bid_qty=None))
         self.assertFalse(no_depth['eligible'])
         self.assertTrue(any('Bid depth' in reason for reason in no_depth['rejection_reasons']))
+
+
+from .premium_ml import FEATURES as PREMIUM_FEATURES, format_premium_shap_values
+
+
+class PremiumModelExplainabilityTests(SimpleTestCase):
+    def test_shap_attributions_are_ranked_by_absolute_contribution(self):
+        contributions = [0.01 * (index + 1) for index in range(len(PREMIUM_FEATURES))]
+        contributions[3] = -0.9
+        result = format_premium_shap_values([contributions], 0.025)
+        self.assertTrue(result['available'])
+        self.assertEqual(result['method'], 'SHAP_TREE_EXPLAINER')
+        self.assertEqual(result['base_value'], 0.025)
+        self.assertEqual(len(result['feature_attributions']), 6)
+        self.assertEqual(result['feature_attributions'][0]['feature'], PREMIUM_FEATURES[3])
+        self.assertEqual(result['feature_attributions'][0]['contribution'], -0.9)
+        self.assertIn('not causal', result['interpretation'])
+
+    def test_shap_formatter_rejects_wrong_feature_count_and_non_finite_values(self):
+        with self.assertRaises(ValueError):
+            format_premium_shap_values([[0.1, 0.2]], 0.0)
+        invalid = [0.0] * len(PREMIUM_FEATURES)
+        invalid[2] = float('nan')
+        with self.assertRaises(ValueError):
+            format_premium_shap_values([invalid], 0.0)
+
+    def test_shap_formatter_handles_single_output_three_dimensional_shape(self):
+        contributions = [0.001 * (index + 1) for index in range(len(PREMIUM_FEATURES))]
+        result = format_premium_shap_values([[contributions]], [0.01])
+        self.assertTrue(result['available'])
+        self.assertEqual(result['base_value'], 0.01)
+        self.assertEqual(result['feature_attributions'][0]['feature'], PREMIUM_FEATURES[-1])
