@@ -11,6 +11,7 @@ from .views import (
     RiskCalculatorView,
     SmartAlertCheckView,
     SmartAlertDeleteView,
+    SmartAlertEventListView,
     SmartAlertListCreateView,
     StrategyChargesView,
     StrategyPayoffView,
@@ -31,5 +32,6 @@ urlpatterns = [
     path('risk/calculate/', RiskCalculatorView.as_view(), name='options-risk-calculate'),
     path('alerts/', SmartAlertListCreateView.as_view(), name='options-alerts'),
     path('alerts/check/', SmartAlertCheckView.as_view(), name='options-alerts-check'),
+    path('alerts/events/', SmartAlertEventListView.as_view(), name='options-alert-events'),
     path('alerts/<int:alert_id>/', SmartAlertDeleteView.as_view(), name='options-alert-delete'),
 ]
