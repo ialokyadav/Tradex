@@ -60,7 +60,7 @@ def scan_option_chain(payload, scan_type='all', min_oi=0, min_volume=0,
         raise ValueError('limit must be between 1 and 100.')
 
     spot = _number(payload.get('spot'))
-    if scan_type == 'near_atm' and (spot is None or spot <= 0):
+    if scan_type == 'near_atm' and payload.get('chain') and (spot is None or spot <= 0):
         raise ValueError('near_atm scan requires a valid provider-returned NIFTY spot price.')
 
     results = []
