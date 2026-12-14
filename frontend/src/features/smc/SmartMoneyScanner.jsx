@@ -97,6 +97,7 @@ export default function SmartMoneyScanner({ provider, stocks = [], onOpenChart }
   useEffect(() => {
     if (!symbol) return;
     let active = true;
+    setMultiTimeframe(null);
     getSMCMultiTimeframe(symbol, { provider, intervals: ['5min', '15min', '1h', '4h'], outputsize: 180 })
       .then(result => { if (active) setMultiTimeframe(result); })
       .catch(() => { if (active) setMultiTimeframe(null); });
