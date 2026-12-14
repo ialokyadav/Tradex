@@ -64,7 +64,8 @@ Legend:
 - [x] Add a separate market-follow-through measure from the next 2–50 provider candles after capture; report favourable/adverse/flat against the saved directional bias without changing the manual outcome.
 - [x] Add authenticated on-demand evaluation API and `evaluate_smc_reviews` management command for scheduled updates.
 - [x] Add structured entry/invalidation/support/resistance/target/note price annotations to each review and render them as horizontal levels on the matching symbol chart for the signed-in owner.
-- [~] Screenshot attachments and image evidence remain pending; follow-through is candle-close context, not fill-level execution or realized P&L.
+- [x] Add private owner-scoped SMC screenshot evidence: PNG/JPEG/WebP validation, 5 MB size and image-dimension limits, up to five attachments per review, authenticated download/delete and file cleanup on review deletion.
+- [~] Production object storage/private persistent `MEDIA_ROOT`, backups, retention policy and screenshot OCR/annotation assistance remain pending; follow-through is candle-close context, not fill-level execution or realized P&L.
 - [ ] Add broader scanner catalogue and configurable strategy-specific scans.
 
 ## 5. NIFTY options terminal
