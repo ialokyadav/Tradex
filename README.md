@@ -196,6 +196,7 @@ The options workspace is isolated in `backend/ai_options/` and `frontend/src/fea
 | POST | `/api/options/risk/calculate/` | Risk-budget sizing, lot rounding and daily-loss/exposure guardrails |
 | POST | `/api/options/portfolio/greeks/` | Model-based aggregation of manually entered option positions |
 | POST | `/api/options/portfolio/stress/` | Reprice manually entered positions across spot, IV and time-decay shocks using BSM |
+| POST | `/api/options/portfolio/correlation/` | Authenticated pairwise-aligned daily-return correlation matrix for 2–12 provider-resolved symbols |
 | GET/POST | `/api/options/journal/` | Authenticated manual options journal and performance summary |
 | POST | `/api/options/journal/{id}/close/` | Close a journal record with actual exit premium and charges |
 | DELETE | `/api/options/journal/{id}/` | Delete a user-owned journal record |
@@ -325,3 +326,8 @@ Open `http://localhost:5173`, sign in, and view **Overview → Upstox live marke
 The stream worker is separate from the REST market-data provider and requires Redis for cross-process fanout. The current allowlist defaults to NIFTY 50, BANK NIFTY and India VIX; change it only to valid Upstox instrument keys that your account is entitled to receive. Upstox V3 documents binary Protobuf messages, the required `Authorization` and `Accept: */*` headers, connection/subscription limits and heartbeat pings. TradeX enforces its own smaller browser allowlist and does not expose the broker token to the browser. [Official Upstox V3 feed documentation](https://upstox.com/developer/api-documentation/v3/get-market-data-feed/).
 
 **Validation boundary:** CI can test the ASGI consumer, authentication, allowlist and normalized message helpers, but actual Upstox connectivity, instrument permissions, Redis operation and live tick delivery must be smoke-tested with your own credentials and environment. This worker is market-data-only; it cannot place orders.
+
+
+### Portfolio correlation and concentration context
+
+The Options Terminal **Correlation** workspace lets a signed-in user compare two to twelve symbols using up to 120 daily candles from the currently selected Upstox or Yahoo Finance provider. Returns are aligned by Asia/Kolkata session date, and each matrix cell reports its actual paired-observation count. A pair is shown as unavailable when it has fewer than 20 aligned returns or no return variance; symbols with missing provider data remain explicitly unavailable. TradeX does not fill missing closes, invent returns, infer portfolio weights or claim the matrix is a forecast. This is historical correlation context only and does not replace broker holdings or position-risk aggregation.
