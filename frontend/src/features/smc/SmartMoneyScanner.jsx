@@ -9,9 +9,9 @@ const INTERVALS = [
 ];
 
 function money(value) {
-  return Number.isFinite(Number(value))
-    ? '₹' + Number(value).toLocaleString('en-IN', { maximumFractionDigits: 2 })
-    : '—';
+  if (value === null || value === undefined || value === '') return '—';
+  const number = Number(value);
+  return Number.isFinite(number) ? '₹' + number.toLocaleString('en-IN', { maximumFractionDigits: 2 }) : '—';
 }
 
 function Metric({ label, value, note }) {
@@ -173,6 +173,9 @@ export default function SmartMoneyScanner({ provider, stocks = [], onOpenChart }
           <Metric label="MACD HISTOGRAM" value={indicators.macd_histogram ?? '—'} note="MACD − signal"/>
           <Metric label="EMA 9 / 21 / 50" value={[indicators.ema_9, indicators.ema_21, indicators.ema_50].filter(Number.isFinite).map(value => value.toFixed(2)).join(' / ') || '—'} note="Trend context"/>
           <Metric label="RELATIVE VOLUME" value={summary.relative_volume == null ? 'N/A' : summary.relative_volume + 'x'} note="Latest vs prior 20 bars"/>
+          <Metric label="VWAP" value={money(indicators.vwap)} note="Volume-weighted average"/>
+          <Metric label="SUPPORT" value={money(summary.support)} note="Nearest confirmed swing low"/>
+          <Metric label="RESISTANCE" value={money(summary.resistance)} note="Nearest confirmed swing high"/>
         </div>
         <div className="smart-money-grid">
           <EventList title="ORDER BLOCKS" subtitle="Fresh / mitigated / invalidated" rows={analysis.order_blocks} renderRow={(zone, index) =>
