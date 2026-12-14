@@ -89,8 +89,8 @@ Legend:
 - [x] Option recommendation entry, stop-loss and three targets.
 - [x] Scenario payoff builder, exact strategy max-profit/max-loss analysis, unlimited-call-tail risk detection and breakeven calculations.
 - [x] Net-P&L-after-user-entered-charges estimates; strategy risk profile clearly reports that max-profit/max-loss figures are before charges.
-- [~] Portfolio Greeks and spot/IV/time-decay stress testing are implemented for manually entered positions with current mark premiums; they are not broker-synced holdings, real-time valuations or a margin calculation.
-- [~] Add portfolio-level scenario stress tests and concentration/correlation analytics; max-profit/max-loss and breakeven summaries are available for each strategy payoff calculation.
+- [x] Portfolio Greeks and spot/IV/time-decay stress testing are implemented for manually entered positions with current mark premiums; these are not broker-synced holdings, real-time valuations or a margin calculation.
+- [ ] Add portfolio concentration/correlation analytics and risk aggregation across multiple underlyings.
 - [ ] Add configurable daily/weekly loss limits, max trades, cooldowns and manual kill switch.
 - [ ] Add saved risk presets and risk budgets by strategy.
 - [ ] Add broker margin estimates only if an official supported source is available.
@@ -103,7 +103,8 @@ Legend:
 - [x] Manual NIFTY option trade journal with entry/exit premiums, quantities, charges, notes and setup label.
 - [x] Journal metrics: win rate, realized net P&L, average win/loss, expectancy, profit factor and maximum drawdown.
 - [~] The scheduled worker requires operator-configured cron/task scheduling and a persistent database; there is no hosted scheduler configured by code alone.
-- [ ] Add opt-in email/push/SMS delivery, notification preferences, retry/deduplication and delivery receipts.
+- [x] Add opt-in email notifications per alert, persisted delivery status, attempt count, one-minute retry and stale-SENDING recovery through the scheduled worker.
+- [~] SMS/push channels, delivery provider receipts, richer notification preferences and exactly-once delivery across multiple hosts remain pending.
 - [ ] Add journal screenshots, tags, richer reviews and prediction-to-outcome attribution.
 - [~] Portfolio holdings and positions are user-entered only; live broker portfolio sync is not implemented.
 
@@ -111,7 +112,8 @@ Legend:
 - [x] Token-authenticated personal endpoints and per-user ownership filters for alerts, journal records and saved SMC scans.
 - [x] DRF anonymous and authenticated request throttling is configured.
 - [~] Frontend token storage and auth lifecycle need end-to-end security review and stronger browser storage/session protections.
-- [ ] Add secure cookie/session option, token expiry/rotation, CSRF/CORS hardening and production rate-limit policy.
+- [x] Enable secure session/CSRF cookies, same-site defaults, clickjacking/content-type/referrer headers and HTTPS/HSTS production defaults (operator must verify TLS/HSTS settings).
+- [~] Token expiry/rotation, browser storage migration, deployment-specific CSRF/CORS allowlists and production rate-limit tuning remain pending.
 - [ ] Add permission tests for every user-owned object endpoint and security regression suite.
 - [ ] Add dependency, secret, container and static-analysis scanning.
 - [ ] Complete data licensing / broker entitlement review for every deployment and distribution model.
