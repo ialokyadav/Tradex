@@ -41,8 +41,8 @@ export function scanSMC({
   }), signal);
 }
 
-export function backtestSMC(symbol, { provider, interval = '15min', outputsize = 300, reward_risk = 2, max_hold = 30, signal } = {}) {
-  return request('/api/smc/backtest/' + encodeURIComponent(symbol) + '/?' + query({ provider, interval, outputsize, reward_risk, max_hold }), signal);
+export function backtestSMC(symbol, { provider, interval = '15min', outputsize = 300, reward_risk = 2, max_hold = 30, spread_bps = 0, slippage_bps = 0, fee_per_unit_round_trip = 0, risk_budget, point_value = 1, quantity_step = 1, signal } = {}) {
+  return request('/api/smc/backtest/' + encodeURIComponent(symbol) + '/?' + query({ provider, interval, outputsize, reward_risk, max_hold, spread_bps, slippage_bps, fee_per_unit_round_trip, risk_budget, point_value, quantity_step }), signal);
 }
 
 
