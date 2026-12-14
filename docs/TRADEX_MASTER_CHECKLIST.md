@@ -111,6 +111,7 @@ Legend:
 - [x] Risk-budget position sizing, lot rounding and daily-loss / exposure guardrails.
 - [x] Manual portfolio Greeks aggregation for up to 50 positions using user-entered contract multipliers.
 - [x] Read-only Upstox NIFTY CE/PE position-to-Greeks pipeline: matches actual net broker quantities to the current contract master, uses per-expiry option chains and timestamp-validated V3 quotes, and excludes stale/unmatched positions explicitly.
+- [x] Broker-synced NIFTY CE/PE stress testing reuses only fresh eligible positions, current broker LTP marks, actual net quantities and option-chain IV; stress calculations remain read-only and never submit orders.
 - [x] Option recommendation entry, stop-loss and three targets.
 - [x] Scenario payoff builder, exact strategy max-profit/max-loss analysis, unlimited-call-tail risk detection and breakeven calculations.
 - [x] Net-P&L-after-user-entered-charges estimates; strategy risk profile clearly reports that max-profit/max-loss figures are before charges.
@@ -139,7 +140,7 @@ Legend:
 - [x] NIFTY options journal supports user-scoped tags, review status/notes, linking trades to owned paper signals, and an attribution summary grouping manual closed-trade P&L with underlying outcomes and premium-mark statuses.
 - [x] Add private owner-scoped options trade screenshot evidence: PNG/JPEG/WebP validation, 5 MB and 32 MP limits, up to five attachments per trade, authenticated preview/download/delete endpoints, safe response headers and file cleanup when evidence or parent trade is deleted.
 - [~] Deeper statistical attribution remains pending. Local private media storage is implemented; optional retention controls and documented encrypted backups are personal-data safeguards.
-- [~] Live read-only Upstox holdings/positions snapshot and NIFTY CE/PE Greeks integration are implemented alongside manual risk tools; account entitlement/static-IP verification, equity/ETF and other derivatives risk, and broker-synced stress scenarios remain pending.
+- [~] Live read-only Upstox holdings/positions snapshot and NIFTY CE/PE Greeks integration are implemented alongside manual risk tools; account entitlement/static-IP verification, equity/ETF and other derivatives risk, and broker-synced stress scenarios for eligible NIFTY CE/PE are implemented; equity/ETF and non-NIFTY derivatives risk remain pending.
 
 ## 9. Security, compliance and reliability
 - [x] Token-authenticated personal endpoints and per-user ownership filters for alerts, journal records and saved SMC/options scans.
