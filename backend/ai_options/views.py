@@ -1,4 +1,5 @@
-from datetime import date\nfrom decimal import Decimal, InvalidOperation
+from datetime import date
+from decimal import Decimal, InvalidOperation
 
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
