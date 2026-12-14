@@ -735,3 +735,33 @@ class UpstoxV3ProtobufDecoderTests(SimpleTestCase):
         response.marketInfo.segmentStatus['NSE_INDEX'] = self.proto.NORMAL_OPEN
         from .streaming import decode_upstox_feed
         self.assertEqual(decode_upstox_feed(response.SerializeToString()), [])
+
+
+class UpstoxFullMarketQuotesV3Tests(SimpleTestCase):
+    def test_full_market_quotes_uses_v3_snapshot_endpoint_and_deduplicates_keys(self):
+        provider = UpstoxMarketDataProvider()
+        provider.access_token = 'test-token'
+        keys = ['NSE_FO|CALL1', 'NSE_FO|PUT1', 'NSE_FO|CALL1']
+        response_payload = {'NSE_FO:CALL1': {'instrument_token': 'NSE_FO|CALL1'}}
+
+        with patch.object(provider, '_request', return_value=response_payload) as request:
+            result = provider.full_market_quotes(keys)
+
+        self.assertEqual(result, response_payload)
+        request.assert_called_once_with(
+            'https://api.upstox.com/v3/market-quote/quotes',
+            {'instrument_key': 'NSE_FO|CALL1,NSE_FO|PUT1'},
+        )
+
+    def test_full_market_quotes_rejects_more_than_500_contracts(self):
+        provider = UpstoxMarketDataProvider()
+        provider.access_token = 'test-token'
+        with self.assertRaisesMessage(MarketDataError, 'at most 500 instrument keys'):
+            provider.full_market_quotes([f'NSE_FO|{index}' for index in range(501)])
+
+    def test_full_market_quotes_empty_list_does_not_call_upstox(self):
+        provider = UpstoxMarketDataProvider()
+        provider.access_token = 'test-token'
+        with patch.object(provider, '_request') as request:
+            self.assertEqual(provider.full_market_quotes([]), {})
+        request.assert_not_called()
