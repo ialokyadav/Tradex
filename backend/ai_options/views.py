@@ -312,7 +312,7 @@ class ExpiryAnalyticsView(APIView):
                 underlying='NIFTY',
                 expiry=chain['expiry'],
                 atm_iv__isnull=False,
-            ).values_list('atm_iv', flat=True)
+            ).values_list('atm_iv', 'captured_at')
             return Response(expiry_analytics(chain, candles, historical_iv))
         except (MarketDataError, ValueError) as exc:
             return Response({'detail': str(exc), 'status': 'UNAVAILABLE'}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
