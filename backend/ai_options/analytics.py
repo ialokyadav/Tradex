@@ -72,6 +72,14 @@ STRATEGY_PRESETS = [
     {'id': 'long_strangle', 'name': 'Long Strangle', 'bias': 'High volatility', 'risk': 'Limited', 'legs': [{'type': 'PE', 'side': 'BUY', 'strike_offset': -1}, {'type': 'CE', 'side': 'BUY', 'strike_offset': 1}]},
     {'id': 'iron_condor', 'name': 'Iron Condor', 'bias': 'Range-bound', 'risk': 'Defined', 'legs': [{'type': 'PE', 'side': 'BUY', 'strike_offset': -2}, {'type': 'PE', 'side': 'SELL', 'strike_offset': -1}, {'type': 'CE', 'side': 'SELL', 'strike_offset': 1}, {'type': 'CE', 'side': 'BUY', 'strike_offset': 2}]},
     {'id': 'call_butterfly', 'name': 'Call Butterfly', 'bias': 'Range-bound', 'risk': 'Limited', 'legs': [{'type': 'CE', 'side': 'BUY', 'strike_offset': -1}, {'type': 'CE', 'side': 'SELL', 'strike_offset': 0, 'ratio': 2}, {'type': 'CE', 'side': 'BUY', 'strike_offset': 1}]},
+    {'id': 'put_butterfly', 'name': 'Put Butterfly', 'bias': 'Range-bound', 'risk': 'Limited', 'legs': [{'type': 'PE', 'side': 'BUY', 'strike_offset': 1}, {'type': 'PE', 'side': 'SELL', 'strike_offset': 0, 'ratio': 2}, {'type': 'PE', 'side': 'BUY', 'strike_offset': -1}]},
+    {'id': 'iron_butterfly', 'name': 'Iron Butterfly', 'bias': 'Range-bound', 'risk': 'Defined', 'legs': [{'type': 'PE', 'side': 'BUY', 'strike_offset': -1}, {'type': 'PE', 'side': 'SELL', 'strike_offset': 0}, {'type': 'CE', 'side': 'SELL', 'strike_offset': 0}, {'type': 'CE', 'side': 'BUY', 'strike_offset': 1}]},
+    {'id': 'short_call', 'name': 'Short Call', 'bias': 'Bearish to neutral', 'risk': 'Unlimited upside risk', 'legs': [{'type': 'CE', 'side': 'SELL', 'strike_offset': 0}]},
+    {'id': 'short_put', 'name': 'Short Put', 'bias': 'Bullish to neutral', 'risk': 'Large downside risk, bounded at zero', 'legs': [{'type': 'PE', 'side': 'SELL', 'strike_offset': 0}]},
+    {'id': 'short_straddle', 'name': 'Short Straddle', 'bias': 'Range-bound / short volatility', 'risk': 'Unlimited upside risk', 'legs': [{'type': 'CE', 'side': 'SELL', 'strike_offset': 0}, {'type': 'PE', 'side': 'SELL', 'strike_offset': 0}]},
+    {'id': 'short_strangle', 'name': 'Short Strangle', 'bias': 'Range-bound / short volatility', 'risk': 'Unlimited upside risk', 'legs': [{'type': 'PE', 'side': 'SELL', 'strike_offset': -1}, {'type': 'CE', 'side': 'SELL', 'strike_offset': 1}]},
+    {'id': 'call_ratio_backspread', 'name': 'Call Ratio Backspread', 'bias': 'Strongly bullish / volatility expansion', 'risk': 'Defined middle-range risk', 'legs': [{'type': 'CE', 'side': 'SELL', 'strike_offset': 0}, {'type': 'CE', 'side': 'BUY', 'strike_offset': 1, 'ratio': 2}]},
+    {'id': 'put_ratio_backspread', 'name': 'Put Ratio Backspread', 'bias': 'Strongly bearish / volatility expansion', 'risk': 'Defined middle-range risk', 'legs': [{'type': 'PE', 'side': 'SELL', 'strike_offset': 0}, {'type': 'PE', 'side': 'BUY', 'strike_offset': -1, 'ratio': 2}]},
 ]
 
 
