@@ -13,7 +13,7 @@ export default function PriceChart({ stock }) {
   useEffect(() => {
     let alive = true;
     const interval = ({ '5m': '5min', '15m': '15min', '1H': '1h', '4H': '4h', '1D': '1day' })[range] || '15min';
-    Promise.allSettled([
+    const refresh = () => Promise.allSettled([
       fetch(`${API}/api/market/candles/${encodeURIComponent(stock.symbol)}/?interval=${interval}&outputsize=180`).then(r => { if (!r.ok) throw new Error('No candle feed'); return r.json(); }),
       fetch(`${API}/api/market/order-blocks/${encodeURIComponent(stock.symbol)}/?interval=${interval}`).then(r => { if (!r.ok) throw new Error('No zone feed'); return r.json(); }),
       fetch(`${API}/api/market/structure/${encodeURIComponent(stock.symbol)}/?interval=${interval}`).then(r => { if (!r.ok) throw new Error('No structure feed'); return r.json(); }),
@@ -34,7 +34,9 @@ export default function PriceChart({ stock }) {
         setChartSource(['upstox', 'twelvedata'].includes(candleResult.value.source) ? 'provider' : 'sample');
       } else { setCandles(fallbackCandles); setChartSource('sample'); }
     });
-    return () => { alive = false; };
+    refresh();
+    const timer = setInterval(refresh, 60000);
+    return () => { alive = false; clearInterval(timer); };
   }, [stock.symbol, range, fallbackCandles, API]);
   const w = 760, h = 280, left = 12, right = 58, top = 14, bottom = 25;
   const levelValues = [
