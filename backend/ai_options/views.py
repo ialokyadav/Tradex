@@ -225,6 +225,66 @@ class StrategyPayoffView(APIView):
             return Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
 
 
+class StrategyCompareView(APIView):
+    """Compare multiple same-expiry option-only strategies across shared expiry spots."""
+    permission_classes = [AllowAny]
+    authentication_classes = []
+
+    def post(self, request):
+        strategies = request.data.get('strategies')
+        spots = request.data.get('expiry_spots')
+        schedule = request.data.get('schedule')
+        if not isinstance(strategies, list) or not 2 <= len(strategies) <= 8:
+            return Response({'detail': 'Provide between two and eight strategies to compare.'}, status=status.HTTP_400_BAD_REQUEST)
+        if not isinstance(spots, list) or not 3 <= len(spots) <= 101:
+            return Response({'detail': 'Provide between three and 101 expiry_spots.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            normalized_spots = [float(value) for value in spots]
+            if any(not math.isfinite(value) or value <= 0 for value in normalized_spots):
+                raise ValueError('Expiry spot scenarios must be finite positive numbers.')
+            normalized_spots = sorted(set(normalized_spots))
+            if len(normalized_spots) < 3:
+                raise ValueError('Provide at least three distinct expiry spot scenarios.')
+
+            results = []
+            for index, strategy in enumerate(strategies):
+                if not isinstance(strategy, dict):
+                    raise ValueError('Each strategy must be an object with name and legs.')
+                name = str(strategy.get('name') or f'Strategy {index + 1}')[:80]
+                legs = strategy.get('legs')
+                gross = [
+                    {'spot': spot, 'pnl': strategy_payoff(legs, spot)}
+                    for spot in normalized_spots
+                ]
+                risk = strategy_risk_profile(legs)
+                charge_result = calculate_option_charges(legs, schedule) if isinstance(schedule, dict) else None
+                results.append({
+                    'name': name,
+                    'leg_count': len(legs),
+                    'gross_scenarios': gross,
+                    'risk_profile': risk,
+                    'charges': charge_result,
+                    'net_scenarios': [
+                        {
+                            'spot': item['spot'],
+                            'pnl': round(item['pnl'] - charge_result['total_estimated_charges'], 2) if charge_result else None,
+                        }
+                        for item in gross
+                    ],
+                    'same_expiry_only': True,
+                })
+
+            return Response({
+                'expiry_spots': normalized_spots,
+                'strategies': results,
+                'method': 'Compares expiry intrinsic-value payoffs and exact piecewise-linear risk profiles using the submitted per-leg strikes, premiums and quantities.',
+                'limitations': 'Option-only, single-expiry comparison. Calendar/diagonal spreads, stock legs, live margin, fills, bid/ask spread, brokerage schedules and assignment/early-exercise effects require separate modeling. Charge estimates appear only when a user-supplied schedule is included.',
+            })
+        except (KeyError, TypeError, ValueError, OverflowError) as exc:
+            return Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
+
 class StrategyPresetView(APIView):
     permission_classes = [AllowAny]
     authentication_classes = []
