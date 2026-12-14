@@ -456,6 +456,7 @@ class YahooFinanceProvider:
         self.circuit_cooldown = max(5, int(os.getenv('YAHOO_CIRCUIT_COOLDOWN_SECONDS', '30')))
         self._failure_count = 0
         self._circuit_open_until = 0.0
+        self._circuit_probe_in_flight = False
         self._circuit_lock = threading.Lock()
 
     @staticmethod
@@ -483,14 +484,18 @@ class YahooFinanceProvider:
 
     def _history(self, ticker_symbol, period='5d', interval='1d'):
         with self._circuit_lock:
-            remaining = self._circuit_open_until - time.monotonic()
+            now = time.monotonic()
+            remaining = self._circuit_open_until - now
             if remaining > 0:
                 raise MarketDataError(
                     f'Yahoo Finance circuit is open after repeated failures; retry in {max(1, int(remaining))} seconds.'
                 )
             if self._circuit_open_until:
-                # Half-open: allow one request after cooldown; concurrent callers
-                # remain serialized by the lock only for state transitions.
+                # After cooldown, permit one half-open probe only. Other callers
+                # fail fast until that probe either recovers or reopens the circuit.
+                if self._circuit_probe_in_flight:
+                    raise MarketDataError('Yahoo Finance circuit is half-open; a recovery probe is already running.')
+                self._circuit_probe_in_flight = True
                 self._circuit_open_until = 0.0
 
         last_error = None
@@ -509,6 +514,7 @@ class YahooFinanceProvider:
                 with self._circuit_lock:
                     self._failure_count = 0
                     self._circuit_open_until = 0.0
+                    self._circuit_probe_in_flight = False
                 return ticker, frame
             except MarketDataError as exc:
                 last_error = exc
@@ -523,6 +529,7 @@ class YahooFinanceProvider:
 
         with self._circuit_lock:
             self._failure_count += 1
+            self._circuit_probe_in_flight = False
             if self._failure_count >= self.circuit_threshold:
                 self._circuit_open_until = time.monotonic() + self.circuit_cooldown
 
