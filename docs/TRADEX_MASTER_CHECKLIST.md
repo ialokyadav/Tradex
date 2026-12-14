@@ -1,6 +1,6 @@
 # TradeX Master Feature Checklist
 
-Status is based on code on `feat/complete-options-terminal`. A checked item means an implementation exists in the repository; it does not mean live broker credentials, data entitlements, external services or a production deployment have been independently verified.
+Status is based on code on `feat/complete-options-terminal`. TradeX is designed as enterprise-grade private software for one owner, running locally. A checked item means an implementation exists; it does not mean live broker credentials, data entitlements or optional external services have been independently verified.
 
 Legend:
 - [x] Implemented in the current branch.
@@ -18,8 +18,8 @@ Legend:
 - [~] Show request latency, last-success timestamps and stale-data warnings consistently across all workspaces.
 - [~] Yahoo Finance now has bounded retries, explicit unavailable errors and a process-local circuit breaker with a single half-open recovery probe; provider-wide request budgets and distributed circuit state remain pending.
 - [x] Add environment-driven PostgreSQL DATABASE_URL and Redis cache configuration; SQLite and LocMem remain local defaults.
-- [~] Managed secrets, production host/reverse-proxy configuration, external database provisioning and deployment runbooks remain operator-managed.
-- [~] Structured JSON request logs include request ID, method, path, status and duration without query strings or request bodies; database/cache readiness endpoint is implemented. Durable audit logs, metrics, distributed tracing and a full operational dashboard remain pending.
+- [x] Local configuration uses environment variables for secrets; local SQLite/LocMem defaults are supported. PostgreSQL/Redis remain optional upgrades, not requirements for personal use.
+- [~] Structured JSON request logs include request ID, method, path, status and duration without query strings or request bodies; database/cache readiness endpoint is implemented. A useful local activity/audit history and UI diagnostics remain potential improvements; distributed tracing and multi-host observability are intentionally out of scope.
 
 ## 2. Market overview and market breadth
 - [x] Provider-backed index and equity quotes, historical OHLCV candles, sector averages and watchlist.
@@ -66,7 +66,7 @@ Legend:
 - [x] Add structured entry/invalidation/support/resistance/target/note price annotations to each review and render them as horizontal levels on the matching symbol chart for the signed-in owner.
 - [x] Add private owner-scoped SMC screenshot evidence: PNG/JPEG/WebP validation, 5 MB size and image-dimension limits, up to five attachments per review, authenticated download/delete and file cleanup on review deletion.
 - [x] Add authenticated inline screenshot previews using temporary browser object URLs (no public media URL or unauthenticated image path).
-- [~] Production object storage/private persistent `MEDIA_ROOT`, backups, retention policy and screenshot OCR/annotation assistance remain pending; follow-through is candle-close context, not fill-level execution or realized P&L.
+- [x] Private screenshot evidence is stored under local `MEDIA_ROOT` and served only through authenticated owner-scoped endpoints. Local backup/restore guidance and configurable retention remain useful personal-data safeguards; screenshot OCR/annotation assistance is optional.
 - [~] Live NIFTY CE/PE scanner API and Options Terminal workspace support momentum, high-activity, OI build-up, IV, near-ATM, high/low-IV, OI-unwinding and volume/OI-surge screens; authenticated saved configurations and configurable ranking weights/thresholds are implemented. Scanner browser E2E coverage remains pending.
 
 ## 5. NIFTY options terminal
@@ -146,11 +146,11 @@ Legend:
 - [x] DRF anonymous and authenticated request throttling is configured.
 - [~] Frontend token storage and auth lifecycle need end-to-end security review and stronger browser storage/session protections.
 - [x] Enable secure session/CSRF cookies, same-site defaults, clickjacking/content-type/referrer headers and HTTPS/HSTS production defaults (operator must verify TLS/HSTS settings).
-- [~] Token expiry/rotation, browser storage migration, deployment-specific CSRF/CORS allowlists and production rate-limit tuning remain pending.
+- [~] Review local token expiry/rotation, browser storage and localhost-only CSRF/CORS settings; avoid exposing the development server to public networks.
 - [~] Add user-ownership tests for saved options scanner configurations, journal reviews and paper-signal linking alongside existing SMC/options flows; a complete permission matrix and security regression suite for every user-owned endpoint remain pending.
-- [~] Dependency, secret and Python static-analysis CI scans (pip-audit, npm audit, Gitleaks and Bandit) are implemented and passed on commit `8922006`; container-image scanning and remediation/triage policy remain pending.
-- [ ] Complete data licensing / broker entitlement review for every deployment and distribution model.
-- [ ] Add deployment backups, migrations policy, error reporting and disaster recovery.
+- [x] Dependency, secret and Python static-analysis CI scans (pip-audit, npm audit, Gitleaks and Bandit) are implemented and pass on the latest validated PR head.
+- [~] Confirm the user's personal Upstox API permissions, static-IP requirements, market-data entitlements and applicable data-use terms.
+- [~] Document a simple local backup/restore routine for the SQLite database, `.env` secrets and private media; validate migrations before upgrades.
 - [ ] Complete accessibility, keyboard navigation, responsive behavior and browser compatibility review.
 
 ## 10. Testing and release readiness
@@ -161,12 +161,12 @@ Legend:
 - [x] Add API and evaluator tests for paper-signal capture, user scoping, abstention behavior, new-candle gating and outcome labels.
 - [x] Add SMC review-journal API tests for provider snapshot capture, user scoping, manual outcome updates, and bullish/bearish/neutral candle follow-through.
 - [x] Deterministic tests cover provider behavior, SMC analytics, options analytics/risk, journal/alerts, market internals calculations and Upstox retry policy.
-- [~] Backend/frontend CI and security workflows are being rerun after advanced scanner, Yahoo resilience, structured logging, readiness, journal attribution, broker margin, portfolio sync and broker-account access controls; latest-head results must pass before merge.
+- [x] Latest-head backend/frontend CI and security workflows pass, including the private journal screenshot evidence changes.
 - [ ] Add frontend component/integration tests and browser-based end-to-end workflows.
 - [ ] Add opt-in live Upstox smoke tests that never store credentials in CI.
 - [ ] Add load, timeout, retry, concurrency, reconnect and stale-data tests.
 - [ ] Complete manual QA for Upstox and Yahoo modes, including market-hours and closed-market behavior.
-- [ ] Complete security, licensing, performance and production deployment review.
+- [ ] Complete local security review, personal Upstox entitlement verification and performance testing on the target MacBook.
 
 ## Next implementation priorities
 
@@ -175,8 +175,8 @@ Legend:
 3. Add portfolio weights, actual holdings integration and cross-asset risk aggregation; complete remaining supported option strategy work.
 4. SMC screenshot evidence, chart annotations and automated post-event review outcomes; extend execution realism only when historical quote data is available.
 5. Expand paper-signal review into option-premium outcome attribution; add model registry and drift monitoring.
-6. Notification channels, production infrastructure and end-to-end security/test coverage.
+6. Local notifications, local backup/restore, security review and focused end-to-end workflows.
 
 ## Current release boundary
 
-This branch is a substantial implementation foundation, not a production certification. Data completeness depends on provider entitlements and tracked symbols. Options history is collected prospectively from successful Upstox chain reads; Yahoo Finance is not used as an options-chain substitute. Premium forecasts use the next retained snapshot horizon. Paper-signal outcomes score subsequent NIFTY underlying direction only and are not option-premium returns or realized P&L. The AI is recommendation-only and no order is sent to a broker.
+This branch is a substantial enterprise-grade private trading workstation foundation, not a broker-certified execution system. Data completeness depends on provider entitlements and tracked symbols. Options history is collected prospectively from successful Upstox chain reads; Yahoo Finance is not used as an options-chain substitute. Premium forecasts use the next retained snapshot horizon. Paper-signal outcomes score subsequent NIFTY underlying direction only and are not option-premium returns or realized P&L. The AI is recommendation-only and no order is sent to a broker.
