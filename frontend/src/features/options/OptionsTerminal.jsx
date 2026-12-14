@@ -3,6 +3,17 @@ import React, { useEffect, useMemo, useState } from 'react';
 const API = import.meta.env.VITE_API_BASE || '';
 const fmt = value => value == null ? '—' : Number(value).toLocaleString('en-IN', { maximumFractionDigits: 2 });
 const money = value => value == null ? '—' : '₹' + fmt(value);
+const premiumAttributionLabel = item => {
+  const explanation = item && item.explainability;
+  if (!explanation || !explanation.available) return explanation?.reason || 'Not available';
+  return (explanation.feature_attributions || [])
+    .slice(0, 3)
+    .map(feature => {
+      const sign = feature.contribution >= 0 ? '+' : '';
+      return feature.feature + ' ' + sign + fmt(feature.contribution);
+    })
+    .join(' · ');
+};
 
 export default function OptionsTerminal({ provider = 'upstox' }) {
   const [chain, setChain] = useState(null);
@@ -981,12 +992,56 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
         </div>}
       </div>}
       {premiumForecast && <div className="ai-recommendation">
-        <div className="ai-recommendation-head"><span>NEXT OBSERVATION PREMIUM FORECAST</span><b>{premiumForecast.status}</b></div>
+        <div className="ai-recommendation-head">
+          <span>NEXT OBSERVATION PREMIUM FORECAST</span>
+          <b>{premiumForecast.status}</b>
+        </div>
         <p>{premiumForecast.detail || premiumForecast.disclaimer}</p>
-        {premiumForecast.holdout_metrics && <p>Holdout MAE: {fmt(premiumForecast.holdout_metrics.mae_return*100)}% · Directional hit rate: {fmt(premiumForecast.holdout_metrics.directional_accuracy_percent)}%</p>}
-        {premiumForecast.forecasts?.length ? <div className="options-table-wrap"><table className="options-table"><thead><tr><th>CONTRACT</th><th>CURRENT PREMIUM</th><th>FORECAST PREMIUM</th><th>FORECAST RETURN</th><th>HORIZON</th><th>TOP SHAP ATTRIBUTIONS</th></tr></thead><tbody>{premiumForecast.forecasts.map(item=><tr key={item.instrument_key}><td>{fmt(item.strike)} {item.option_type}</td><td>{money(item.current_premium)}</td><td>{money(item.predicted_next_observation_premium)}</td><td className={item.predicted_next_observation_return_percent>=0?'positive':'negative'}>{fmt(item.predicted_next_observation_return_percent)}%</td><td>{item.horizon}</td><td>{(item.explainability && item.explainability.available) ? item.explainability.feature_attributions.slice(0,3).map(feature => feature.feature + ' ' + (feature.contribution >= 0 ? '+' : '') + fmt(feature.contribution)).join(' · ') : ((item.explainability && item.explainability.reason) || 'Not available')}</td></tr>)}</tbody></table></div><p className="options-footnote">SHAP values are local model-output attributions, not causal explanations or probabilities. Only the top ten ranked forecasts are explained to bound response time.</p> : <div className="options-empty">No forecasts are available. Train the model once the archive meets its minimum history requirements.</div>}
+        {premiumForecast.holdout_metrics && <p>
+          Holdout MAE: {fmt(premiumForecast.holdout_metrics.mae_return * 100)}%
+          {' · '}Directional hit rate: {fmt(premiumForecast.holdout_metrics.directional_accuracy_percent)}%
+        </p>}
+        {premiumForecast.forecasts && premiumForecast.forecasts.length > 0 ? (
+          <>
+            <div className="options-table-wrap">
+              <table className="options-table">
+                <thead>
+                  <tr>
+                    <th>CONTRACT</th>
+                    <th>CURRENT PREMIUM</th>
+                    <th>FORECAST PREMIUM</th>
+                    <th>FORECAST RETURN</th>
+                    <th>HORIZON</th>
+                    <th>TOP SHAP ATTRIBUTIONS</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {premiumForecast.forecasts.map(item => (
+                    <tr key={item.instrument_key}>
+                      <td>{fmt(item.strike)} {item.option_type}</td>
+                      <td>{money(item.current_premium)}</td>
+                      <td>{money(item.predicted_next_observation_premium)}</td>
+                      <td className={Number(item.predicted_next_observation_return_percent) >= 0 ? 'positive' : 'negative'}>
+                        {fmt(item.predicted_next_observation_return_percent)}%
+                      </td>
+                      <td>{item.horizon}</td>
+                      <td>{premiumAttributionLabel(item)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <p className="options-footnote">
+              SHAP values are local model-output attributions, not causal explanations or probabilities.
+              Only the top ten ranked forecasts are explained to bound response time.
+            </p>
+          </>
+        ) : (
+          <div className="options-empty">
+            No forecasts are available. Train the model once the archive meets its minimum history requirements.
+          </div>
+        )}
       </div>}
-
       {recommendation && <> 
       <div className="ai-recommendation"><div className="ai-recommendation-head"><span>MODEL OUTPUT</span><b className={recommendation.signal === 'CE' ? 'positive' : recommendation.signal === 'PE' ? 'negative' : ''}>{recommendation.signal}</b><small>{recommendation.status}</small></div><p>{recommendation.reason}</p>{recommendation.option && <div className="options-kpis"><div><small>CONTRACT</small><b>{recommendation.option.strike} {recommendation.option.type}</b></div><div><small>ENTRY</small><b>{money(recommendation.entry)}</b></div><div><small>STOP LOSS</small><b>{money(recommendation.stop_loss)}</b></div>{recommendation.targets.map((target,index)=><div key={target}><small>TARGET {index+1}</small><b>{money(target)}</b></div>)}</div>}
         {recommendation.option && <div className="options-kpis">
