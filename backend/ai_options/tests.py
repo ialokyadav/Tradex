@@ -2504,3 +2504,95 @@ class BrokerPortfolioHoldingsRiskAPITests(TestCase):
         self.client.force_authenticate(user=None)
         response = self.client.get('/api/options/portfolio/broker/holdings-risk/')
         self.assertEqual(response.status_code, 401)
+
+
+
+class BrokerPortfolioAggregateRiskAPITests(TestCase):
+    def setUp(self):
+        from django.utils import timezone
+        self.user = get_user_model().objects.create_user(username='aggregate-risk', password='test-password-123', is_staff=True)
+        self.client = APIClient()
+        self.client.force_authenticate(user=self.user)
+        self.quote_time = timezone.now().isoformat()
+
+    @patch('ai_options.views.get_provider')
+    def test_combines_sector_equity_and_non_nifty_option_delta_exposure(self, get_provider_mock):
+        provider = get_provider_mock.return_value
+        provider.name = 'upstox'
+        provider.portfolio_snapshot.return_value = {
+            'source': 'upstox',
+            'captured_at': self.quote_time,
+            'holdings': [
+                {'instrument_token': 'NSE_EQ|INFY', 'trading_symbol': 'INFY', 'quantity': 10, 'last_price': 1500},
+            ],
+            'positions': [
+                {'instrument_token': 'NSE_FO|OPTION1', 'trading_symbol': 'RELIANCE 3000 CE', 'quantity': 50},
+            ],
+        }
+        provider.option_contracts_for_keys.return_value = {
+            'NSE_FO|OPTION1': {
+                'instrument_key': 'NSE_FO|OPTION1',
+                'trading_symbol': 'RELIANCE 3000 CE',
+                'segment': 'NSE_FO',
+                'instrument_type': 'CE',
+                'underlying_key': 'NSE_EQ|RELIANCE',
+                'underlying_symbol': 'RELIANCE',
+                'underlying_type': 'EQUITY',
+                'expiry': '2027-01-28',
+                'strike_price': 3000,
+            },
+        }
+        provider.option_greeks.return_value = {
+            'NSE_FO|OPTION1': {'instrument_token': 'NSE_FO|OPTION1', 'delta': 0.5, 'gamma': 0.001, 'theta': -3, 'vega': 4, 'iv': 0.25},
+        }
+        provider.full_market_quotes.return_value = {
+            'NSE_FO:OPTION1': {'instrument_token': 'NSE_FO|OPTION1', 'timestamp': self.quote_time, 'last_price': 200},
+            'NSE_EQ:RELIANCE': {'instrument_token': 'NSE_EQ|RELIANCE', 'timestamp': self.quote_time, 'last_price': 1000},
+        }
+
+        response = self.client.get('/api/options/portfolio/broker/aggregate-risk/')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['equity']['sector_breakdown'][0]['sector'], 'IT')
+        self.assertEqual(response.data['equity']['summary']['gross_market_value'], 15000)
+        self.assertEqual(response.data['derivatives']['summary']['delta_notional'], 25000)
+        self.assertEqual(response.data['combined']['summary']['combined_gross_delta_adjusted_exposure'], 40000)
+        self.assertEqual(response.data['derivatives']['positions'][0]['greeks_source'], 'UPSTOX_V3_OPTION_GREEK')
+        provider.option_greeks.assert_called_once_with(['NSE_FO|OPTION1'])
+
+    @patch('ai_options.views.get_provider')
+    def test_stale_option_or_underlying_quote_is_excluded(self, get_provider_mock):
+        provider = get_provider_mock.return_value
+        provider.name = 'upstox'
+        provider.portfolio_snapshot.return_value = {
+            'positions': [{'instrument_token': 'NSE_FO|OPTION1', 'trading_symbol': 'RELIANCE CE', 'quantity': 50}],
+            'holdings': [],
+        }
+        provider.option_contracts_for_keys.return_value = {
+            'NSE_FO|OPTION1': {
+                'instrument_key': 'NSE_FO|OPTION1', 'segment': 'NSE_FO', 'instrument_type': 'CE',
+                'underlying_key': 'NSE_EQ|RELIANCE', 'underlying_symbol': 'RELIANCE',
+                'underlying_type': 'EQUITY', 'expiry': '2027-01-28',
+            },
+        }
+        provider.option_greeks.return_value = {
+            'NSE_FO|OPTION1': {'delta': 0.5, 'gamma': 0.001, 'theta': -3, 'vega': 4, 'iv': 0.25},
+        }
+        provider.full_market_quotes.return_value = {
+            'NSE_FO:OPTION1': {'instrument_token': 'NSE_FO|OPTION1', 'timestamp': '2020-01-01T00:00:00+00:00', 'last_price': 200},
+            'NSE_EQ:RELIANCE': {'instrument_token': 'NSE_EQ|RELIANCE', 'timestamp': self.quote_time, 'last_price': 1000},
+        }
+        response = self.client.get('/api/options/portfolio/broker/aggregate-risk/')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['derivatives']['positions'], [])
+        self.assertEqual(response.data['derivatives']['skipped_positions'][0]['reason'], 'Derivative quote is stale or has no verifiable exchange timestamp.')
+
+    def test_requires_authentication(self):
+        self.client.force_authenticate(user=None)
+        response = self.client.get('/api/options/portfolio/broker/aggregate-risk/')
+        self.assertEqual(response.status_code, 401)
+
+    @patch('ai_options.views.get_provider')
+    def test_yahoo_is_not_a_broker_portfolio_fallback(self, get_provider_mock):
+        response = self.client.get('/api/options/portfolio/broker/aggregate-risk/?provider=yahoo')
+        self.assertEqual(response.status_code, 400)
+        get_provider_mock.assert_not_called()
