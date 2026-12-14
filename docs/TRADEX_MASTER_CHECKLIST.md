@@ -85,7 +85,7 @@ Legend:
 - [x] Strike-window selection and CSV export for displayed chain rows.
 - [x] Side-by-side expiry payoff/risk comparison API and UI for current strategy versus a selected preset, including unlimited-risk and breakeven reporting.
 - [~] Complete strategy catalogue still needs covered calls/protective puts (equity legs) and calendar/diagonal spreads (multi-expiry time-value repricing); those are intentionally excluded from the single-expiry option-only calculator.
-- [~] Official broker margin, liquidation and auto-updated statutory/broker charge schedules are not available in this branch.
+- [~] Official broker margin estimate is available through Upstox; liquidation estimates and auto-updated statutory/broker charge schedules remain unavailable.
 - [~] Live chain timestamp and actual Upstox entitlement behavior must be checked with the user's connected account.
 
 ## 6. AI and ML intelligence
@@ -122,7 +122,7 @@ Legend:
 - [x] Add authenticated, user-scoped named risk presets with validation, duplicate-name protection, edit/delete and explicit apply to the active risk policy.
 - [x] Add authenticated named per-strategy risk budgets (risk percentage cap, max daily realized loss, max open journal trades, enable/disable, edit/delete) and enforce them in the risk calculator.
 - [x] Link each manual options journal trade to a validated strategy preset ID separately from free-text setup notes so per-strategy budgets can match entries; legacy exact setup-ID labels remain supported.
-- [ ] Add broker margin estimates only if an official supported source is available.
+- [~] Official Upstox NIFTY basket margin estimate API and UI are implemented using the broker's read-only `/v2/charges/margin` endpoint with contract-master validation, lot/freeze checks and no order placement; live account permission and response validation remain pending.
 
 ## 8. Alerts, journal and portfolio
 - [x] Authenticated user-scoped Smart Alerts for underlying price, option premium, PCR, OI and IV.
@@ -158,7 +158,7 @@ Legend:
 - [x] Add API and evaluator tests for paper-signal capture, user scoping, abstention behavior, new-candle gating and outcome labels.
 - [x] Add SMC review-journal API tests for provider snapshot capture, user scoping, manual outcome updates, and bullish/bearish/neutral candle follow-through.
 - [x] Deterministic tests cover provider behavior, SMC analytics, options analytics/risk, journal/alerts, market internals calculations and Upstox retry policy.
-- [~] Backend/frontend CI and security workflows are being rerun after advanced scanner, Yahoo resilience, structured logging, readiness and journal review changes; latest-head results must pass before merge.
+- [~] Backend/frontend CI and security workflows are being rerun after advanced scanner, Yahoo resilience, structured logging, readiness, journal attribution and broker margin changes; latest-head results must pass before merge.
 - [ ] Add frontend component/integration tests and browser-based end-to-end workflows.
 - [ ] Add opt-in live Upstox smoke tests that never store credentials in CI.
 - [ ] Add load, timeout, retry, concurrency, reconnect and stale-data tests.
