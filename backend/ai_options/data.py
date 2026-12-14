@@ -127,3 +127,68 @@ def get_option_chain(provider_name='upstox', expiry=None):
             'Confirm exchange entitlements and quote freshness before acting.'
         ),
     }
+
+
+def get_option_contracts(provider_name='upstox', expiry=None):
+    """Fetch the live NIFTY option contract master from the selected supported broker."""
+    provider = get_provider(provider_name)
+    if provider.name != 'upstox':
+        raise MarketDataError(
+            'Yahoo Finance does not expose the supported Upstox NIFTY option contract master.'
+        )
+    instrument_key = provider._instruments().get('NIFTY 50') or NIFTY_INSTRUMENT_KEY
+    params = {'instrument_key': instrument_key}
+    if expiry:
+        params['expiry_date'] = expiry
+    rows = provider._request(f'{provider.base_url}/v2/option/contract', params)
+    if not isinstance(rows, list) or not rows:
+        raise MarketDataError('Upstox returned no NIFTY option contracts for the requested expiry.')
+    contracts = []
+    rejected = 0
+    for row in rows:
+        try:
+            contract = {
+                'name': row.get('name'),
+                'exchange': row.get('exchange'),
+                'segment': row.get('segment'),
+                'expiry': str(row.get('expiry') or ''),
+                'instrument_key': str(row.get('instrument_key') or ''),
+                'exchange_token': str(row.get('exchange_token') or ''),
+                'trading_symbol': str(row.get('trading_symbol') or ''),
+                'instrument_type': str(row.get('instrument_type') or '').upper(),
+                'underlying_key': str(row.get('underlying_key') or instrument_key),
+                'underlying_symbol': str(row.get('underlying_symbol') or 'NIFTY'),
+                'strike_price': float(row.get('strike_price')),
+                'lot_size': int(row.get('lot_size')),
+                'tick_size': float(row.get('tick_size')),
+                'freeze_quantity': int(float(row.get('freeze_quantity') or 0)),
+                'minimum_lot': int(row.get('minimum_lot') or row.get('lot_size')),
+                'weekly': bool(row.get('weekly', False)),
+            }
+            if (
+                contract['instrument_type'] not in ('CE', 'PE')
+                or not contract['instrument_key']
+                or not contract['expiry']
+                or contract['strike_price'] <= 0
+                or contract['lot_size'] <= 0
+                or contract['tick_size'] <= 0
+                or contract['minimum_lot'] <= 0
+            ):
+                raise ValueError('invalid option contract')
+            contracts.append(contract)
+        except (TypeError, ValueError, OverflowError):
+            rejected += 1
+    contracts.sort(key=lambda item: (item['strike_price'], item['instrument_type']))
+    if not contracts:
+        raise MarketDataError('Upstox option-contract response contained no valid CE/PE NIFTY contracts.')
+    return {
+        'underlying': 'NIFTY',
+        'source': 'upstox',
+        'status': 'BROKER_CONTRACT_MASTER',
+        'expiry_filter': expiry,
+        'retrieved_at': datetime.now(timezone.utc).isoformat(),
+        'count': len(contracts),
+        'rejected_rows': rejected,
+        'contracts': contracts,
+        'disclaimer': 'Contract specifications are returned by the selected Upstox contract endpoint. Refresh them before using lot/tick/freeze constraints; do not assume a value remains valid after expiry or exchange updates.',
+    }
