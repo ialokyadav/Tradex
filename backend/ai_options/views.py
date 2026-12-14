@@ -28,7 +28,7 @@ from .premium_ml import forecast_chain_premiums, train_premium_forecaster
 from .risk import calculate_position_risk
 from .signals import build_recommendation
 from .paper import evaluate_paper_signal
-from .portfolio import build_correlation_matrix, daily_returns
+from .portfolio import build_correlation_matrix, daily_returns, weighted_portfolio_metrics
 
 
 class OptionsChainView(APIView):
@@ -1076,6 +1076,17 @@ class PortfolioCorrelationView(APIView):
 
         matrix_result = build_correlation_matrix(return_series, min_observations=20)
         insufficient_pairs = sum(1 for pair in matrix_result['pairs'] if pair['correlation'] is None)
+        weighted_risk = None
+        if 'weights' in request.data:
+            try:
+                weighted_risk = weighted_portfolio_metrics(
+                    return_series,
+                    request.data.get('weights'),
+                    min_observations=20,
+                )
+            except ValueError as exc:
+                return Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
         return Response({
             'status': 'PARTIAL' if any(item['status'] != 'AVAILABLE' for item in coverage) or insufficient_pairs else 'AVAILABLE',
             'provider': provider_name,
@@ -1083,10 +1094,12 @@ class PortfolioCorrelationView(APIView):
             'coverage': coverage,
             **matrix_result,
             'insufficient_pairs': insufficient_pairs,
+            'weighted_portfolio': weighted_risk,
             'scope_note': (
                 'Correlation is historical diversification context, not a forecast or a guarantee that assets will remain correlated. '
                 'Only provider-returned daily closes are used; pairs need at least 20 aligned daily returns. '
-                'This endpoint does not read broker holdings or infer portfolio weights.'
+                'Optional weighted risk uses signed user-entered weights and only complete dates shared by every weighted symbol. '
+                'The endpoint does not read broker holdings or infer portfolio weights.'
             ),
         })
 
