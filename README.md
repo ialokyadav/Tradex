@@ -185,7 +185,7 @@ pip install -r requirements-ml.txt
 python manage.py runserver 127.0.0.1:8000
 ```
 
-Open **Options Terminal → AI Assistant → Train / refresh XGBoost model** after the provider is configured. Training uses a chronological 70/10/20 train/validation/untouched-holdout split with no shuffle and reports holdout accuracy, balanced accuracy and log loss. Features use historical OHLCV; the label is a two-bar underlying direction class. The reported class scores are **not calibrated probabilities** and are not option-premium return forecasts. SHAP explanations are emitted when SHAP is installed.
+Open **Options Terminal → AI Assistant → Train / refresh XGBoost model** after the provider is configured. Training uses a chronological 70/10/20 train/validation/untouched-holdout split with no shuffle and a two-sample purge at each boundary to prevent the two-bar forward label crossing partitions; it reports holdout accuracy, balanced accuracy and log loss. Features use historical OHLCV; the label is a two-bar underlying direction class. The reported class scores are **not calibrated probabilities** and are not option-premium return forecasts. SHAP explanations are emitted when SHAP is installed.
 
 ### Data and safety boundaries
 
