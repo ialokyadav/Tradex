@@ -946,3 +946,70 @@ class UpstoxPortfolioSnapshotAdapterTests(SimpleTestCase):
         self.assertEqual(provider._request.call_count, 2)
         self.assertEqual(provider._request.call_args_list[0].args[0], 'https://api.upstox.com/v2/portfolio/short-term-positions')
         self.assertEqual(provider._request.call_args_list[1].args[0], 'https://api.upstox.com/v2/portfolio/long-term-holdings')
+
+
+
+class UpstoxFODerivativesAdapterTests(SimpleTestCase):
+    def setUp(self):
+        cache.clear()
+
+    def tearDown(self):
+        cache.clear()
+
+    def test_option_contract_master_filters_supported_equity_and_index_derivatives(self):
+        import gzip
+        import json
+        provider = UpstoxMarketDataProvider()
+        provider.access_token = 'test-token'
+        rows = [
+            {
+                'segment': 'NSE_FO', 'instrument_type': 'CE', 'instrument_key': 'NSE_FO|OPT1',
+                'underlying_type': 'EQUITY', 'underlying_key': 'NSE_EQ|RELIANCE',
+                'underlying_symbol': 'RELIANCE', 'trading_symbol': 'RELIANCE 3000 CE',
+                'expiry': '2027-01-28', 'strike_price': 3000, 'lot_size': 250,
+            },
+            {
+                'segment': 'NSE_FO', 'instrument_type': 'FUT', 'instrument_key': 'NSE_FO|FUT1',
+                'underlying_type': 'INDEX', 'underlying_key': 'NSE_INDEX|Nifty Bank',
+                'underlying_symbol': 'BANKNIFTY', 'trading_symbol': 'BANKNIFTY FUT',
+                'expiry': '2027-01-28',
+            },
+            {
+                'segment': 'MCX_FO', 'instrument_type': 'FUT', 'instrument_key': 'MCX_FO|GOLD',
+                'underlying_type': 'COM', 'underlying_key': 'MCX_COM|GOLD',
+                'underlying_symbol': 'GOLD', 'expiry': '2027-01-28',
+            },
+        ]
+        response = Mock()
+        response.content = gzip.compress(json.dumps(rows).encode())
+        response.raise_for_status = Mock()
+        provider.session.get = Mock(return_value=response)
+
+        result = provider.option_contracts_for_keys(['NSE_FO|OPT1', 'NSE_FO|FUT1', 'MCX_FO|GOLD'])
+
+        self.assertEqual(set(result), {'NSE_FO|OPT1', 'NSE_FO|FUT1'})
+        self.assertEqual(result['NSE_FO|OPT1']['expiry'], '2027-01-28')
+        provider.session.get.assert_called_once()
+
+    def test_option_greeks_are_requested_in_batches_of_fifty(self):
+        provider = UpstoxMarketDataProvider()
+        provider.access_token = 'test-token'
+        keys = [f'NSE_FO|{index}' for index in range(51)]
+        provider._request = Mock(side_effect=[
+            {f'NSE_FO:{index}': {'instrument_token': f'NSE_FO|{index}', 'delta': 0.5} for index in range(50)},
+            {'NSE_FO:50': {'instrument_token': 'NSE_FO|50', 'delta': 0.25}},
+        ])
+
+        result = provider.option_greeks(keys)
+
+        self.assertEqual(len(result), 51)
+        self.assertEqual(provider._request.call_count, 2)
+        self.assertEqual(provider._request.call_args_list[0].args[0], 'https://api.upstox.com/v3/market-quote/option-greek')
+        self.assertEqual(len(provider._request.call_args_list[0].args[1]['instrument_key'].split(',')), 50)
+        self.assertEqual(len(provider._request.call_args_list[1].args[1]['instrument_key'].split(',')), 1)
+
+    def test_option_greeks_enforces_safety_limit(self):
+        provider = UpstoxMarketDataProvider()
+        provider.access_token = 'test-token'
+        with self.assertRaisesMessage(MarketDataError, '500-contract safety limit'):
+            provider.option_greeks([f'NSE_FO|{index}' for index in range(501)])
