@@ -229,3 +229,28 @@ class RiskPreset(models.Model):
         indexes = [
             models.Index(fields=['user', 'name'], name='risk_preset_user_name_idx'),
         ]
+
+
+class StrategyRiskBudget(models.Model):
+    """User-owned risk limits for one named options strategy."""
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name='tradex_strategy_risk_budgets',
+    )
+    strategy_id = models.CharField(max_length=48)
+    risk_percent = models.DecimalField(max_digits=5, decimal_places=2, default=1.0)
+    max_daily_loss = models.DecimalField(max_digits=16, decimal_places=2, null=True, blank=True)
+    max_open_trades = models.PositiveSmallIntegerField(null=True, blank=True)
+    enabled = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['strategy_id']
+        constraints = [
+            models.UniqueConstraint(fields=['user', 'strategy_id'], name='uniq_user_strategy_risk_budget'),
+        ]
+        indexes = [
+            models.Index(fields=['user', 'strategy_id'], name='strategy_budget_user_idx'),
+        ]
