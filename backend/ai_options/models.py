@@ -21,6 +21,7 @@ class SmartAlert(models.Model):
     option_type = models.CharField(max_length=2,choices=[('CE','Call'),('PE','Put')],blank=True)
     strike = models.DecimalField(max_digits=12,decimal_places=2,null=True,blank=True)
     instrument_key = models.CharField(max_length=120,blank=True)
+    email_on_trigger = models.BooleanField(default=False)
     is_active = models.BooleanField(default=True)
     last_value = models.DecimalField(max_digits=18,decimal_places=6,null=True,blank=True)
     triggered_at = models.DateTimeField(null=True,blank=True)
@@ -70,6 +71,10 @@ class SmartAlertEvent(models.Model):
     value = models.DecimalField(max_digits=18, decimal_places=6)
     threshold = models.DecimalField(max_digits=18, decimal_places=6)
     payload = models.JSONField(default=dict, blank=True)
+    email_status = models.CharField(max_length=16, default='NOT_REQUESTED')
+    email_attempts = models.PositiveSmallIntegerField(default=0)
+    email_sent_at = models.DateTimeField(null=True, blank=True)
+    email_last_error = models.CharField(max_length=500, blank=True)
     triggered_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
