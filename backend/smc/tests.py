@@ -309,3 +309,94 @@ class SessionLiquidityTests(SimpleTestCase):
         result = _session_liquidity(rows)
         self.assertEqual(result["status"], "UNAVAILABLE")
         self.assertEqual(result["previous_session_sweeps"], [])
+
+
+class CostAwareSMCBacktestTests(SimpleTestCase):
+    @staticmethod
+    def _rows():
+        return [
+            {
+                'time': index,
+                'open': 100,
+                'high': 110,
+                'low': 90,
+                'close': 100,
+                'volume': 1000,
+            }
+            for index in range(50)
+        ]
+
+    @staticmethod
+    def _analysis():
+        return {
+            'order_blocks': [{
+                'side': 'bullish',
+                'low': 100,
+                'high': 101,
+                'break_index': 20,
+                'index': 10,
+            }],
+        }
+
+    def _run(self, **overrides):
+        settings = {
+            'reward_risk': 2,
+            'max_hold': 10,
+            'spread_bps': 0,
+            'slippage_bps': 0,
+            'fee_per_unit_round_trip': 0,
+            'risk_budget': 1000,
+            'point_value': 1,
+            'quantity_step': 5,
+        }
+        settings.update(overrides)
+        with patch('smc.engine.normalize_candles', return_value=(self._rows(), 0)), \
+             patch('smc.engine.analyze_market_structure', return_value=self._analysis()):
+            return backtest_order_block_retests(self._rows(), **settings)
+
+    def test_costs_reduce_net_r_and_risk_budget_sizes_quantity_step(self):
+        free = self._run()
+        charged = self._run(
+            spread_bps=10,
+            slippage_bps=5,
+            fee_per_unit_round_trip=1,
+        )
+        self.assertEqual(charged['summary']['trades'], 1)
+        trade = charged['trades'][0]
+        self.assertEqual(trade['outcome'], 'loss')
+        self.assertEqual(trade['quantity_units'], 2000)
+        self.assertEqual(trade['quantity_units'] % 5, 0)
+        self.assertEqual(trade['gross_r_multiple'], -1)
+        self.assertLess(trade['net_r_multiple'], trade['gross_r_multiple'])
+        self.assertGreater(charged['summary']['total_estimated_costs'], 0)
+        self.assertLess(charged['summary']['total_net_pnl'], charged['summary']['total_gross_pnl'])
+        self.assertLess(charged['summary']['net_expectancy_r'], free['summary']['net_expectancy_r'])
+
+    def test_invalid_cost_and_position_sizing_assumptions_are_rejected(self):
+        with self.assertRaises(ValueError):
+            self._run(spread_bps=501)
+        with self.assertRaises(ValueError):
+            self._run(slippage_bps=-1)
+        with self.assertRaises(ValueError):
+            self._run(risk_budget=0)
+        with self.assertRaises(ValueError):
+            self._run(quantity_step=0)
+
+    def test_backtest_api_forwards_user_cost_and_risk_parameters(self):
+        client = APIClient()
+        with patch('smc.views.backtest_symbol', return_value={
+            'symbol': 'SBIN',
+            'settings': {'spread_bps_round_trip': 10, 'risk_budget': 5000},
+            'summary': {'net_expectancy_r': 0.5},
+        }) as backtest_mock:
+            response = client.get(
+                '/api/smc/backtest/SBIN/?provider=yahoo&interval=15min&spread_bps=10&slippage_bps=3&fee_per_unit_round_trip=1&risk_budget=5000&point_value=2&quantity_step=25'
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(backtest_mock.call_args.args[0], 'SBIN')
+        self.assertEqual(backtest_mock.call_args.args[6], 10)
+        self.assertEqual(backtest_mock.call_args.args[7], 3)
+        self.assertEqual(backtest_mock.call_args.args[8], 1)
+        self.assertEqual(backtest_mock.call_args.args[9], 5000)
+        self.assertEqual(backtest_mock.call_args.args[10], 2)
+        self.assertEqual(backtest_mock.call_args.args[11], 25)
