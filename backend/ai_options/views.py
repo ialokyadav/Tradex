@@ -360,6 +360,7 @@ class SmartAlertListCreateView(APIView):
             'option_type': alert.option_type,
             'strike': str(alert.strike) if alert.strike is not None else None,
             'is_active': alert.is_active,
+            'email_on_trigger': alert.email_on_trigger,
             'last_value': str(alert.last_value) if alert.last_value is not None else None,
             'triggered_at': alert.triggered_at,
         } for alert in rows])
@@ -378,6 +379,11 @@ class SmartAlertListCreateView(APIView):
                 raise InvalidOperation
         except (InvalidOperation, KeyError):
             return Response({'detail': 'A finite numeric threshold and, for contract alerts, a numeric strike are required.'}, status=status.HTTP_400_BAD_REQUEST)
+        email_on_trigger = data.get('email_on_trigger', False)
+        if not isinstance(email_on_trigger, bool):
+            return Response({'detail': 'email_on_trigger must be true or false.'}, status=status.HTTP_400_BAD_REQUEST)
+        if email_on_trigger and not str(getattr(request.user, 'email', '') or '').strip():
+            return Response({'detail': 'Add an email address to your account before enabling email alerts.'}, status=status.HTTP_400_BAD_REQUEST)
         option_type = str(data.get('option_type', '')).upper()
         if alert_type in (SmartAlert.OPTION_PREMIUM, SmartAlert.OI, SmartAlert.IV) and (strike is None or strike <= 0 or option_type not in ('CE', 'PE')):
             return Response({'detail': 'Option premium, OI and IV alerts require a positive strike and CE/PE.'}, status=status.HTTP_400_BAD_REQUEST)
@@ -393,6 +399,7 @@ class SmartAlertListCreateView(APIView):
             option_type=option_type,
             strike=strike,
             instrument_key=str(data.get('instrument_key', '')),
+            email_on_trigger=email_on_trigger,
         )
         return Response({'id': alert.id, 'is_active': alert.is_active, 'detail': 'Alert saved.'}, status=status.HTTP_201_CREATED)
 
@@ -453,6 +460,7 @@ class SmartAlertCheckView(APIView):
                         value=Decimal(str(value)),
                         threshold=alert.threshold,
                         payload={'operator': alert.operator, 'option_type': alert.option_type, 'strike': str(alert.strike) if alert.strike is not None else None},
+                        email_status='PENDING' if alert.email_on_trigger else 'NOT_REQUESTED',
                     )
                 results.append({
                     'id': alert.id,
@@ -498,6 +506,10 @@ class SmartAlertEventListView(APIView):
             'threshold': str(event.threshold),
             'payload': event.payload,
             'triggered_at': event.triggered_at,
+            'email_status': event.email_status,
+            'email_attempts': event.email_attempts,
+            'email_sent_at': event.email_sent_at,
+            'email_last_error': event.email_last_error,
         } for event in events])
 
 
