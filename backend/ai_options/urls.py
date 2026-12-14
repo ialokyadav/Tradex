@@ -1,6 +1,7 @@
 from django.urls import path
 
-from .scanner_views import OptionsScannerView\nfrom .views import (
+from .scanner_views import OptionsScannerView
+from .views import (
     AIRecommendationView,
     ExpiryAnalyticsView,
     GreeksSurfaceView,
@@ -36,7 +37,8 @@ from .scanner_views import OptionsScannerView\nfrom .views import (
     StrategyPresetView,
 )
 
-urlpatterns = [\n    path('scanner/', OptionsScannerView.as_view(), name='options-scanner'),
+urlpatterns = [
+    path('scanner/', OptionsScannerView.as_view(), name='options-scanner'),
     path('chain/', OptionsChainView.as_view(), name='options-chain'),
     path('contracts/', OptionContractMasterView.as_view(), name='options-contracts'),
     path('history/', OptionChainHistoryView.as_view(), name='options-chain-history'),
