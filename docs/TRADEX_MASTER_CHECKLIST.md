@@ -116,7 +116,7 @@ Legend:
 - [x] Portfolio Greeks and spot/IV/time-decay stress testing are implemented for manually entered positions with current mark premiums; these are not broker-synced holdings, real-time valuations or a margin calculation.
 - [x] Add authenticated provider-backed daily-return correlation matrix for 2–12 user-selected symbols, with timestamp alignment, per-pair observation counts and explicit missing/insufficient-data states.
 - [x] Optional signed user-weighted portfolio risk: gross-normalized weights, historical volatility, concentration HHI, effective number of positions and per-symbol variance contribution using complete aligned daily returns.
-- [~] Read-only Upstox positions/long-term holdings API and portfolio UI are implemented; live account/static-IP permission validation, syncing broker quantities into risk calculations, automatic weights and cross-asset risk aggregation remain pending.
+- [~] Read-only Upstox positions/long-term holdings API and portfolio UI are implemented behind a staff/username allowlist; live account/static-IP permission validation, syncing broker quantities into risk calculations, automatic weights and cross-asset risk aggregation remain pending.
 - [x] Per-user risk policy supports max daily/weekly realized loss, max journal entries/day, cooldown, max exposure and manual kill switch; risk sizing is blocked when guards trip.
 - [~] Guardrails use the manual options journal and do not see unjournaled trades or open/unrealized P&L.
 - [x] Add authenticated, user-scoped named risk presets with validation, duplicate-name protection, edit/delete and explicit apply to the active risk policy.
@@ -139,7 +139,8 @@ Legend:
 - [~] Live read-only Upstox holdings/positions snapshot is implemented alongside the manual portfolio workspace; account entitlement/static-IP verification and feeding broker positions into risk sizing/Greeks remain pending.
 
 ## 9. Security, compliance and reliability
-- [x] Token-authenticated personal endpoints and per-user ownership filters for alerts, journal records and saved SMC scans.
+- [x] Token-authenticated personal endpoints and per-user ownership filters for alerts, journal records and saved SMC/options scans.
+- [x] Restrict shared server-configured Upstox margin and portfolio endpoints to staff or explicitly allowlisted TradeX usernames.
 - [x] DRF anonymous and authenticated request throttling is configured.
 - [~] Frontend token storage and auth lifecycle need end-to-end security review and stronger browser storage/session protections.
 - [x] Enable secure session/CSRF cookies, same-site defaults, clickjacking/content-type/referrer headers and HTTPS/HSTS production defaults (operator must verify TLS/HSTS settings).
@@ -158,7 +159,7 @@ Legend:
 - [x] Add API and evaluator tests for paper-signal capture, user scoping, abstention behavior, new-candle gating and outcome labels.
 - [x] Add SMC review-journal API tests for provider snapshot capture, user scoping, manual outcome updates, and bullish/bearish/neutral candle follow-through.
 - [x] Deterministic tests cover provider behavior, SMC analytics, options analytics/risk, journal/alerts, market internals calculations and Upstox retry policy.
-- [~] Backend/frontend CI and security workflows are being rerun after advanced scanner, Yahoo resilience, structured logging, readiness, journal attribution, broker margin and portfolio-sync changes; latest-head results must pass before merge.
+- [~] Backend/frontend CI and security workflows are being rerun after advanced scanner, Yahoo resilience, structured logging, readiness, journal attribution, broker margin, portfolio sync and broker-account access controls; latest-head results must pass before merge.
 - [ ] Add frontend component/integration tests and browser-based end-to-end workflows.
 - [ ] Add opt-in live Upstox smoke tests that never store credentials in CI.
 - [ ] Add load, timeout, retry, concurrency, reconnect and stale-data tests.
