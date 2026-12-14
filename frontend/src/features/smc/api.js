@@ -119,3 +119,46 @@ export async function evaluateSMCReviews(token) {
     headers: { Authorization: `Token ${token}` },
   });
 }
+
+
+export async function uploadSMCReviewEvidence(reviewId, file, caption, token) {
+  const form = new FormData();
+  form.append('file', file);
+  form.append('caption', caption || '');
+  const response = await fetch(API + '/api/smc/review-journal/' + encodeURIComponent(reviewId) + '/evidence/', {
+    method: 'POST',
+    headers: { Authorization: `Token ${token}` },
+    body: form,
+  });
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(payload.detail || 'Unable to upload review screenshot.');
+  return payload;
+}
+
+export async function downloadSMCReviewEvidence(evidenceId, token) {
+  const response = await fetch(API + '/api/smc/review-journal/evidence/' + encodeURIComponent(evidenceId) + '/', {
+    headers: { Authorization: `Token ${token}` },
+  });
+  if (!response.ok) {
+    const payload = await response.json().catch(() => ({}));
+    throw new Error(payload.detail || 'Unable to download review screenshot.');
+  }
+  const disposition = response.headers.get('Content-Disposition') || '';
+  const match = disposition.match(/filename="?([^";]+)"?/i);
+  return {
+    blob: await response.blob(),
+    filename: match?.[1] || 'smc-review-screenshot',
+  };
+}
+
+export async function deleteSMCReviewEvidence(evidenceId, token) {
+  const response = await fetch(API + '/api/smc/review-journal/evidence/' + encodeURIComponent(evidenceId) + '/', {
+    method: 'DELETE',
+    headers: { Authorization: `Token ${token}` },
+  });
+  if (!response.ok && response.status !== 204) {
+    const payload = await response.json().catch(() => ({}));
+    throw new Error(payload.detail || 'Unable to delete review screenshot.');
+  }
+  return true;
+}
