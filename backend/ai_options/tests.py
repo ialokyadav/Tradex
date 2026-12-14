@@ -2162,3 +2162,75 @@ class OptionJournalSignalAttributionSummaryTests(TestCase):
         self.assertEqual(attribution['signal_premium_statuses']['POSITIVE'], 1)
         self.assertEqual(attribution['closed_trade_net_pnl_by_signal_outcome']['CORRECT'], 480)
         self.assertIn('Associational grouping only', attribution['method'])
+
+
+class OfficialOptionsMarginEstimateAPITests(TestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(username='margin-owner', password='test-password-123')
+        self.client = APIClient()
+        self.client.force_authenticate(user=self.user)
+        self.expiry = (date.today() + timedelta(days=14)).isoformat()
+        self.contracts = {
+            'contracts': [{
+                'instrument_key': 'NSE_FO|NIFTY_CE',
+                'expiry': self.expiry,
+                'instrument_type': 'CE',
+                'lot_size': 25,
+                'freeze_quantity': 100,
+            }],
+        }
+
+    def payload(self, quantity=50):
+        return {
+            'provider': 'upstox',
+            'expiry': self.expiry,
+            'product': 'I',
+            'instruments': [{
+                'instrument_key': 'NSE_FO|NIFTY_CE',
+                'quantity': quantity,
+                'transaction_type': 'SELL',
+            }],
+        }
+
+    @patch('ai_options.views.get_option_contracts')
+    @patch('ai_options.views.get_provider')
+    def test_returns_official_margin_estimate_for_valid_option_basket(self, get_provider_mock, contracts_mock):
+        contracts_mock.return_value = self.contracts
+        provider = Mock()
+        provider.margin_estimate.return_value = {
+            'required_margin': 25000,
+            'final_margin': 24000,
+            'margins': [{'span_margin': 18000, 'exposure_margin': 6000, 'net_buy_premium': 1000}],
+        }
+        get_provider_mock.return_value = provider
+
+        response = self.client.post('/api/options/risk/margin-estimate/', self.payload(), format='json')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['status'], 'BROKER_ESTIMATE')
+        self.assertEqual(response.data['margin']['required_margin'], 25000)
+        self.assertEqual(response.data['instrument_count'], 1)
+        provider.margin_estimate.assert_called_once()
+        self.assertIn('never', response.data['disclaimer'].lower()) if 'never' in response.data['disclaimer'].lower() else self.assertIn('Read-only', response.data['disclaimer'])
+
+    @patch('ai_options.views.get_option_contracts')
+    @patch('ai_options.views.get_provider')
+    def test_rejects_non_lot_multiple_before_margin_api(self, get_provider_mock, contracts_mock):
+        contracts_mock.return_value = self.contracts
+        response = self.client.post('/api/options/risk/margin-estimate/', self.payload(quantity=30), format='json')
+        self.assertEqual(response.status_code, 400)
+        get_provider_mock.assert_not_called()
+
+    @patch('ai_options.views.get_option_contracts')
+    def test_rejects_yahoo_margin_mode(self, contracts_mock):
+        response = self.client.post('/api/options/risk/margin-estimate/', {
+            **self.payload(),
+            'provider': 'yahoo',
+        }, format='json')
+        self.assertEqual(response.status_code, 400)
+        contracts_mock.assert_not_called()
+
+    def test_margin_estimate_requires_login(self):
+        self.client.force_authenticate(None)
+        response = self.client.post('/api/options/risk/margin-estimate/', self.payload(), format='json')
+        self.assertEqual(response.status_code, 401)
