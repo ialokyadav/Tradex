@@ -1047,6 +1047,8 @@ class PaperSignalTests(TestCase):
         self.assertEqual(signal.reference_spot, Decimal('25000'))
         self.assertEqual(signal.outcome, 'PENDING')
         self.assertEqual(signal.horizon_bars, 4)
+        self.assertEqual(signal.premium_horizon_observations, 4)
+        self.assertEqual(signal.premium_status, 'PENDING')
         self.assertEqual(response.data['result']['outcome_basis'], 'UNDERLYING_DIRECTION_ONLY')
 
     def test_abstention_is_not_saved_as_a_trade_signal(self):
@@ -1711,3 +1713,114 @@ class TimestampedOptionQuoteEnrichmentTests(SimpleTestCase):
         get_provider_mock.return_value = Yahoo()
         with self.assertRaises(MarketDataError):
             enrich_option_chain_quotes(self._chain())
+
+
+from .paper import evaluate_paper_signal
+
+
+class PaperSignalPremiumTrackingTests(TestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(username='premium-paper-user', password='safe-password-123')
+        self.signal = PaperSignal.objects.create(
+            user=self.user,
+            provider='upstox',
+            interval='15min',
+            signal='CE',
+            reference_spot='25000',
+            expiry='2027-01-07',
+            strike='25000',
+            instrument_key='NSE_FO|NIFTY_TEST_CE',
+            entry_premium='100',
+            horizon_bars=2,
+            premium_horizon_observations=2,
+            premium_status='PENDING',
+            outcome='CORRECT',
+        )
+        self.signal.created_at = django_timezone.now() - timedelta(hours=1)
+        self.signal.save(update_fields=['created_at'])
+
+    def _chain(self, bid, timestamp, status='FRESH'):
+        return {
+            'source': 'upstox',
+            'quote_max_age_seconds': 60,
+            'chain': [{
+                'strike': 25000,
+                'call': {
+                    'instrument_key': 'NSE_FO|NIFTY_TEST_CE',
+                    'bid': bid,
+                    'quote_timestamp': timestamp.isoformat(),
+                    'quote_age_seconds': 1.0,
+                    'quote_status': status,
+                },
+                'put': {},
+            }],
+        }
+
+    def test_premium_tracker_counts_distinct_fresh_bid_snapshots_and_resolves(self):
+        first_time = django_timezone.now()
+        second_time = first_time + timedelta(seconds=2)
+        chains = [
+            self._chain(110, first_time),
+            self._chain(105, second_time),
+        ]
+        with patch('ai_options.paper.get_option_chain', side_effect=chains),              patch('ai_options.paper.enrich_option_chain_quotes', side_effect=lambda value: value):
+            first = evaluate_paper_signal(self.signal)
+            self.signal.refresh_from_db()
+            self.assertTrue(first['updated'])
+            self.assertEqual(self.signal.premium_observations, 1)
+            self.assertEqual(self.signal.premium_status, 'PENDING')
+            self.assertEqual(self.signal.latest_option_bid, Decimal('110'))
+            self.assertEqual(self.signal.premium_return_percent, Decimal('10.0000'))
+
+            second = evaluate_paper_signal(self.signal)
+            self.signal.refresh_from_db()
+
+        self.assertTrue(second['updated'])
+        self.assertEqual(self.signal.premium_observations, 2)
+        self.assertEqual(self.signal.premium_status, 'POSITIVE')
+        self.assertEqual(self.signal.latest_option_bid, Decimal('105'))
+        self.assertEqual(self.signal.premium_return_percent, Decimal('5.0000'))
+        self.assertEqual(self.signal.outcome, 'CORRECT')
+        self.assertEqual(second['premium_basis'], 'CAPTURED_ENTRY_ASK_VS_LATER_FRESH_EXCHANGE_BID')
+
+    def test_stale_option_quote_does_not_advance_premium_observations(self):
+        stale_time = django_timezone.now()
+        chain = self._chain(110, stale_time, status='STALE_OR_UNVERIFIABLE')
+        with patch('ai_options.paper.get_option_chain', return_value=chain),              patch('ai_options.paper.enrich_option_chain_quotes', side_effect=lambda value: value):
+            result = evaluate_paper_signal(self.signal)
+        self.signal.refresh_from_db()
+        self.assertEqual(self.signal.premium_observations, 0)
+        self.assertEqual(self.signal.premium_status, 'PENDING')
+        self.assertIsNone(self.signal.latest_option_bid)
+        self.assertIn('fresh timestamped V3 quote', self.signal.premium_last_error)
+        self.assertEqual(result['premium_status'], 'PENDING')
+
+    def test_quote_not_newer_than_signal_creation_is_not_counted(self):
+        old_time = django_timezone.now() - timedelta(minutes=5)
+        chain = self._chain(110, old_time)
+        with patch('ai_options.paper.get_option_chain', return_value=chain),              patch('ai_options.paper.enrich_option_chain_quotes', side_effect=lambda value: value):
+            evaluate_paper_signal(self.signal)
+        self.signal.refresh_from_db()
+        self.assertEqual(self.signal.premium_observations, 0)
+        self.assertIn('newer than the paper-signal creation time', self.signal.premium_last_error)
+
+    def test_repeated_quote_timestamp_is_not_double_counted(self):
+        snapshot_time = django_timezone.now()
+        chain = self._chain(110, snapshot_time)
+        self.signal.premium_observations = 1
+        self.signal.premium_quote_timestamp = snapshot_time.isoformat()
+        self.signal.save(update_fields=['premium_observations', 'premium_quote_timestamp'])
+        with patch('ai_options.paper.get_option_chain', return_value=chain),              patch('ai_options.paper.enrich_option_chain_quotes', side_effect=lambda value: value):
+            evaluate_paper_signal(self.signal)
+        self.signal.refresh_from_db()
+        self.assertEqual(self.signal.premium_observations, 1)
+        self.assertIn('No new option quote snapshot', self.signal.premium_last_error)
+
+    def test_legacy_paper_signal_without_premium_contract_is_not_repriced(self):
+        self.signal.instrument_key = ''
+        self.signal.entry_premium = None
+        self.signal.premium_status = 'UNAVAILABLE'
+        self.signal.save(update_fields=['instrument_key', 'entry_premium', 'premium_status'])
+        result = evaluate_paper_signal(self.signal)
+        self.assertFalse(result['updated'])
+        self.assertEqual(result['premium_status'], 'UNAVAILABLE')
