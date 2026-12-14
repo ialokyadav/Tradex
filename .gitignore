@@ -7,3 +7,4 @@ backend/ai_options/artifacts/
 frontend/node_modules/
 frontend/dist/
 .DS_Store
+backend/.option_alert_worker.lock
