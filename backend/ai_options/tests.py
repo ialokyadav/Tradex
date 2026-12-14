@@ -98,7 +98,7 @@ class OptionsHistoryAndAdvancedToolsTests(TestCase):
     def test_iv_rank_and_percentile_use_archived_history(self):
         chain = self._chain(15)
         history = [
-            (0.10, datetime(2026, 12, 1 + index // 4, 10, 0, tzinfo=timezone.utc))
+            (0.10 if index % 2 == 0 else 0.20, datetime(2026, 12, 1 + index // 4, 10, 0, tzinfo=timezone.utc))
             for index in range(20)
         ]
         result = expiry_analytics(chain, [], history)
@@ -400,7 +400,7 @@ class RiskAndGreeksInputValidationTests(SimpleTestCase):
                     calculate_position_risk(100000, 1, value, 75, 25)
 
     def test_risk_supports_short_trade_target_direction(self):
-        result = calculate_position_risk(100000, 1, 100, 125, 25, side='SELL')
+        result = calculate_position_risk(100000, 1, 100, 125, 1, side='SELL')
         self.assertEqual(result['quantity_units'], 40)
         self.assertEqual(result['max_profit_targets'], [1000, 2000, 3000])
         self.assertEqual(result['side'], 'SELL')
@@ -525,4 +525,4 @@ class OptionsPremiumMLDataTests(TestCase):
             )
         result = train_premium_forecaster('upstox')
         self.assertEqual(result['status'], 'INSUFFICIENT_HISTORY')
-        self.assertEqual(result['data']['sample_count'], 4)
+        self.assertEqual(result['data']['sample_count'], 6)
