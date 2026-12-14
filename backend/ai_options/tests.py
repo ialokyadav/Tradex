@@ -225,3 +225,90 @@ class AlertOperationsTests(TestCase):
         ) as mocked:
             call_command('check_option_alerts', verbosity=0)
         mocked.assert_called_once()
+
+
+from .models import OptionTrade
+
+
+class OptionJournalAndPortfolioRiskTests(TestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(username='journal-owner', password='test-password-123')
+        self.client = APIClient()
+        self.client.force_authenticate(user=self.user)
+
+    def test_create_close_and_summarize_option_trade(self):
+        expiry = (date.today() + timedelta(days=14)).isoformat()
+        created = self.client.post('/api/options/journal/', {
+            'expiry': expiry,
+            'strike': '25000',
+            'option_type': 'CE',
+            'side': 'BUY',
+            'quantity': 25,
+            'entry_premium': '100',
+            'charges': '10',
+            'setup': 'Breakout',
+            'entry_notes': 'Planned entry',
+        }, format='json')
+        self.assertEqual(created.status_code, 201)
+        trade_id = created.data['id']
+        self.assertEqual(created.data['status'], 'OPEN')
+
+        closed = self.client.post(f'/api/options/journal/{trade_id}/close/', {
+            'exit_premium': '120',
+            'charges': '20',
+            'exit_notes': 'Target reached',
+        }, format='json')
+        self.assertEqual(closed.status_code, 200)
+        self.assertEqual(closed.data['gross_pnl'], 500)
+        self.assertEqual(closed.data['net_pnl'], 480)
+
+        journal = self.client.get('/api/options/journal/')
+        self.assertEqual(journal.status_code, 200)
+        self.assertEqual(journal.data['performance']['closed_trades'], 1)
+        self.assertEqual(journal.data['performance']['net_realized_pnl'], 480)
+        self.assertEqual(journal.data['performance']['win_rate_percent'], 100)
+
+    def test_journal_records_are_user_scoped(self):
+        trade = OptionTrade.objects.create(
+            user=self.user,
+            expiry=(date.today() + timedelta(days=7)).isoformat(),
+            strike='25000',
+            option_type='PE',
+            side='BUY',
+            quantity=25,
+            entry_premium='80',
+        )
+        other = get_user_model().objects.create_user(username='journal-other', password='test-password-123')
+        client = APIClient()
+        client.force_authenticate(user=other)
+        response = client.post(f'/api/options/journal/{trade.id}/close/', {'exit_premium': '90'}, format='json')
+        self.assertEqual(response.status_code, 404)
+
+    def test_journal_rejects_past_expiry_and_invalid_premium(self):
+        response = self.client.post('/api/options/journal/', {
+            'expiry': (date.today() - timedelta(days=1)).isoformat(),
+            'strike': '25000',
+            'option_type': 'CE',
+            'side': 'BUY',
+            'quantity': 25,
+            'entry_premium': '100',
+        }, format='json')
+        self.assertEqual(response.status_code, 400)
+
+    def test_portfolio_greeks_aggregate_manual_position_exposure(self):
+        response = self.client.post('/api/options/portfolio/greeks/', {
+            'positions': [
+                {'spot': 25000, 'strike': 25000, 'days': 14, 'iv': 0.2, 'type': 'CE', 'side': 'BUY', 'quantity': 2, 'contract_multiplier': 25},
+                {'spot': 25000, 'strike': 25000, 'days': 14, 'iv': 0.2, 'type': 'PE', 'side': 'SELL', 'quantity': 1, 'contract_multiplier': 25},
+            ],
+        }, format='json')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(len(response.data['positions']), 2)
+        self.assertIn('delta', response.data['portfolio_greeks'])
+        self.assertIn('gamma', response.data['portfolio_greeks'])
+
+    def test_portfolio_greeks_reject_invalid_positions(self):
+        response = self.client.post('/api/options/portfolio/greeks/', {
+            'positions': [{'spot': 25000, 'strike': 25000, 'days': 7, 'iv': 0.2, 'type': 'CALL'}],
+        }, format='json')
+        self.assertEqual(response.status_code, 400)
