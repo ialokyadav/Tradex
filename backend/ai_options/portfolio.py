@@ -110,3 +110,117 @@ def build_correlation_matrix(return_series, min_observations=20):
         'minimum_observations': min_observations,
         'method': 'Pearson correlation of close-to-close daily returns, pairwise-aligned on Asia/Kolkata session date.',
     }
+
+
+def weighted_portfolio_metrics(return_series, raw_weights, min_observations=20):
+    """Compute gross-normalized weighted portfolio risk on complete aligned dates only.
+
+    raw_weights are signed percentage allocations supplied by the user. They are
+    normalized by gross absolute exposure so a long/short book has an unambiguous
+    denominator and can be compared consistently.
+    """
+    symbols = list(return_series)
+    if not isinstance(raw_weights, dict) or set(raw_weights) != set(symbols):
+        raise ValueError('Provide one signed percentage weight for every requested symbol, with no extra symbols.')
+
+    parsed = {}
+    for symbol in symbols:
+        try:
+            value = float(raw_weights[symbol])
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError(f'Weight for {symbol} must be a finite number.') from exc
+        if not isfinite(value):
+            raise ValueError(f'Weight for {symbol} must be a finite number.')
+        parsed[symbol] = value
+
+    gross_total = sum(abs(value) for value in parsed.values())
+    if gross_total <= 0:
+        raise ValueError('At least one portfolio weight must be non-zero.')
+
+    weights = {symbol: value / gross_total for symbol, value in parsed.items()}
+    common_dates = sorted(set.intersection(*[
+        set(return_series[symbol]) for symbol in symbols
+    ])) if symbols else []
+
+    if len(common_dates) < min_observations:
+        return {
+            'status': 'INSUFFICIENT_OVERLAP',
+            'observations': len(common_dates),
+            'minimum_observations': min_observations,
+            'common_date_start': common_dates[0] if common_dates else None,
+            'common_date_end': common_dates[-1] if common_dates else None,
+            'detail': 'Weighted portfolio metrics require at least the configured number of complete dates across every weighted symbol. No missing return was filled.',
+            'gross_normalized_weights': weights,
+        }
+
+    series = {
+        symbol: [float(return_series[symbol][day]) for day in common_dates]
+        for symbol in symbols
+    }
+    count = len(common_dates)
+    means = {
+        symbol: sum(values) / count
+        for symbol, values in series.items()
+    }
+    covariance = {}
+    for left in symbols:
+        covariance[left] = {}
+        for right in symbols:
+            covariance[left][right] = sum(
+                (series[left][index] - means[left])
+                * (series[right][index] - means[right])
+                for index in range(count)
+            ) / (count - 1)
+
+    weighted_covariance = {
+        symbol: sum(covariance[symbol][other] * weights[other] for other in symbols)
+        for symbol in symbols
+    }
+    variance = sum(weights[symbol] * weighted_covariance[symbol] for symbol in symbols)
+    variance = max(0.0, variance)
+    volatility = sqrt(variance)
+    portfolio_returns = [
+        sum(weights[symbol] * series[symbol][index] for symbol in symbols)
+        for index in range(count)
+    ]
+    portfolio_mean = sum(portfolio_returns) / count
+    annualization = sqrt(252)
+    hhi = sum(value * value for value in weights.values())
+    contributions = []
+    for symbol in symbols:
+        contribution = (
+            weights[symbol] * weighted_covariance[symbol] / variance * 100
+            if variance > 0 else None
+        )
+        contributions.append({
+            'symbol': symbol,
+            'input_weight_percent': parsed[symbol],
+            'gross_normalized_weight_percent': round(weights[symbol] * 100, 4),
+            'variance_contribution_percent': round(contribution, 4) if contribution is not None else None,
+            'standalone_annualized_volatility_percent': round(
+                sqrt(max(0.0, covariance[symbol][symbol])) * annualization * 100,
+                4,
+            ),
+        })
+    contributions.sort(
+        key=lambda item: abs(item['variance_contribution_percent'] or 0),
+        reverse=True,
+    )
+
+    return {
+        'status': 'AVAILABLE',
+        'observations': count,
+        'common_date_start': common_dates[0],
+        'common_date_end': common_dates[-1],
+        'gross_input_weight_percent': round(gross_total, 4),
+        'annualized_volatility_percent': round(volatility * annualization * 100, 4),
+        'annualized_mean_return_percent': round(portfolio_mean * 252 * 100, 4),
+        'worst_daily_return_percent': round(min(portfolio_returns) * 100, 4),
+        'best_daily_return_percent': round(max(portfolio_returns) * 100, 4),
+        'concentration_hhi': round(hhi, 6),
+        'effective_number_of_positions': round(1 / hhi, 4) if hhi > 0 else None,
+        'risk_contributions': contributions,
+        'gross_normalized_weights': weights,
+        'method': 'Signed user-entered weights normalized by gross absolute exposure; sample covariance and weighted daily returns use only dates present for every symbol; annualization uses 252 sessions.',
+        'scope_note': 'Historical model of the supplied weights, not broker holdings, future portfolio risk, margin, or guaranteed diversification. Short weights can produce negative variance contributions because they hedge other exposures.',
+    }
