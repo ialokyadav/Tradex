@@ -64,6 +64,13 @@ class SMCBacktestView(APIView):
         try:
             reward_risk = float(request.query_params.get("reward_risk", 2.0))
             max_hold = int(request.query_params.get("max_hold", 30))
+            spread_bps = float(request.query_params.get("spread_bps", 0))
+            slippage_bps = float(request.query_params.get("slippage_bps", 0))
+            fee_per_unit = float(request.query_params.get("fee_per_unit_round_trip", 0))
+            risk_budget_raw = request.query_params.get("risk_budget")
+            risk_budget = float(risk_budget_raw) if risk_budget_raw not in (None, "") else None
+            point_value = float(request.query_params.get("point_value", 1))
+            quantity_step = int(request.query_params.get("quantity_step", 1))
             payload = backtest_symbol(
                 symbol,
                 request.query_params.get("provider"),
@@ -71,6 +78,12 @@ class SMCBacktestView(APIView):
                 request.query_params.get("outputsize", 300),
                 reward_risk,
                 max_hold,
+                spread_bps,
+                slippage_bps,
+                fee_per_unit,
+                risk_budget,
+                point_value,
+                quantity_step,
             )
             return Response(payload)
         except (MarketDataError, ValueError, TypeError) as exc:
