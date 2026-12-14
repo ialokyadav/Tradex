@@ -37,7 +37,7 @@ from .premium_ml import forecast_chain_premiums, train_premium_forecaster
 from .risk import calculate_position_risk
 from .signals import build_recommendation
 from .paper import evaluate_paper_signal
-from .portfolio import build_broker_equity_exposure, build_correlation_matrix, daily_returns, weighted_portfolio_metrics
+from .portfolio import build_broker_derivatives_exposure, build_broker_equity_exposure, build_cross_asset_exposure, build_correlation_matrix, daily_returns, weighted_portfolio_metrics
 
 
 class OptionsChainView(APIView):
@@ -1496,6 +1496,42 @@ class BrokerPortfolioHoldingsRiskView(APIView):
             }, status=status.HTTP_503_SERVICE_UNAVAILABLE)
         except ValueError as exc:
             return Response({'status': 'UNAVAILABLE', 'detail': str(exc)}, status=status.HTTP_502_BAD_GATEWAY)
+
+
+class BrokerPortfolioAggregateRiskView(APIView):
+    """Read-only combined cash-equity, ETF and supported F&O exposure snapshot."""
+    permission_classes = [IsAuthenticated, IsBrokerAccountUser]
+
+    def get(self, request):
+        provider_name = str(request.query_params.get('provider', 'upstox')).lower()
+        if provider_name != 'upstox':
+            return Response({
+                'status': 'UNAVAILABLE',
+                'detail': 'Broker-synced cross-asset risk requires Upstox account holdings and positions; Yahoo has no broker portfolio API.',
+            }, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            provider = get_provider('upstox')
+            snapshot = provider.portfolio_snapshot()
+            equity = build_broker_equity_exposure(snapshot)
+            derivatives = build_broker_derivatives_exposure(
+                snapshot,
+                provider,
+                max_quote_age_seconds=os.getenv('TRADEX_OPTIONS_MAX_QUOTE_AGE_SECONDS', '60'),
+            )
+            combined = build_cross_asset_exposure(equity, derivatives)
+            return Response({
+                'status': 'AVAILABLE' if combined['status'] == 'AVAILABLE' else 'PARTIAL',
+                'source': 'upstox',
+                'captured_at': snapshot.get('captured_at'),
+                'equity': equity,
+                'derivatives': derivatives,
+                'combined': combined,
+                'disclaimer': 'Read-only analysis of the current Upstox broker snapshot. No orders are placed, modified or cancelled.',
+            })
+        except MarketDataError as exc:
+            return Response({'status': 'UNAVAILABLE', 'source': 'upstox', 'detail': str(exc)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+        except (KeyError, TypeError, ValueError) as exc:
+            return Response({'status': 'UNAVAILABLE', 'source': 'upstox', 'detail': f'Unable to validate broker cross-asset risk inputs: {exc}'}, status=status.HTTP_502_BAD_GATEWAY)
 
 
 class BrokerPortfolioGreeksView(APIView):
