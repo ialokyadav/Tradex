@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Activity, ArrowUpRight, BrainCircuit, RefreshCw } from 'lucide-react';
-import { backtestSMC, getSMCAnalysis, scanSMC } from './api';
+import { backtestSMC, getSMCAnalysis, getSMCMultiTimeframe, scanSMC } from './api';
 import './smc.css';
 
 const INTERVALS = [
@@ -33,6 +33,7 @@ export default function SmartMoneyScanner({ provider, stocks = [], onOpenChart }
   const [interval, setInterval] = useState('15min');
   const [scan, setScan] = useState(null);
   const [analysis, setAnalysis] = useState(null);
+  const [multiTimeframe, setMultiTimeframe] = useState(null);
   const [backtest, setBacktest] = useState(null);
   const [loadingScan, setLoadingScan] = useState(false);
   const [loadingAnalysis, setLoadingAnalysis] = useState(false);
@@ -93,6 +94,15 @@ export default function SmartMoneyScanner({ provider, stocks = [], onOpenChart }
   useEffect(() => { loadScan(); }, [provider, interval, symbols.join(',')]);
   useEffect(() => { loadAnalysis(); }, [provider, interval, symbol]);
 
+  useEffect(() => {
+    if (!symbol) return;
+    let active = true;
+    getSMCMultiTimeframe(symbol, { provider, intervals: ['5min', '15min', '1h', '4h'], outputsize: 180 })
+      .then(result => { if (active) setMultiTimeframe(result); })
+      .catch(() => { if (active) setMultiTimeframe(null); });
+    return () => { active = false; };
+  }, [provider, symbol]);
+
   const summary = analysis?.summary || {};
   const indicators = analysis?.indicators || {};
 
@@ -148,6 +158,11 @@ export default function SmartMoneyScanner({ provider, stocks = [], onOpenChart }
       {analysisError && <div className="data-notice sample"><span>ANALYSIS ERROR</span>{analysisError}</div>}
       {loadingAnalysis && !analysis && <div className="empty-state">Calculating structure, zones and indicators…</div>}
       {analysis && <>
+        {multiTimeframe && <section className="smc-mtf-panel">
+          <div className="smc-mtf-heading"><b>MULTI-TIMEFRAME AGREEMENT</b><span className={'side-pill ' + (multiTimeframe.overall_bias === 'bullish' ? 'bullish' : multiTimeframe.overall_bias === 'bearish' ? 'bearish' : 'neutral')}>{multiTimeframe.overall_bias.toUpperCase()}</span></div>
+          <div className="smc-mtf-grid">{multiTimeframe.timeframes.map(frame => <article key={frame.interval}><small>{frame.interval.toUpperCase()}</small><strong className={frame.bias === 'bullish' ? 'up' : frame.bias === 'bearish' ? 'down' : ''}>{frame.bias.toUpperCase()}</strong><span>Score {frame.score}/100</span><span>Support {money(frame.support)}</span><span>Resistance {money(frame.resistance)}</span></article>)}</div>
+          {multiTimeframe.errors?.length > 0 && <small className="local-note">{multiTimeframe.errors.length} timeframe(s) unavailable from this provider.</small>}
+        </section>}
         <div className="smart-money-grid smc-metrics-grid">
           <Metric label="MARKET BIAS" value={summary.bias?.toUpperCase()} note={'Structure: ' + (summary.trend || 'unknown')}/>
           <Metric label="CONFLUENCE SCORE" value={(summary.setup_score ?? '—') + (summary.setup_score == null ? '' : '/100')} note="Not a probability"/>
