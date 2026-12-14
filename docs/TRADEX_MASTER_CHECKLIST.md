@@ -16,7 +16,7 @@ Legend:
 - [x] Upstox GET requests use bounded retries for timeouts, HTTP 429 and transient 5xx responses; 401/403/429 errors have clearer messages.
 - [~] Validate Upstox credentials, instrument keys, entitlements, rate limits and every endpoint with the user's live account.
 - [~] Show request latency, last-success timestamps and stale-data warnings consistently across all workspaces.
-- [~] Yahoo Finance now has bounded retries, explicit unavailable errors and a process-local circuit breaker with a single half-open recovery probe; provider-wide request budgets and distributed circuit state remain pending.
+- [~] Yahoo Finance now has bounded retries, explicit unavailable errors and a process-local circuit breaker with a single half-open recovery probe; provider-wide request budgets remain a possible local resilience improvement; distributed circuit state is unnecessary for the single-process personal install.
 - [x] Add environment-driven PostgreSQL DATABASE_URL and Redis cache configuration; SQLite and LocMem remain local defaults.
 - [x] Local configuration uses environment variables for secrets; local SQLite/LocMem defaults are supported. PostgreSQL/Redis remain optional upgrades, not requirements for personal use.
 - [~] Structured JSON request logs include request ID, method, path, status and duration without query strings or request bodies; database/cache readiness endpoint is implemented. A useful local activity/audit history and UI diagnostics remain potential improvements; distributed tracing and multi-host observability are intentionally out of scope.
@@ -73,7 +73,7 @@ Legend:
 - [x] Upstox NIFTY option chain; Yahoo mode explicitly reports unsupported chain data.
 - [x] Chain normalization, ATM strike, PCR, OI totals, highest OI strikes and max pain.
 - [x] Successful Upstox chain reads are stored as append-only snapshots with a 15-minute duplicate guard.
-- [x] Chain-history endpoint and UI for archived chain and selected contract history; history starts at deployment/capture time and does not backfill old exchange data.
+- [x] Chain-history endpoint and UI for archived chain and selected contract history; history starts at the first local capture and does not backfill old exchange data.
 - [x] Upstox option-contract master with CE/PE, expiry, strike, lot size, tick size, freeze quantity and validation.
 - [x] Broker-returned Greeks where present and Black–Scholes–Merton Greek calculator.
 - [x] Bounded spot/volatility Greeks sensitivity surface.
@@ -132,12 +132,12 @@ Legend:
 - [x] Add a scheduled `evaluate_paper_signals` Django command for background outcome updates; operator scheduling is still required.
 - [x] Manual NIFTY option trade journal with entry/exit premiums, quantities, charges, notes and setup label.
 - [x] Journal metrics: win rate, realized net P&L, average win/loss, expectancy, profit factor and maximum drawdown.
-- [~] The scheduled worker requires operator-configured cron/task scheduling and a persistent database; there is no hosted scheduler configured by code alone.
+- [~] The scheduled worker requires optional local cron/task scheduling and a persistent database; no hosted scheduler is needed.
 - [x] Add opt-in email notifications per alert, persisted delivery status, attempt count, one-minute retry and stale-SENDING recovery through the scheduled worker.
 - [~] SMS/push channels, delivery provider receipts, richer notification preferences and exactly-once delivery across multiple hosts remain pending.
 - [x] NIFTY options journal supports user-scoped tags, review status/notes, linking trades to owned paper signals, and an attribution summary grouping manual closed-trade P&L with underlying outcomes and premium-mark statuses.
 - [x] Add private owner-scoped options trade screenshot evidence: PNG/JPEG/WebP validation, 5 MB and 32 MP limits, up to five attachments per trade, authenticated preview/download/delete endpoints, safe response headers and file cleanup when evidence or parent trade is deleted.
-- [~] Deeper statistical attribution and production private object storage/backups/retention policy remain pending.
+- [~] Deeper statistical attribution remains pending. Local private media storage is implemented; optional retention controls and documented encrypted backups are personal-data safeguards.
 - [~] Live read-only Upstox holdings/positions snapshot is implemented alongside the manual portfolio workspace; account entitlement/static-IP verification and feeding broker positions into risk sizing/Greeks remain pending.
 
 ## 9. Security, compliance and reliability
@@ -145,7 +145,7 @@ Legend:
 - [x] Restrict shared server-configured Upstox margin and portfolio endpoints to staff or explicitly allowlisted TradeX usernames.
 - [x] DRF anonymous and authenticated request throttling is configured.
 - [~] Frontend token storage and auth lifecycle need end-to-end security review and stronger browser storage/session protections.
-- [x] Enable secure session/CSRF cookies, same-site defaults, clickjacking/content-type/referrer headers and HTTPS/HSTS production defaults (operator must verify TLS/HSTS settings).
+- [x] Enable secure session/CSRF cookies, same-site defaults, clickjacking/content-type/referrer headers and localhost-only development origins; do not expose the local development server publicly.
 - [~] Review local token expiry/rotation, browser storage and localhost-only CSRF/CORS settings; avoid exposing the development server to public networks.
 - [~] Add user-ownership tests for saved options scanner configurations, journal reviews and paper-signal linking alongside existing SMC/options flows; a complete permission matrix and security regression suite for every user-owned endpoint remain pending.
 - [x] Dependency, secret and Python static-analysis CI scans (pip-audit, npm audit, Gitleaks and Bandit) are implemented and pass on the latest validated PR head.
