@@ -114,6 +114,20 @@ class OptionTrade(models.Model):
     strategy_id = models.CharField(max_length=48, blank=True, default='')
     entry_notes = models.TextField(blank=True)
     exit_notes = models.TextField(blank=True)
+    tags = models.JSONField(default=list, blank=True)
+    review_status = models.CharField(
+        max_length=12,
+        choices=[('PENDING', 'Pending review'), ('REVIEWED', 'Reviewed')],
+        default='PENDING',
+    )
+    review_notes = models.TextField(blank=True)
+    paper_signal = models.ForeignKey(
+        'PaperSignal',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='journal_trades',
+    )
     entry_at = models.DateTimeField(auto_now_add=True)
     exit_at = models.DateTimeField(null=True, blank=True)
 
