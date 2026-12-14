@@ -21,6 +21,16 @@ class OptionsScannerView(APIView):
             'max_spread_percent': request.query_params.get('max_spread_percent', 5),
             'max_quote_age_seconds': request.query_params.get('max_quote_age_seconds', 60),
             'limit': request.query_params.get('limit', 30),
+            'max_atm_distance_percent': request.query_params.get('max_atm_distance_percent', 1.5),
+            'min_iv': request.query_params.get('min_iv', 20),
+            'max_iv': request.query_params.get('max_iv', 15),
+            'min_volume_oi_ratio': request.query_params.get('min_volume_oi_ratio', 0.5),
+            'min_score': request.query_params.get('min_score', 0),
+            'activity_weight': request.query_params.get('activity_weight', 12),
+            'oi_change_weight': request.query_params.get('oi_change_weight', 0.5),
+            'iv_bonus': request.query_params.get('iv_bonus', 10),
+            'spread_base_bonus': request.query_params.get('spread_base_bonus', 15),
+            'spread_penalty': request.query_params.get('spread_penalty', 3),
         }
         try:
             # Validate filters before contacting a provider. Invalid user input
