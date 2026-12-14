@@ -67,7 +67,7 @@ Legend:
 - [x] Add private owner-scoped SMC screenshot evidence: PNG/JPEG/WebP validation, 5 MB size and image-dimension limits, up to five attachments per review, authenticated download/delete and file cleanup on review deletion.
 - [x] Add authenticated inline screenshot previews using temporary browser object URLs (no public media URL or unauthenticated image path).
 - [~] Production object storage/private persistent `MEDIA_ROOT`, backups, retention policy and screenshot OCR/annotation assistance remain pending; follow-through is candle-close context, not fill-level execution or realized P&L.
-- [~] Live NIFTY CE/PE scanner API and Options Terminal workspace support momentum, high-activity, OI build-up and IV screens; saved scan configurations, additional strategy-specific scans, richer ranking controls and scanner E2E coverage remain.
+- [~] Live NIFTY CE/PE scanner API and Options Terminal workspace support momentum, high-activity, OI build-up and IV screens plus authenticated user-scoped saved scan configurations; additional strategy-specific scans, richer ranking controls and scanner E2E coverage remain.
 
 ## 5. NIFTY options terminal
 - [x] Upstox NIFTY option chain; Yahoo mode explicitly reports unsupported chain data.
