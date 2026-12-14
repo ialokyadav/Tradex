@@ -40,7 +40,7 @@ class StructuredRequestLogMiddleware:
         try:
             response = self.get_response(request)
         except Exception as exc:
-            self.logger.exception(
+            self.logger.error(
                 'request_failed',
                 extra={
                     'request_id': request_id,
