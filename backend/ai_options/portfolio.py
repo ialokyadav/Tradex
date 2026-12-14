@@ -309,12 +309,31 @@ def build_broker_equity_exposure(snapshot):
     if gross_value > 0:
         for item in positions:
             item['gross_exposure_weight_percent'] = round(item['absolute_market_value'] / gross_value * 100, 4)
+
+    from market.data import STOCK_UNIVERSE
+    sector_by_symbol = {str(item.get('symbol') or '').upper(): item.get('sector') for item in STOCK_UNIVERSE}
+    sector_totals = {}
+    for item in positions:
+        symbol = str(item.get('trading_symbol') or '').upper()
+        sector = sector_by_symbol.get(symbol) or 'UNCLASSIFIED'
+        item['sector'] = sector
+        bucket = sector_totals.setdefault(sector, {'sector': sector, 'instrument_count': 0, 'gross_market_value': 0.0, 'net_market_value': 0.0})
+        bucket['instrument_count'] += 1
+        bucket['gross_market_value'] += item['absolute_market_value']
+        bucket['net_market_value'] += item['market_value']
+    sectors = sorted(sector_totals.values(), key=lambda item: item['gross_market_value'], reverse=True)
+    for item in sectors:
+        item['gross_market_value'] = round(item['gross_market_value'], 2)
+        item['net_market_value'] = round(item['net_market_value'], 2)
+        item['gross_exposure_weight_percent'] = round(item['gross_market_value'] / gross_value * 100, 4) if gross_value else None
     hhi = sum((item['absolute_market_value'] / gross_value) ** 2 for item in positions) if gross_value > 0 else None
     return {
         'status': 'AVAILABLE' if positions else 'NO_ELIGIBLE_EQUITY_HOLDINGS',
         'source': 'upstox',
         'captured_at': snapshot.get('captured_at'),
         'positions': positions,
+        'sector_breakdown': sectors,
+        'sector_classification_source': 'TradeX local static STOCK_UNIVERSE metadata; unlisted broker symbols remain UNCLASSIFIED.',
         'summary': {
             'instrument_count': len(positions),
             'gross_market_value': round(gross_value, 2),
@@ -327,8 +346,326 @@ def build_broker_equity_exposure(snapshot):
         'method': 'Signed broker quantities multiplied by broker-reported last prices. Holdings quantity includes quantity_t1. Same instrument keys are combined across holdings and short-term positions; gross exposure weights use absolute market values.',
         'limitations': [
             'Broker-reported last prices are snapshot marks and are not guaranteed executable prices.',
-            'This cash-equity/ETF concentration view is not VaR, volatility, drawdown, sector exposure, tax cost basis or broker margin.',
+            'This cash-equity/ETF concentration view is not VaR, volatility, drawdown, tax cost basis or broker margin. Sector labels are only as complete as the local static STOCK_UNIVERSE metadata; unknown symbols remain unclassified.',
             'No missing or stale price is replaced with Yahoo or synthetic data; rows without valid broker marks are excluded.',
         ],
         'disclaimer': 'Read-only analysis of the Upstox account snapshot. No orders are placed, modified or cancelled.',
+    }
+
+
+
+def _provider_quote_timestamp(value):
+    if value is None:
+        return None
+    try:
+        parsed = datetime.fromisoformat(str(value).replace('Z', '+00:00'))
+    except (TypeError, ValueError):
+        try:
+            stamp = float(value)
+            if stamp > 100_000_000_000:
+                stamp /= 1000
+            parsed = datetime.fromtimestamp(stamp, tz=dt_timezone.utc)
+        except (TypeError, ValueError, OverflowError, OSError):
+            return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=dt_timezone.utc)
+    return parsed.astimezone(dt_timezone.utc)
+
+
+def _provider_quote_map(payload):
+    result = {}
+    if not isinstance(payload, dict):
+        return result
+    for key, item in payload.items():
+        if not isinstance(item, dict):
+            continue
+        instrument_key = str(item.get('instrument_token') or str(key).replace(':', '|', 1))
+        result[instrument_key] = item
+    return result
+
+
+def build_broker_derivatives_exposure(snapshot, provider, max_quote_age_seconds=60):
+    """Aggregate actual supported NSE/BSE equity/index F&O positions from Upstox.
+
+    Options use Upstox's own option-Greeks endpoint; futures use unit delta.
+    Both require timestamped V3 exchange quote marks. Quantity is the signed
+    broker net quantity in underlying units, not a count of lots.
+    """
+    if not isinstance(snapshot, dict):
+        raise ValueError('Broker portfolio snapshot must be an object.')
+    if getattr(provider, 'name', None) != 'upstox':
+        raise ValueError('Broker derivatives risk is available only from Upstox.')
+    raw_positions = snapshot.get('positions') or []
+    if not isinstance(raw_positions, list):
+        raise ValueError('Broker positions section is not a list.')
+
+    active = []
+    skipped = []
+    for row in raw_positions:
+        if not isinstance(row, dict):
+            skipped.append({'instrument': 'Unknown', 'reason': 'Malformed broker position row.'})
+            continue
+        key = str(row.get('instrument_token') or row.get('instrument_key') or '').strip()
+        symbol = str(row.get('trading_symbol') or row.get('tradingsymbol') or key or 'Unknown')
+        try:
+            raw_quantity = float(row.get('quantity') or 0)
+        except (TypeError, ValueError, OverflowError):
+            skipped.append({'instrument': symbol, 'reason': 'Broker net quantity is invalid.'})
+            continue
+        if not isfinite(raw_quantity) or not raw_quantity.is_integer():
+            skipped.append({'instrument': symbol, 'reason': 'Broker net quantity is not a finite whole number.'})
+            continue
+        if raw_quantity == 0:
+            continue
+        if not key:
+            skipped.append({'instrument': symbol, 'reason': 'Broker instrument key is missing.'})
+            continue
+        active.append({'instrument_key': key, 'trading_symbol': symbol, 'quantity_units': int(raw_quantity)})
+
+    if not active:
+        return {
+            'status': 'AVAILABLE',
+            'source': 'upstox',
+            'captured_at': snapshot.get('captured_at'),
+            'positions': [],
+            'underlyings': [],
+            'summary': {'position_count': 0, 'delta_notional': 0, 'gross_delta_notional': 0},
+            'skipped_positions': skipped,
+            'detail': 'No non-zero open derivatives positions were returned.',
+        }
+
+    contract_map = provider.option_contracts_for_keys([item['instrument_key'] for item in active])
+    matched = []
+    for position in active:
+        contract = contract_map.get(position['instrument_key'])
+        if not contract:
+            skipped.append({'instrument': position['trading_symbol'], 'reason': 'Not found in the current supported NSE/BSE equity/index F&O instrument master.'})
+            continue
+        matched.append((position, contract))
+
+    if not matched:
+        return {
+            'status': 'NO_ELIGIBLE_DERIVATIVES',
+            'source': 'upstox',
+            'captured_at': snapshot.get('captured_at'),
+            'positions': [],
+            'underlyings': [],
+            'summary': {'position_count': 0, 'delta_notional': 0, 'gross_delta_notional': 0},
+            'skipped_positions': skipped,
+            'detail': 'No open NSE/BSE equity/index futures or options matched the current broker instrument master.',
+        }
+
+    option_keys = [
+        position['instrument_key']
+        for position, contract in matched
+        if contract.get('instrument_type') in ('CE', 'PE')
+    ]
+    option_greeks = provider.option_greeks(option_keys) if option_keys else {}
+    quote_keys = set()
+    for position, contract in matched:
+        quote_keys.add(position['instrument_key'])
+        if contract.get('instrument_type') in ('CE', 'PE') and contract.get('underlying_key'):
+            quote_keys.add(contract['underlying_key'])
+    quote_keys = sorted(quote_keys)
+    quote_payload = {}
+    for offset in range(0, len(quote_keys), 500):
+        quote_payload.update(provider.full_market_quotes(quote_keys[offset:offset + 500]) or {})
+    quotes = _provider_quote_map(quote_payload)
+
+    now = datetime.now(dt_timezone.utc)
+    try:
+        max_age = float(max_quote_age_seconds)
+    except (TypeError, ValueError, OverflowError):
+        max_age = 60.0
+    if not isfinite(max_age) or max_age <= 0:
+        max_age = 60.0
+
+    output = []
+    by_underlying = {}
+    for position, contract in matched:
+        key = position['instrument_key']
+        symbol = position['trading_symbol']
+        kind = str(contract.get('instrument_type') or '').upper()
+        option_quote = quotes.get(key)
+        if not isinstance(option_quote, dict):
+            skipped.append({'instrument': symbol, 'reason': 'No V3 full-market quote was returned for this derivative.'})
+            continue
+        quote_time = _provider_quote_timestamp(option_quote.get('timestamp'))
+        age = (now - quote_time).total_seconds() if quote_time else None
+        if age is None or age < -5 or age > max_age:
+            skipped.append({'instrument': symbol, 'reason': 'Derivative quote is stale or has no verifiable exchange timestamp.'})
+            continue
+        try:
+            ltp = float(option_quote.get('last_price'))
+            if not isfinite(ltp) or ltp <= 0:
+                raise ValueError
+        except (TypeError, ValueError, OverflowError):
+            skipped.append({'instrument': symbol, 'reason': 'Derivative broker last price is invalid.'})
+            continue
+
+        underlying_key = str(contract.get('underlying_key') or '')
+        underlying_symbol = str(contract.get('underlying_symbol') or 'Unknown')
+        if kind == 'FUT':
+            delta = 1.0
+            gamma = theta = vega = iv = None
+            underlying_price = ltp
+            greeks_source = 'FUTURE_UNIT_DELTA'
+        elif kind in ('CE', 'PE'):
+            greek_row = option_greeks.get(key)
+            if not isinstance(greek_row, dict):
+                skipped.append({'instrument': symbol, 'reason': 'Upstox returned no option-Greeks record for this contract.'})
+                continue
+            underlying_quote = quotes.get(underlying_key)
+            if not isinstance(underlying_quote, dict):
+                skipped.append({'instrument': symbol, 'reason': 'No broker quote was returned for the underlying instrument.'})
+                continue
+            underlying_time = _provider_quote_timestamp(underlying_quote.get('timestamp'))
+            underlying_age = (now - underlying_time).total_seconds() if underlying_time else None
+            if underlying_age is None or underlying_age < -5 or underlying_age > max_age:
+                skipped.append({'instrument': symbol, 'reason': 'Underlying quote is stale or has no verifiable exchange timestamp.'})
+                continue
+            try:
+                underlying_price = float(underlying_quote.get('last_price'))
+                delta = float(greek_row.get('delta'))
+                gamma = float(greek_row.get('gamma'))
+                theta = float(greek_row.get('theta'))
+                vega = float(greek_row.get('vega'))
+                iv = float(greek_row.get('iv'))
+                if not all(isfinite(value) for value in (underlying_price, delta, gamma, theta, vega, iv)):
+                    raise ValueError
+                if underlying_price <= 0 or not -1.5 <= delta <= 1.5 or iv < 0:
+                    raise ValueError
+            except (TypeError, ValueError, OverflowError):
+                skipped.append({'instrument': symbol, 'reason': 'Upstox option Greeks or underlying price failed numeric validation.'})
+                continue
+            greeks_source = 'UPSTOX_V3_OPTION_GREEK'
+        else:
+            skipped.append({'instrument': symbol, 'reason': 'Only CE/PE options and FUT contracts are supported.'})
+            continue
+
+        quantity = position['quantity_units']
+        delta_notional = delta * quantity * underlying_price
+        exposure = {
+            'delta_units': delta * quantity,
+            'delta_notional': delta_notional,
+            'gamma_units': gamma * quantity if gamma is not None else None,
+            'theta_provider_units': theta * quantity if theta is not None else None,
+            'vega_provider_units': vega * quantity if vega is not None else None,
+        }
+        item = {
+            'instrument_key': key,
+            'trading_symbol': symbol,
+            'underlying_key': underlying_key,
+            'underlying_symbol': underlying_symbol,
+            'underlying_type': contract.get('underlying_type'),
+            'segment': contract.get('segment'),
+            'instrument_type': kind,
+            'expiry': contract.get('expiry'),
+            'strike_price': contract.get('strike_price'),
+            'quantity_units': quantity,
+            'side': 'BUY' if quantity > 0 else 'SELL',
+            'last_price': ltp,
+            'underlying_price': underlying_price,
+            'iv_decimal': iv,
+            'greeks_source': greeks_source,
+            'quote_timestamp': quote_time.isoformat(),
+            'quote_age_seconds': round(age, 3),
+            'exposure': {name: round(value, 6) if value is not None else None for name, value in exposure.items()},
+        }
+        output.append(item)
+        group = by_underlying.setdefault(underlying_symbol, {
+            'underlying_symbol': underlying_symbol,
+            'underlying_type': contract.get('underlying_type'),
+            'position_count': 0,
+            'delta_notional': 0.0,
+            'gross_delta_notional': 0.0,
+            'delta_units': 0.0,
+        })
+        group['position_count'] += 1
+        group['delta_notional'] += delta_notional
+        group['gross_delta_notional'] += abs(delta_notional)
+        group['delta_units'] += delta * quantity
+
+    net_delta_notional = sum(item['exposure']['delta_notional'] for item in output)
+    gross_delta_notional = sum(abs(item['exposure']['delta_notional']) for item in output)
+    for item in by_underlying.values():
+        item['delta_notional'] = round(item['delta_notional'], 2)
+        item['gross_delta_notional'] = round(item['gross_delta_notional'], 2)
+        item['delta_units'] = round(item['delta_units'], 6)
+    return {
+        'status': 'AVAILABLE' if output and not skipped else ('PARTIAL' if output else 'NO_FRESH_ELIGIBLE_QUOTES'),
+        'source': 'upstox',
+        'captured_at': snapshot.get('captured_at'),
+        'positions': output,
+        'underlyings': sorted(by_underlying.values(), key=lambda item: item['gross_delta_notional'], reverse=True),
+        'summary': {
+            'position_count': len(output),
+            'delta_notional': round(net_delta_notional, 2),
+            'gross_delta_notional': round(gross_delta_notional, 2),
+            'skipped_count': len(skipped),
+        },
+        'skipped_positions': skipped,
+        'method': 'Signed broker net quantities are treated as underlying units. Equity/index options use Upstox V3 option Greeks; futures use unit delta. Delta notional is first-order delta × signed quantity × fresh underlying mark. All derivative and underlying marks must have a verifiable V3 exchange timestamp within the configured freshness limit.',
+        'limitations': [
+            'Delta notional is a first-order directional exposure estimate, not market value, margin, VaR, liquidation value or a forecast.',
+            'Upstox-reported theta and vega are exposed in provider units; no unverified per-day or per-volatility-point conversion is applied.',
+            'Only current NSE/BSE equity/index CE/PE and FUT contracts are included. Currency, commodity, debt and expired contracts are excluded.',
+            'No missing/stale quote or Greek is substituted with Yahoo or synthetic data.',
+        ],
+        'disclaimer': 'Read-only analysis of actual Upstox broker positions. No orders are placed, modified or cancelled.',
+    }
+
+
+def build_cross_asset_exposure(equity_result, derivatives_result):
+    """Combine marked cash equity/ETF values with derivative delta-notional exposures."""
+    equity_summary = (equity_result or {}).get('summary') or {}
+    derivative_summary = (derivatives_result or {}).get('summary') or {}
+    equity_gross = float(equity_summary.get('gross_market_value') or 0)
+    equity_net = float(equity_summary.get('net_market_value') or 0)
+    derivative_gross = float(derivative_summary.get('gross_delta_notional') or 0)
+    derivative_net = float(derivative_summary.get('delta_notional') or 0)
+    equity_positions = (equity_result or {}).get('positions') or []
+    derivative_positions = (derivatives_result or {}).get('positions') or []
+    buckets = []
+    for item in equity_positions:
+        buckets.append({
+            'asset_class': 'CASH_EQUITY_ETF',
+            'instrument': item.get('trading_symbol'),
+            'exposure': float(item.get('market_value') or 0),
+            'gross_exposure': abs(float(item.get('market_value') or 0)),
+            'sector': item.get('sector') or 'UNCLASSIFIED',
+        })
+    for item in derivative_positions:
+        value = float((item.get('exposure') or {}).get('delta_notional') or 0)
+        buckets.append({
+            'asset_class': 'FUTURES_OPTIONS_DELTA',
+            'instrument': item.get('trading_symbol'),
+            'exposure': value,
+            'gross_exposure': abs(value),
+            'sector': 'DERIVATIVES',
+            'underlying_symbol': item.get('underlying_symbol'),
+        })
+    combined_gross = equity_gross + derivative_gross
+    combined_net = equity_net + derivative_net
+    hhi = sum((item['gross_exposure'] / combined_gross) ** 2 for item in buckets) if combined_gross > 0 else None
+    return {
+        'status': 'AVAILABLE' if buckets else 'NO_ELIGIBLE_EXPOSURES',
+        'summary': {
+            'cash_equity_gross_market_value': round(equity_gross, 2),
+            'cash_equity_net_market_value': round(equity_net, 2),
+            'derivatives_gross_delta_notional': round(derivative_gross, 2),
+            'derivatives_net_delta_notional': round(derivative_net, 2),
+            'combined_gross_delta_adjusted_exposure': round(combined_gross, 2),
+            'combined_net_delta_adjusted_exposure': round(combined_net, 2),
+            'concentration_hhi': round(hhi, 6) if hhi is not None else None,
+            'effective_exposure_buckets': round(1 / hhi, 4) if hhi else None,
+            'cash_equity_status': (equity_result or {}).get('status', 'UNAVAILABLE'),
+            'derivatives_status': (derivatives_result or {}).get('status', 'UNAVAILABLE'),
+        },
+        'buckets': buckets,
+        'limitations': [
+            'This is a marked exposure dashboard, not a unified VaR, expected shortfall, margin or liquidation engine.',
+            'Cash equity market value and derivative delta notional are different exposure measures; combining them is a directional comparison, not an accounting balance.',
+            'Derivative gamma, theta and vega remain separate sensitivities and are not added to cash-equity market value.',
+        ],
     }
