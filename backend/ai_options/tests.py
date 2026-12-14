@@ -2399,7 +2399,7 @@ class BrokerPortfolioGreeksAPITests(TestCase):
         response = self.client.get('/api/options/portfolio/broker/greeks/')
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.data['status'], 'AVAILABLE')
+        self.assertEqual(response.data['status'], 'PARTIAL')
         self.assertEqual(response.data['coverage']['greeks_calculated'], 2)
         self.assertEqual(response.data['coverage']['skipped'], 1)
         self.assertEqual(response.data['portfolio_greeks']['delta'], 40.0)
