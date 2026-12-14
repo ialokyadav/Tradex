@@ -160,3 +160,39 @@ The scanner's score is a rule-based confluence ranking, not a probability of pro
 ## Analytics and risk note
 
 The market-structure engine uses OHLC price-action heuristics to propose candidate order blocks, swing breaks, fair-value gaps and liquidity sweeps. Bid/ask depth is visible resting liquidity; orders can be modified or cancelled and the feed does not identify the beneficial owner. These features do **not** prove actual institutional orders, guarantee future price movement or constitute investment advice. Yahoo Finance data is not a guaranteed real-time exchange feed.
+
+
+## NIFTY Options Terminal (new modular app)
+
+The options workspace is isolated in `backend/ai_options/` and `frontend/src/features/options/`. It reuses the selected market-data provider through `market.services.get_provider`; it does not create another credential store.
+
+### Available endpoints
+
+| Method | Endpoint | Purpose |
+|---|---|---|
+| GET | `/api/options/chain/?provider=upstox` | Upstox NIFTY option chain, ATM, PCR, OI and max-pain analytics |
+| GET | `/api/options/greeks/?spot=...&strike=...&days=...&iv=...&type=CE` | Black–Scholes–Merton Greeks (IV as annual decimal) |
+| POST | `/api/options/strategy/payoff/` | Expiry payoff scenarios for up to eight option legs |
+| POST | `/api/options/ai/train/` | Train NIFTY XGBoost from selected-provider historical candles |
+| GET | `/api/options/ai/recommendation/?provider=upstox` | CE / PE / NO TRADE recommendation with premium risk levels |
+
+### Optional ML environment
+
+Install the optional model stack from the backend directory:
+
+```bash
+pip install -r requirements-ml.txt
+python manage.py runserver 127.0.0.1:8000
+```
+
+Open **Options Terminal → AI Assistant → Train / refresh XGBoost model** after the provider is configured. Training uses a chronological 70/10/20 train/validation/untouched-holdout split with no shuffle and reports holdout accuracy, balanced accuracy and log loss. Features use historical OHLCV; the label is a two-bar underlying direction class. The reported class scores are **not calibrated probabilities** and are not option-premium return forecasts. SHAP explanations are emitted when SHAP is installed.
+
+### Data and safety boundaries
+
+- Upstox is the only option-chain adapter in this implementation. The chain endpoint is broker-sourced; the UI labels it as a broker snapshot and does not claim a guaranteed streaming quote timestamp.
+- Yahoo Finance mode explicitly reports the NIFTY option chain as unavailable. Yahoo data is not silently substituted for broker options.
+- If Upstox rejects the option-contract/chain request because of token scope, entitlement, rate limits or API availability, TradeX returns an unavailable state and no fabricated contracts.
+- AI output is recommendation-only. There is no order placement route in this module. A directional score is not a calibrated probability or a guarantee.
+- Entry uses the broker ask when present (otherwise broker LTP); the 25% premium stop and 1R/2R/3R targets are mechanical risk levels, not forecast price targets. Check bid/ask spread, lot size, liquidity and brokerage separately.
+- Greeks from the chain are broker-provided where present. The standalone BSM calculator documents its European-option, constant-volatility and dividend-free assumptions.
+- Model artifacts are written under `backend/ai_options/artifacts/` and ignored by Git. Retrain locally with your own provider feed; do not commit credentials or private market data.
