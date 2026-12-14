@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, timedelta
 import math
 from decimal import Decimal, InvalidOperation
 
@@ -21,7 +21,7 @@ from .data import archive_option_chain, get_option_chain, get_option_contracts
 from .expiry import expiry_analytics
 from .greeks import black_scholes_greeks
 from .ml import train
-from .models import OptionChainSnapshot, OptionTrade, SmartAlert, SmartAlertEvent
+from .models import OptionChainSnapshot, OptionTrade, SmartAlert, SmartAlertEvent, UserRiskProfile
 from .premium_ml import forecast_chain_premiums, train_premium_forecaster
 from .risk import calculate_position_risk
 from .signals import build_recommendation
@@ -322,26 +322,167 @@ class ExpiryAnalyticsView(APIView):
             return Response({'detail': str(exc), 'status': 'UNAVAILABLE'}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
 
 
+def _risk_profile_payload(profile):
+    return {
+        'risk_percent': float(profile.risk_percent),
+        'default_lot_size': profile.default_lot_size,
+        'max_daily_loss': float(profile.max_daily_loss) if profile.max_daily_loss is not None else None,
+        'max_weekly_loss': float(profile.max_weekly_loss) if profile.max_weekly_loss is not None else None,
+        'max_trades_per_day': profile.max_trades_per_day,
+        'cooldown_minutes': profile.cooldown_minutes,
+        'max_exposure': float(profile.max_exposure) if profile.max_exposure is not None else None,
+        'kill_switch_enabled': profile.kill_switch_enabled,
+        'updated_at': profile.updated_at,
+    }
+
+
+def _user_risk_context(user, profile, now=None):
+    now = now or timezone.now()
+    today = timezone.localdate(now)
+    week_start = today - timedelta(days=today.weekday())
+    trades = OptionTrade.objects.filter(user=user)
+    daily_trades = trades.filter(entry_at__date=today)
+    daily_closed = trades.filter(exit_at__date=today, exit_premium__isnull=False)
+    weekly_closed = trades.filter(exit_at__date__gte=week_start, exit_premium__isnull=False)
+
+    def realized(rows):
+        total = Decimal('0')
+        for trade in rows:
+            direction = Decimal('1') if trade.side == 'BUY' else Decimal('-1')
+            total += (trade.exit_premium - trade.entry_premium) * trade.quantity * direction - trade.charges
+        return total
+
+    daily_pnl = realized(daily_closed)
+    weekly_pnl = realized(weekly_closed)
+    latest_trade = trades.order_by('-entry_at').first()
+    cooldown_remaining = 0
+    if profile.cooldown_minutes and latest_trade:
+        cooldown_end = latest_trade.entry_at + timedelta(minutes=profile.cooldown_minutes)
+        cooldown_remaining = max(0, int((cooldown_end - now).total_seconds()))
+
+    reasons = []
+    if profile.kill_switch_enabled:
+        reasons.append('Manual kill switch is enabled; new risk is blocked.')
+    if profile.max_daily_loss is not None and daily_pnl <= -profile.max_daily_loss:
+        reasons.append('Configured maximum daily realized loss has been reached.')
+    if profile.max_weekly_loss is not None and weekly_pnl <= -profile.max_weekly_loss:
+        reasons.append('Configured maximum weekly realized loss has been reached.')
+    if profile.max_trades_per_day is not None and daily_trades.count() >= profile.max_trades_per_day:
+        reasons.append('Configured maximum number of journaled entries for today has been reached.')
+    if cooldown_remaining > 0:
+        reasons.append(f'Cooldown is active for another {cooldown_remaining} seconds.')
+
+    return {
+        'trading_blocked': bool(reasons),
+        'block_reasons': reasons,
+        'daily_realized_pnl': round(float(daily_pnl), 2),
+        'weekly_realized_pnl': round(float(weekly_pnl), 2),
+        'journal_entries_today': daily_trades.count(),
+        'max_trades_per_day': profile.max_trades_per_day,
+        'cooldown_remaining_seconds': cooldown_remaining,
+        'latest_journal_entry_at': latest_trade.entry_at if latest_trade else None,
+        'scope_note': 'Loss caps use closed manual options-journal records only; open/unrealized P&L and trades not entered in this journal are excluded. Trade-count/cooldown guards use manual journal entry timestamps.',
+    }
+
+
+class RiskSettingsView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        profile, _ = UserRiskProfile.objects.get_or_create(user=request.user)
+        return Response({
+            'settings': _risk_profile_payload(profile),
+            'context': _user_risk_context(request.user, profile),
+        })
+
+    def patch(self, request):
+        profile, _ = UserRiskProfile.objects.get_or_create(user=request.user)
+        decimal_fields = {'risk_percent', 'max_daily_loss', 'max_weekly_loss', 'max_exposure'}
+        integer_fields = {'default_lot_size', 'max_trades_per_day', 'cooldown_minutes'}
+        boolean_fields = {'kill_switch_enabled'}
+        allowed = decimal_fields | integer_fields | boolean_fields
+        unknown = set(request.data.keys()) - allowed
+        if unknown:
+            return Response({'detail': f'Unsupported risk setting(s): {", ".join(sorted(unknown))}.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            for field in decimal_fields.intersection(request.data.keys()):
+                value = request.data[field]
+                if value in (None, '') and field != 'risk_percent':
+                    setattr(profile, field, None)
+                    continue
+                parsed = Decimal(str(value))
+                if not parsed.is_finite():
+                    raise ValueError(f'{field} must be finite.')
+                if field == 'risk_percent':
+                    if not Decimal('0') < parsed <= Decimal('100'):
+                        raise ValueError('risk_percent must be in (0, 100].')
+                elif parsed < 0:
+                    raise ValueError(f'{field} cannot be negative.')
+                setattr(profile, field, parsed)
+
+            for field in integer_fields.intersection(request.data.keys()):
+                value = request.data[field]
+                if value in (None, '') and field == 'max_trades_per_day':
+                    setattr(profile, field, None)
+                    continue
+                parsed = int(value)
+                if isinstance(value, bool) or str(parsed) != str(value).strip() and not isinstance(value, int):
+                    raise ValueError(f'{field} must be a whole number.')
+                if field == 'default_lot_size' and not 1 <= parsed <= 10000000:
+                    raise ValueError('default_lot_size must be between 1 and 10,000,000.')
+                if field == 'max_trades_per_day' and not 1 <= parsed <= 1000:
+                    raise ValueError('max_trades_per_day must be between 1 and 1000.')
+                if field == 'cooldown_minutes' and not 0 <= parsed <= 1440:
+                    raise ValueError('cooldown_minutes must be between 0 and 1440.')
+                setattr(profile, field, parsed)
+
+            for field in boolean_fields.intersection(request.data.keys()):
+                value = request.data[field]
+                if not isinstance(value, bool):
+                    raise ValueError(f'{field} must be true or false.')
+                setattr(profile, field, value)
+        except (ValueError, InvalidOperation, TypeError, OverflowError) as exc:
+            return Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
+        profile.save()
+        return Response({
+            'settings': _risk_profile_payload(profile),
+            'context': _user_risk_context(request.user, profile),
+        })
+
+
 class RiskCalculatorView(APIView):
-    permission_classes = [AllowAny]
-    authentication_classes = []
+    permission_classes = [IsAuthenticated]
 
     def post(self, request):
+        profile, _ = UserRiskProfile.objects.get_or_create(user=request.user)
+        context = _user_risk_context(request.user, profile)
         try:
+            daily_pnl = context['daily_realized_pnl']
+            lot_size = request.data.get('lot_size', profile.default_lot_size)
             result = calculate_position_risk(
                 float(request.data['capital']),
-                float(request.data['risk_percent']),
+                float(request.data.get('risk_percent', profile.risk_percent)),
                 float(request.data['entry']),
                 float(request.data['stop_loss']),
-                int(request.data.get('lot_size', 1)),
-                float(request.data.get('daily_pnl', 0)),
-                request.data.get('max_daily_loss'),
+                int(lot_size),
+                daily_pnl,
+                float(profile.max_daily_loss) if profile.max_daily_loss is not None else None,
                 float(request.data.get('exposure', 0)),
-                request.data.get('max_exposure'),
+                float(profile.max_exposure) if profile.max_exposure is not None else None,
                 str(request.data.get('side', 'BUY')).upper(),
             )
+            if context['trading_blocked']:
+                result['quantity_units'] = 0
+                result['lots'] = 0
+                result['max_loss_at_stop'] = 0
+                result['status'] = 'BLOCKED'
+                result['warnings'] = list(dict.fromkeys(result['warnings'] + context['block_reasons']))
+            result['guard_context'] = context
+            result['policy'] = _risk_profile_payload(profile)
             return Response(result)
-        except (KeyError, TypeError, ValueError) as exc:
+        except (KeyError, TypeError, ValueError, InvalidOperation) as exc:
             return Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
 
 
