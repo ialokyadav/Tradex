@@ -31,6 +31,8 @@ function EventList({ title, subtitle, rows, renderRow }) {
 export default function SmartMoneyScanner({ provider, stocks = [], onOpenChart }) {
   const [symbol, setSymbol] = useState(stocks[0]?.symbol || '');
   const [interval, setInterval] = useState('15min');
+  const [scanFilters, setScanFilters] = useState({ bias: 'any', min_score: '0', min_relative_volume: '', require_fresh_ob: false });
+  const [scoreWeights, setScoreWeights] = useState({ structure: '35', momentum: '25', volume: '20', indicator_alignment: '20' });
   const [scan, setScan] = useState(null);
   const [analysis, setAnalysis] = useState(null);
   const [multiTimeframe, setMultiTimeframe] = useState(null);
@@ -52,7 +54,11 @@ export default function SmartMoneyScanner({ provider, stocks = [], onOpenChart }
     setLoadingScan(true);
     setError('');
     try {
-      const result = await scanSMC({ provider, interval, symbols, limit: 40 });
+      const result = await scanSMC({
+        provider, interval, symbols, limit: 40,
+        filters: { ...scanFilters, min_score: Number(scanFilters.min_score), min_relative_volume: scanFilters.min_relative_volume === '' ? null : Number(scanFilters.min_relative_volume) },
+        weights: Object.fromEntries(Object.entries(scoreWeights).map(([key, value]) => [key, Number(value)])),
+      });
       setScan(result);
     } catch (err) {
       setScan(null);
@@ -125,6 +131,17 @@ export default function SmartMoneyScanner({ provider, stocks = [], onOpenChart }
         <span className="breadth-dot green"/> Source: <b>{provider === 'upstox' ? 'Upstox' : 'Yahoo Finance'}</b>
         <span>·</span><span>{scan?.count ?? 0} symbols analysed</span>
         <span>·</span><span>Scores are confluence rankings, not win probabilities</span>
+      </div>
+      <div className="smc-scan-controls">
+        <label>Bias <select className="select-dark" value={scanFilters.bias} onChange={event => setScanFilters({...scanFilters,bias:event.target.value})}><option value="any">Any</option><option value="bullish">Bullish</option><option value="bearish">Bearish</option><option value="neutral">Neutral</option></select></label>
+        <label>Minimum score <input type="number" min="0" max="100" value={scanFilters.min_score} onChange={event => setScanFilters({...scanFilters,min_score:event.target.value})}/></label>
+        <label>Minimum relative volume <input type="number" min="0" step="0.1" placeholder="No filter" value={scanFilters.min_relative_volume} onChange={event => setScanFilters({...scanFilters,min_relative_volume:event.target.value})}/></label>
+        <label className="smc-check-filter"><input type="checkbox" checked={scanFilters.require_fresh_ob} onChange={event => setScanFilters({...scanFilters,require_fresh_ob:event.target.checked})}/> Require fresh order block</label>
+        <div className="smc-weight-controls">
+          <span>Score weights</span>
+          {Object.entries(scoreWeights).map(([key,value])=><label key={key}>{key.replaceAll('_',' ')}<input type="number" min="0" max="100" value={value} onChange={event => setScoreWeights({...scoreWeights,[key]:event.target.value})}/></label>)}
+        </div>
+        <button className="refresh-btn" onClick={loadScan} disabled={loadingScan}>{loadingScan ? 'Applying…' : 'Apply filters & weights'}</button>
       </div>
       {error && <div className="data-notice sample"><span>SCANNER ERROR</span>{error}</div>}
       {loadingScan && !scan && <div className="empty-state">Scanning symbols using the selected provider…</div>}
