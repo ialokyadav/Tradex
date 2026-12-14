@@ -173,6 +173,10 @@ The options workspace is isolated in `backend/ai_options/` and `frontend/src/fea
 | GET | `/api/options/chain/?provider=upstox` | Upstox NIFTY option chain, ATM, PCR, OI and max-pain analytics |
 | GET | `/api/options/greeks/?spot=...&strike=...&days=...&iv=...&type=CE` | Black–Scholes–Merton Greeks (IV as annual decimal) |
 | POST | `/api/options/strategy/payoff/` | Expiry payoff scenarios for up to eight option legs |
+| GET/POST/DELETE | `/api/options/alerts/` | User-scoped smart alert management (authentication required) |
+| POST | `/api/options/alerts/check/` | Evaluate active alerts against the selected real provider feed |
+| GET | `/api/options/expiry/?provider=upstox` | Days to expiry, ATM IV, expected move and historical volatility |
+| POST | `/api/options/risk/calculate/` | Risk-budget sizing, lot rounding and daily-loss guardrails |
 | POST | `/api/options/ai/train/` | Train NIFTY XGBoost from selected-provider historical candles |
 | GET | `/api/options/ai/recommendation/?provider=upstox` | CE / PE / NO TRADE recommendation with premium risk levels |
 
