@@ -255,3 +255,24 @@ class StrategyRiskBudget(models.Model):
         indexes = [
             models.Index(fields=['user', 'strategy_id'], name='strategy_budget_user_idx'),
         ]
+
+
+class SavedOptionsScan(models.Model):
+    """Named, user-owned options scanner filters; never stores market snapshots."""
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name='tradex_saved_options_scans',
+    )
+    name = models.CharField(max_length=64)
+    provider = models.CharField(max_length=12, choices=[('upstox', 'Upstox'), ('yahoo', 'Yahoo Finance')], default='upstox')
+    expiry = models.CharField(max_length=10, blank=True)
+    filters = models.JSONField(default=dict)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['name', '-updated_at']
+        constraints = [
+            models.UniqueConstraint(fields=['user', 'name'], name='uniq_user_options_scan_name'),
+        ]
