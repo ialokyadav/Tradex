@@ -1,3 +1,18 @@
+import math
+
+
+def _finite_number(value, field):
+    if isinstance(value, bool):
+        raise ValueError(f'{field} must be a finite number.')
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError(f'{field} must be a finite number.') from exc
+    if not math.isfinite(number):
+        raise ValueError(f'{field} must be a finite number.')
+    return number
+
+
 def option_analytics(chain):
     rows = chain.get('chain', [])
     calls = [row for row in rows if row.get('call', {}).get('oi') is not None]
@@ -26,12 +41,18 @@ def option_analytics(chain):
 def strategy_payoff(legs, expiry_spot):
     if not isinstance(legs, list) or not legs or len(legs) > 8:
         raise ValueError('Provide between one and eight strategy legs.')
-    if float(expiry_spot) <= 0:
+    expiry_spot = _finite_number(expiry_spot, 'expiry_spot')
+    if expiry_spot <= 0:
         raise ValueError('Expiry spot must be positive.')
     pnl = 0.0
     for leg in legs:
         kind, side = str(leg.get('type', '')).upper(), str(leg.get('side', '')).upper()
-        strike, premium, quantity = float(leg['strike']), float(leg['premium']), int(leg['quantity'])
+        strike = _finite_number(leg['strike'], 'strike')
+        premium = _finite_number(leg['premium'], 'premium')
+        raw_quantity = _finite_number(leg['quantity'], 'quantity')
+        if not raw_quantity.is_integer():
+            raise ValueError('quantity must be a positive integer.')
+        quantity = int(raw_quantity)
         if kind not in ('CE', 'PE') or side not in ('BUY', 'SELL') or strike <= 0 or premium < 0 or quantity <= 0:
             raise ValueError('Each leg requires valid CE/PE, BUY/SELL, strike, premium and quantity.')
         intrinsic = max(0, expiry_spot - strike) if kind == 'CE' else max(0, strike - expiry_spot)
@@ -67,7 +88,7 @@ def calculate_option_charges(legs, schedule):
         'sebi_per_crore',
         'stamp_duty_percent',
     )
-    rates = {key: float(schedule.get(key, 0) or 0) for key in keys}
+    rates = {key: _finite_number(schedule.get(key, 0) or 0, key) for key in keys}
     if any(value < 0 for value in rates.values()):
         raise ValueError('Charge rates cannot be negative.')
 
@@ -75,8 +96,11 @@ def calculate_option_charges(legs, schedule):
     sell_turnover = 0.0
     for leg in legs:
         side = str(leg.get('side', '')).upper()
-        premium = float(leg['premium'])
-        quantity = int(leg['quantity'])
+        premium = _finite_number(leg['premium'], 'premium')
+        raw_quantity = _finite_number(leg['quantity'], 'quantity')
+        if not raw_quantity.is_integer():
+            raise ValueError('quantity must be a positive integer.')
+        quantity = int(raw_quantity)
         if side not in ('BUY', 'SELL') or premium < 0 or quantity <= 0:
             raise ValueError('Each leg requires BUY/SELL, a non-negative premium and positive quantity.')
         turnover = premium * quantity
