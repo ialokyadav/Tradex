@@ -1229,11 +1229,14 @@ class OptionMarginEstimateView(APIView):
                 return Response({'detail': f'Instrument {instrument_key}: transaction_type must be BUY or SELL.'},
                                 status=status.HTTP_400_BAD_REQUEST)
             try:
-                quantity = int(item.get('quantity'))
-            except (TypeError, ValueError, OverflowError):
-                return Response({'detail': f'Instrument {instrument_key}: quantity must be a positive lot multiple.'},
+                raw_quantity = Decimal(str(item.get('quantity')))
+                if not raw_quantity.is_finite() or raw_quantity != raw_quantity.to_integral_value():
+                    raise InvalidOperation
+                quantity = int(raw_quantity)
+            except (TypeError, ValueError, InvalidOperation, OverflowError):
+                return Response({'detail': f'Instrument {instrument_key}: quantity must be a positive whole-number lot multiple.'},
                                 status=status.HTTP_400_BAD_REQUEST)
-            if quantity <= 0 or quantity % contract['lot_size'] != 0:
+            if quantity <= 0 or quantity > 2_147_483_647 or quantity % contract['lot_size'] != 0:
                 return Response({'detail': f'Instrument {instrument_key}: quantity must be a positive multiple of lot size {contract["lot_size"]}.'},
                                 status=status.HTTP_400_BAD_REQUEST)
             if contract['freeze_quantity'] and quantity > contract['freeze_quantity']:
