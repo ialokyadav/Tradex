@@ -648,8 +648,11 @@ def build_cross_asset_exposure(equity_result, derivatives_result):
     combined_gross = equity_gross + derivative_gross
     combined_net = equity_net + derivative_net
     hhi = sum((item['gross_exposure'] / combined_gross) ** 2 for item in buckets) if combined_gross > 0 else None
+    equity_available = (equity_result or {}).get('status') == 'AVAILABLE'
+    derivatives_available = (derivatives_result or {}).get('status') in ('AVAILABLE', 'PARTIAL')
+    combined_status = 'AVAILABLE' if equity_available and derivatives_available else ('PARTIAL' if buckets else 'NO_ELIGIBLE_EXPOSURES')
     return {
-        'status': 'AVAILABLE' if buckets else 'NO_ELIGIBLE_EXPOSURES',
+        'status': combined_status,
         'summary': {
             'cash_equity_gross_market_value': round(equity_gross, 2),
             'cash_equity_net_market_value': round(equity_net, 2),
@@ -661,6 +664,8 @@ def build_cross_asset_exposure(equity_result, derivatives_result):
             'effective_exposure_buckets': round(1 / hhi, 4) if hhi else None,
             'cash_equity_status': (equity_result or {}).get('status', 'UNAVAILABLE'),
             'derivatives_status': (derivatives_result or {}).get('status', 'UNAVAILABLE'),
+            'equity_coverage_available': equity_available,
+            'derivatives_coverage_available': derivatives_available,
         },
         'buckets': buckets,
         'limitations': [
