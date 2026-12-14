@@ -1179,6 +1179,103 @@ class OptionTradeCloseView(APIView):
         return Response(_serialize_option_trade(trade))
 
 
+class OptionMarginEstimateView(APIView):
+    """Read-only margin estimate from Upstox; this endpoint never places orders."""
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        provider_name = str(request.data.get('provider', 'upstox')).lower()
+        if provider_name != 'upstox':
+            return Response(
+                {'detail': 'Official basket margin estimates are available only through Upstox; Yahoo Finance has no margin API.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        try:
+            expiry = date.fromisoformat(str(request.data.get('expiry', '')))
+        except ValueError:
+            return Response({'detail': 'Provide the NIFTY option expiry as YYYY-MM-DD.'}, status=status.HTTP_400_BAD_REQUEST)
+        if expiry < date.today():
+            return Response({'detail': 'Expiry must not be in the past.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        raw_instruments = request.data.get('instruments')
+        if not isinstance(raw_instruments, list) or not 1 <= len(raw_instruments) <= 20:
+            return Response({'detail': 'Provide between 1 and 20 NIFTY option legs.'}, status=status.HTTP_400_BAD_REQUEST)
+        product = str(request.data.get('product', 'I')).upper()
+        if product not in ('I', 'D'):
+            return Response({'detail': 'Choose product I (intraday) or D (delivery/carry-forward).'}, status=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            contracts_data = get_option_contracts('upstox', expiry.isoformat())
+            contract_map = {item['instrument_key']: item for item in contracts_data['contracts']}
+        except (MarketDataError, ValueError) as exc:
+            return Response({'status': 'UNAVAILABLE', 'source': 'upstox', 'detail': str(exc)},
+                            status=status.HTTP_503_SERVICE_UNAVAILABLE)
+
+        normalized = []
+        seen = set()
+        for index, item in enumerate(raw_instruments):
+            if not isinstance(item, dict):
+                return Response({'detail': f'Instrument at index {index} must be an object.'}, status=status.HTTP_400_BAD_REQUEST)
+            instrument_key = str(item.get('instrument_key', '')).strip()
+            if not instrument_key or instrument_key in seen:
+                return Response({'detail': 'Each instrument_key must be present and unique.'}, status=status.HTTP_400_BAD_REQUEST)
+            seen.add(instrument_key)
+            contract = contract_map.get(instrument_key)
+            if contract is None:
+                return Response({'detail': f'Instrument {instrument_key} is not a NIFTY CE/PE contract for the selected expiry.'},
+                                status=status.HTTP_400_BAD_REQUEST)
+            transaction_type = str(item.get('transaction_type', '')).upper()
+            if transaction_type not in ('BUY', 'SELL'):
+                return Response({'detail': f'Instrument {instrument_key}: transaction_type must be BUY or SELL.'},
+                                status=status.HTTP_400_BAD_REQUEST)
+            try:
+                quantity = int(item.get('quantity'))
+            except (TypeError, ValueError, OverflowError):
+                return Response({'detail': f'Instrument {instrument_key}: quantity must be a positive lot multiple.'},
+                                status=status.HTTP_400_BAD_REQUEST)
+            if quantity <= 0 or quantity % contract['lot_size'] != 0:
+                return Response({'detail': f'Instrument {instrument_key}: quantity must be a positive multiple of lot size {contract["lot_size"]}.'},
+                                status=status.HTTP_400_BAD_REQUEST)
+            if contract['freeze_quantity'] and quantity > contract['freeze_quantity']:
+                return Response({'detail': f'Instrument {instrument_key}: quantity exceeds freeze quantity {contract["freeze_quantity"]}.'},
+                                status=status.HTTP_400_BAD_REQUEST)
+            leg = {
+                'instrument_key': instrument_key,
+                'quantity': quantity,
+                'transaction_type': transaction_type,
+                'product': product,
+            }
+            if item.get('price') not in (None, ''):
+                try:
+                    price = Decimal(str(item['price']))
+                    if not price.is_finite() or price <= 0:
+                        raise InvalidOperation
+                except (InvalidOperation, TypeError, ValueError):
+                    return Response({'detail': f'Instrument {instrument_key}: price must be a positive finite number.'},
+                                    status=status.HTTP_400_BAD_REQUEST)
+                leg['price'] = float(price)
+            normalized.append(leg)
+
+        try:
+            margin = get_provider('upstox').margin_estimate(normalized)
+        except MarketDataError as exc:
+            return Response({'status': 'UNAVAILABLE', 'source': 'upstox', 'detail': str(exc)},
+                            status=status.HTTP_503_SERVICE_UNAVAILABLE)
+        return Response({
+            'source': 'upstox',
+            'status': 'BROKER_ESTIMATE',
+            'expiry': expiry.isoformat(),
+            'product': product,
+            'instrument_count': len(normalized),
+            'instruments': normalized,
+            'margin': margin,
+            'disclaimer': (
+                'Read-only estimate returned by the official Upstox margin API for this hypothetical basket. '
+                'It is not a reservation, guarantee or order; margin can change with market conditions, positions and broker rules.'
+            ),
+        })
+
+
 class OptionTradeReviewView(APIView):
     permission_classes = [IsAuthenticated]
 
