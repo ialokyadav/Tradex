@@ -110,6 +110,8 @@ function SmartMoneyPanel({ stock, provider }) {
   const breaks = (analysis?.structure_breaks || []).slice(-4).reverse();
   const gaps = (analysis?.fair_value_gaps || []).slice(-4).reverse();
   const sweeps = (analysis?.liquidity_sweeps || []).slice(-4).reverse();
+  const liquidityPools = (analysis?.liquidity_pools || []).slice(-4).reverse();
+  const dealingRange = analysis?.dealing_range || {};
   const price = value => money(value);
   const bidShare = flow?.depth_imbalance_percent == null
     ? 50
@@ -138,6 +140,13 @@ function SmartMoneyPanel({ stock, provider }) {
         <article className="smart-signal-card">
           <div><b>LIQUIDITY SWEEPS</b><span>Wick through and close back</span></div>
           {sweeps.length ? sweeps.map((event, i) => <p key={"sw-" + event.index + "-" + i}><i className="smart-sweep-dot"/><strong>{event.side.includes('buy') ? 'BSL' : 'SSL'}</strong><span>{price(event.level)}</span><em>SWEEP</em></p>) : <small>No qualifying liquidity sweep in this candle window.</small>}
+        </article>
+        <article className="smart-signal-card">
+          <div><b>EQUAL HIGHS / LOWS</b><span>Potential resting liquidity pools</span></div>
+          {liquidityPools.length ? liquidityPools.map((pool, i) => <p key={"pool-" + pool.type + "-" + i}><i className="smart-sweep-dot"/><strong>{pool.type === 'EQUAL_HIGHS' ? 'EQH' : 'EQL'}</strong><span>{price(pool.level)}</span><em>{pool.status} · {pool.touches} touches</em></p>) : <small>No confirmed equal-high/low pool in this candle window.</small>}
+          <div className="depth-pressure-row"><span>Dealing range</span><strong>{dealingRange.zone ? dealingRange.zone.toUpperCase() : 'UNAVAILABLE'}</strong></div>
+          <div className="depth-pressure-row"><span>Low / EQ / High</span><strong>{dealingRange.low == null ? '—' : price(dealingRange.low) + ' / ' + price(dealingRange.equilibrium) + ' / ' + price(dealingRange.high)}</strong></div>
+          <small>{dealingRange.position_pct == null ? 'Not enough confirmed swing points.' : 'Price location: ' + dealingRange.position_pct + '% of recent range.'}</small>
         </article>
         <article className="smart-signal-card smart-orderflow-card">
           <div><b>LIVE ORDER-BOOK PRESSURE</b><span>Upstox depth snapshot · refreshes every 15s</span></div>
