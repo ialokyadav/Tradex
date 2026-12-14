@@ -5,6 +5,7 @@ from django.core.cache import cache
 from django.test import SimpleTestCase
 from rest_framework.test import APIClient
 
+from .analytics import analyze_market_structure
 from .institutional import _participant_positions
 from .services import MarketDataError, UpstoxMarketDataProvider, get_provider
 
@@ -115,3 +116,40 @@ class NSEParticipantPositionTests(SimpleTestCase):
         self.assertEqual(data['rows'][0]['participant'], 'FII')
         self.assertEqual(data['rows'][0]['net_position'], 200)
         self.assertEqual(data['rows'][0]['futures_index_short'], 120)
+
+
+
+class MarketStructureAnalyticsTests(SimpleTestCase):
+    def test_structure_analysis_returns_price_action_categories(self):
+        candles = [
+            {'time': i, 'open': o, 'high': h, 'low': l, 'close': close, 'volume': 1000}
+            for i, (o, h, l, close) in enumerate([
+                (100, 102, 98, 100),
+                (100, 103, 99, 102),
+                (102, 105, 101, 104),
+                (104, 108, 103, 106),
+                (106, 110, 105, 108),
+                (108, 109, 104, 105),
+                (105, 106, 100, 102),
+                (102, 103, 96, 98),
+                (98, 100, 90, 94),
+                (94, 97, 93, 96),
+                (96, 99, 95, 98),
+                (98, 112, 97, 111),
+                (109, 116, 108, 109),
+                (109, 111, 105, 106),
+                (106, 108, 103, 104),
+                (104, 106, 101, 102),
+            ])
+        ]
+
+        result = analyze_market_structure(candles)
+
+        self.assertIn('order_blocks', result)
+        self.assertIn('structure_breaks', result)
+        self.assertIn('fair_value_gaps', result)
+        self.assertIn('liquidity_sweeps', result)
+        self.assertTrue(any(item['type'] == 'BOS' for item in result['structure_breaks']))
+        self.assertTrue(any(item['side'] == 'bullish' for item in result['order_blocks']))
+        self.assertTrue(any('buy-side' in item['side'] for item in result['liquidity_sweeps']))
+        self.assertIn('do not identify', result['disclaimer'])
