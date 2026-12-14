@@ -104,7 +104,11 @@ Pass `?provider=upstox` or `?provider=yahoo` to market-data endpoints. If omitte
 
 | Method | Endpoint | Purpose |
 |---|---|---|
-| GET | `/api/health/` | Application liveness check |\n| GET | `/api/market/provider-health/?provider=upstox` | Probe the selected provider and report the latest returned NIFTY candle timestamp |\n| GET | `/api/market/breadth/?provider=upstox` | Advance/decline statistics for the tracked stocks with available quotes |\n| GET | `/api/market/sector-heatmap/?provider=upstox` | Sector averages, constituent breadth, leaders and laggards |
+| GET | `/api/health/` | Application liveness check |
+| GET | `/api/market/provider-health/?provider=upstox` | Probe the selected provider and report the latest returned NIFTY candle timestamp |
+| GET | `/api/market/breadth/?provider=upstox` | Advance/decline statistics for the tracked stocks with available quotes |
+| GET | `/api/market/sector-heatmap/?provider=upstox` | Sector averages, constituent breadth, leaders and laggards |
+| GET | `/api/market/market-internals/?provider=upstox` | 20-session highs/lows, volume expansion and relative strength versus NIFTY for eligible tracked symbols |
 | GET | `/api/market/overview/?provider=upstox` | Indices, equities, sectors and source metadata |
 | GET | `/api/market/stocks/?provider=yahoo&side=bullish&q=sbi` | Filtered provider-backed stock list |
 | GET | `/api/market/candles/SBIN/?provider=yahoo&interval=15min&outputsize=60` | Historical OHLC candles |
@@ -170,15 +174,27 @@ The options workspace is isolated in `backend/ai_options/` and `frontend/src/fea
 
 | Method | Endpoint | Purpose |
 |---|---|---|
-| GET | `/api/options/chain/?provider=upstox` | Upstox NIFTY option chain, ATM, PCR, OI and max-pain analytics; successful reads are archived |\n| GET | `/api/options/history/?provider=upstox&expiry=YYYY-MM-DD` | Read archived chain snapshots; add `strike` and `option_type=CE|PE` for a contract premium/OI/IV history |
-| GET | `/api/options/greeks/?spot=...&strike=...&days=...&iv=...&type=CE` | Black–Scholes–Merton Greeks (IV as annual decimal) |\n| GET | `/api/options/greeks/surface/?spot=...&strike=...&days=...&iv=...&type=CE` | Bounded spot/volatility sensitivity matrix for Delta, Gamma, Theta and Vega |\n| GET | `/api/options/strategy/presets/` | Common strategy structures with relative strike offsets; fill with actual chain prices |\n| POST | `/api/options/strategy/charges/` | Estimate brokerage, exchange, STT, GST, SEBI and stamp charges from user-supplied rates |
+| GET | `/api/options/chain/?provider=upstox` | Upstox NIFTY option chain, ATM, PCR, OI and max-pain analytics; successful reads are archived |
+| GET | `/api/options/contracts/?provider=upstox` | Broker contract master with strike, CE/PE, expiry, lot size, tick size and freeze quantity |
+| GET | `/api/options/history/?provider=upstox&expiry=YYYY-MM-DD` | Archived chain snapshots and selected contract history |
+| GET | `/api/options/history/?provider=upstox&expiry=YYYY-MM-DD` | Read archived chain snapshots; add `strike` and `option_type=CE|PE` for a contract premium/OI/IV history |
+| GET | `/api/options/greeks/?spot=...&strike=...&days=...&iv=...&type=CE` | Black–Scholes–Merton Greeks (IV as annual decimal) |
+| GET | `/api/options/greeks/surface/?spot=...&strike=...&days=...&iv=...&type=CE` | Bounded spot/volatility sensitivity surface |
+| GET | `/api/options/greeks/surface/?spot=...&strike=...&days=...&iv=...&type=CE` | Bounded spot/volatility sensitivity matrix for Delta, Gamma, Theta and Vega |
+| GET | `/api/options/strategy/presets/` | Common strategy structures with relative strike offsets; fill with actual chain prices |
+| POST | `/api/options/strategy/charges/` | Estimate brokerage, exchange, STT, GST, SEBI and stamp charges from user-supplied rates |
+| GET | `/api/options/strategy/presets/` | Common strategy structures and relative strike offsets |
 | POST | `/api/options/strategy/payoff/` | Expiry payoff scenarios for up to eight option legs |
-| GET/POST/DELETE | `/api/options/alerts/` | User-scoped smart alert management (authentication required) |\n| GET | `/api/options/alerts/events/` | Authenticated history of triggered alerts |
+| POST | `/api/options/strategy/charges/` | Estimated charges from user-supplied rates |
+| GET/POST/DELETE | `/api/options/alerts/` | User-scoped smart alert management (authentication required) |
+| GET | `/api/options/alerts/events/` | Authenticated history of triggered alerts |
 | POST | `/api/options/alerts/check/` | Evaluate active alerts against the selected real provider feed |
 | GET | `/api/options/expiry/?provider=upstox` | Days to expiry, ATM IV, expected move and historical volatility |
 | POST | `/api/options/risk/calculate/` | Risk-budget sizing, lot rounding and daily-loss guardrails |
 | POST | `/api/options/ai/train/` | Train NIFTY XGBoost from selected-provider historical candles |
 | GET | `/api/options/ai/recommendation/?provider=upstox` | CE / PE / NO TRADE recommendation with premium risk levels |
+| POST | `/api/options/ai/premium/train/` | Train a next-observation premium-return model from archived real Upstox chain snapshots |
+| GET | `/api/options/ai/premium/forecast/?provider=upstox` | Forecast next retained observation returns for current contracts when a qualified model exists |
 
 ### Optional ML environment
 
@@ -193,14 +209,22 @@ Open **Options Terminal → AI Assistant → Train / refresh XGBoost model** aft
 
 ### Data and safety boundaries
 
-- Upstox is the only option-chain adapter in this implementation. The chain endpoint is broker-sourced; the UI labels it as a broker snapshot and does not claim a guaranteed streaming quote timestamp.
+- Upstox is the only option-chain and option-contract master adapter in this implementation. The chain endpoint is broker-sourced; the UI labels it as a broker snapshot and does not claim a guaranteed streaming quote timestamp.
 - Yahoo Finance mode explicitly reports the NIFTY option chain as unavailable. Yahoo data is not silently substituted for broker options.
 - If Upstox rejects the option-contract/chain request because of token scope, entitlement, rate limits or API availability, TradeX returns an unavailable state and no fabricated contracts.
 - AI output is recommendation-only. There is no order placement route in this module. A directional score is not a calibrated probability or a guarantee.
 - Entry uses the broker ask when present (otherwise broker LTP); the 25% premium stop and 1R/2R/3R targets are mechanical risk levels, not forecast price targets. Check bid/ask spread, lot size, liquidity and brokerage separately.
 - Greeks from the chain are broker-provided where present. The standalone BSM calculator documents its European-option, constant-volatility and dividend-free assumptions.
 - Model artifacts are written under `backend/ai_options/artifacts/` and ignored by Git. Retrain locally with your own provider feed; do not commit credentials or private market data.
-\n### Options archive, IV history and advanced tools\n\nEvery successful Upstox option-chain read is now retained as an append-only snapshot in the configured TradeX database. The Chain History workspace can show full-chain captures or a selected strike/CE-PE mark history. History begins when this version is deployed and the chain API is called; it does not backfill old exchange data. The archive supports observed ATM IV Rank and IV Percentile for a selected expiry once at least two observations exist. Those statistics are only as representative as the captured observations and should not be treated as a full IV history series until enough sessions have been collected.\n\nThe Greeks workspace includes a Black–Scholes–Merton sensitivity surface. It is a model scenario grid, not a broker margin engine. The Strategy Builder can load common structures using strikes and premiums returned in the currently loaded option chain. The Charges tab requires the user to enter their current broker and statutory schedule; TradeX does not guess rates and labels the result as an estimate. No margin estimate is displayed in the absence of a supported broker/exchange margin source.\n\nThe Market Breadth workspace derives advance/decline and sector information only from the returned tracked-stock universe. It is not complete exchange-wide market breadth. Provider Health probes historical NIFTY candles and reports the latest returned timestamp; a successful probe is not proof of a live streaming quote.\n
+
+### Options archive, IV history and advanced tools
+
+Every successful Upstox option-chain read is now retained as an append-only snapshot in the configured TradeX database. The Chain History workspace can show full-chain captures or a selected strike/CE-PE mark history. History begins when this version is deployed and the chain API is called; it does not backfill old exchange data. The archive supports observed ATM IV Rank and IV Percentile for a selected expiry once at least two observations exist. Those statistics are only as representative as the captured observations and should not be treated as a full IV history series until enough sessions have been collected.
+
+The Greeks workspace includes a Black–Scholes–Merton sensitivity surface. It is a model scenario grid, not a broker margin engine. The Strategy Builder can load common structures using strikes and premiums returned in the currently loaded option chain. The Charges tab requires the user to enter their current broker and statutory schedule; TradeX does not guess rates and labels the result as an estimate. No margin estimate is displayed in the absence of a supported broker/exchange margin source.
+
+The Market Breadth workspace derives advance/decline and sector information only from the returned tracked-stock universe. Its extended 20-session internals endpoint computes new highs/lows, volume expansion and relative strength only where the selected provider returns at least 21 valid daily candles. It is not complete exchange-wide market breadth. Provider Health probes historical NIFTY candles and reports the latest returned timestamp; a successful probe is not proof of a live streaming quote.
+
 ### Running alerts when the browser is closed
 
 TradeX includes a scheduled Django command that evaluates active alerts for all users, records one-shot trigger events, and uses a local process lock to prevent overlapping runs on the same host. Schedule it during market hours with cron or an equivalent task scheduler. Example on macOS/Linux (replace paths with your own):
