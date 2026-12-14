@@ -32,7 +32,7 @@ def _features(candles):
         labels.append(2 if future_return > 0.0015 else 0 if future_return < -0.0015 else 1)
     return rows, labels
 
-def train(candles):
+def train(candles, provider_name='upstox', interval='15min'):
     try:
         import numpy as np
         from sklearn.metrics import accuracy_score, balanced_accuracy_score, log_loss
@@ -61,15 +61,18 @@ def train(candles):
     final.fit(np.asarray(x[:valid_end]), np.asarray(y[:valid_end]), verbose=False)
     MODEL_DIR.mkdir(parents=True, exist_ok=True)
     final.save_model(str(MODEL_PATH))
-    META_PATH.write_text(json.dumps({'features': FEATURES, 'metrics': metrics}, indent=2))
+    META_PATH.write_text(json.dumps({'features': FEATURES, 'metrics': metrics, 'provider': provider_name, 'interval': interval}, indent=2))
     return metrics
 
-def predict(candles):
+def predict(candles, provider_name='upstox', interval='15min'):
     if not MODEL_PATH.exists() or not META_PATH.exists():
         return {'available': False, 'reason': 'NIFTY XGBoost model is not trained. Run the documented training command using real historical provider candles.'}
     try:
         import numpy as np
         from xgboost import XGBClassifier
+        metadata = json.loads(META_PATH.read_text())
+        if metadata.get('provider') != provider_name or metadata.get('interval') != interval:
+            return {'available': False, 'reason': 'The saved model was trained with a different data provider or timeframe. Retrain using the currently selected source and interval.'}
         rows, _ = _features(candles + [candles[-1], candles[-1], candles[-1]])
         model = XGBClassifier()
         model.load_model(str(MODEL_PATH))
