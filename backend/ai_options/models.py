@@ -1,6 +1,7 @@
 from django.conf import settings
 from django.db import models
 
+
 class SmartAlert(models.Model):
     PRICE = 'PRICE'
     OPTION_PREMIUM = 'OPTION_PREMIUM'
@@ -27,3 +28,24 @@ class SmartAlert(models.Model):
 
     class Meta:
         ordering = ['-created_at']
+
+
+class OptionChainSnapshot(models.Model):
+    """Append-only snapshots captured from the selected, supported broker feed."""
+    provider = models.CharField(max_length=12)
+    underlying = models.CharField(max_length=24, default='NIFTY')
+    expiry = models.CharField(max_length=10)
+    spot = models.DecimalField(max_digits=14, decimal_places=4)
+    atm_iv = models.DecimalField(max_digits=12, decimal_places=8, null=True, blank=True)
+    chain = models.JSONField()
+    provider_timestamp = models.CharField(max_length=64, blank=True)
+    captured_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-captured_at']
+        indexes = [
+            models.Index(
+                fields=['provider', 'underlying', 'expiry', 'captured_at'],
+                name='opt_snap_history_idx',
+            ),
+        ]
