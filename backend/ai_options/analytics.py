@@ -169,10 +169,19 @@ def strategy_risk_profile(legs):
         })
 
     knots = sorted({0.0, *[leg['strike'] for leg in normalized]})
-    points = [
-        {'spot': spot, 'pnl': strategy_payoff(normalized, spot)}
-        for spot in knots
-    ]
+    def expiry_pnl(spot):
+        total = 0.0
+        for leg in normalized:
+            intrinsic = (
+                max(0.0, spot - leg['strike'])
+                if leg['type'] == 'CE'
+                else max(0.0, leg['strike'] - spot)
+            )
+            leg_pnl = (intrinsic - leg['premium']) * leg['quantity']
+            total += leg_pnl if leg['side'] == 'BUY' else -leg_pnl
+        return round(total, 2)
+
+    points = [{'spot': spot, 'pnl': expiry_pnl(spot)} for spot in knots]
     pnl_values = [point['pnl'] for point in points]
 
     call_tail_slope = sum(
