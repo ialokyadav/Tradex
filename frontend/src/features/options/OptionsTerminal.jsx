@@ -470,7 +470,17 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
 
     {tab === 'expiry' && <>
       <div className="options-toolbar"><label>Expiry <input value={expiry} onChange={e => setExpiry(e.target.value)} placeholder="YYYY-MM-DD (blank = nearest)" /></label><button onClick={loadExpiry}>Load expiry analytics</button></div>
-      {expiryData ? <div className="options-kpis"><div><small>DAYS TO EXPIRY</small><b>{expiryData.days_to_expiry}</b></div><div><small>ATM IV</small><b>{expiryData.atm_iv_annualized == null ? '—' : (expiryData.atm_iv_annualized*100).toFixed(2)+'%'}</b></div><div><small>EXPECTED MOVE</small><b>{expiryData.expected_move_points == null ? '—' : fmt(expiryData.expected_move_points)+' pts'}</b></div><div><small>HISTORICAL VOL</small><b>{expiryData.historical_volatility_annualized == null ? '—' : (expiryData.historical_volatility_annualized*100).toFixed(2)+'%'}</b></div><div><small>IV RANK</small><b>{expiryData.iv_rank == null ? '—' : fmt(expiryData.iv_rank)+'%'}</b></div><div><small>IV PERCENTILE</small><b>{expiryData.iv_percentile == null ? '—' : fmt(expiryData.iv_percentile)+'%'}</b></div></div> : <div className="options-empty">IV Rank / Percentile use archived ATM IV observations for the selected expiry. {expiryData ? `${expiryData.iv_history_observations} observations · ${expiryData.iv_rank_status}` : 'Load expiry analytics to inspect the archive status.'}</div>}
+      {expiryData ? <>
+        <div className="options-kpis">
+          <div><small>DAYS TO EXPIRY</small><b>{expiryData.days_to_expiry}</b></div>
+          <div><small>ATM IV</small><b>{expiryData.atm_iv_annualized == null ? '—' : (expiryData.atm_iv_annualized*100).toFixed(2)+'%'}</b></div>
+          <div><small>EXPECTED MOVE</small><b>{expiryData.expected_move_points == null ? '—' : fmt(expiryData.expected_move_points)+' pts'}</b></div>
+          <div><small>HISTORICAL VOL</small><b>{expiryData.historical_volatility_annualized == null ? '—' : (expiryData.historical_volatility_annualized*100).toFixed(2)+'%'}</b></div>
+          <div><small>OBSERVED IV RANGE RANK</small><b>{expiryData.iv_rank == null ? '—' : fmt(expiryData.iv_rank)+'%'}</b></div>
+          <div><small>OBSERVED IV PERCENTILE</small><b>{expiryData.iv_percentile == null ? '—' : fmt(expiryData.iv_percentile)+'%'}</b></div>
+        </div>
+        <p className="options-footnote">{expiryData.iv_history_observations} archived observations across {expiryData.iv_history_dates} dates · {expiryData.iv_rank_status}. These are statistics from TradeX's captured expiry archive, not a 52-week IV Rank. {expiryData.method}</p>
+      </> : <div className="options-empty">Load expiry analytics to inspect current ATM volatility and the captured-history sufficiency status. The archive requires at least 20 observations across 3 dates before showing a range score.</div>}
     </>}
 
     {tab === 'portfolio' && <>
