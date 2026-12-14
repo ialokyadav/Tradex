@@ -1,8 +1,8 @@
 from .analytics import option_analytics
 from .ml import predict, shap_explanation
 
-def build_recommendation(candles, chain):
-    model = predict(candles)
+def build_recommendation(candles, chain, provider_name='upstox', interval='15min'):
+    model = predict(candles, provider_name, interval)
     if not model.get('available'):
         return {'signal':'NO TRADE','status':'MODEL_UNAVAILABLE','reason':model.get('reason'),'option':None,'entry':None,'stop_loss':None,'targets':[],'explanations':[],'model':model,'execution':'DISABLED_RECOMMENDATION_ONLY'}
     analytics = option_analytics(chain)
