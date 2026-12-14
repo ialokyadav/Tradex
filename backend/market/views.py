@@ -76,7 +76,7 @@ class OrderBlockView(APIView):
             return Response({'detail': str(exc)}, status=status.HTTP_502_BAD_GATEWAY)
         zones = detect_order_blocks(candles)
         provider = get_provider()
-        return Response({'symbol': symbol.upper(), 'source': provider.name, 'method': 'opposite-candle + 2-bar impulse heuristic', 'is_educational_heuristic': True, 'zones': zones})
+        return Response({'symbol': symbol.upper(), 'source': provider.name, 'method': 'swing break + displacement + opposite-candle heuristic', 'is_educational_heuristic': True, 'disclaimer': 'Candidate price-action zones only; these do not identify institutional orders.', 'zones': zones})
 
 
 class MarketStructureView(APIView):
