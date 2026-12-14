@@ -1605,3 +1605,109 @@ class WeightedPortfolioCorrelationAPITests(TestCase):
             }, format='json')
 
         self.assertEqual(response.status_code, 400)
+
+
+from .data import enrich_option_chain_quotes
+
+
+class TimestampedOptionQuoteEnrichmentTests(SimpleTestCase):
+    class Provider:
+        name = 'upstox'
+
+        def __init__(self, quotes):
+            self.quotes = quotes
+            self.requested_keys = None
+
+        def full_market_quotes(self, instrument_keys):
+            self.requested_keys = list(instrument_keys)
+            return self.quotes
+
+    @staticmethod
+    def _chain():
+        return {
+            'source': 'upstox',
+            'underlying': 'NIFTY',
+            'spot': 25000,
+            'expiry': '2027-01-07',
+            'chain': [{
+                'strike': 25000,
+                'call': {'instrument_key': 'NSE_FO|CALL1', 'ltp': 999, 'bid': 990, 'ask': 1000},
+                'put': {'instrument_key': 'NSE_FO|PUT1', 'ltp': 888, 'bid': 880, 'ask': 890},
+            }],
+        }
+
+    @staticmethod
+    def _quote(instrument, price, bid, ask, timestamp=None):
+        return {
+            'instrument_token': instrument,
+            'timestamp': (timestamp or datetime.now(timezone.utc)).isoformat(),
+            'last_trade_time': str(int(datetime.now(timezone.utc).timestamp() * 1000)),
+            'last_price': price,
+            'volume': 5000,
+            'oi': 20000,
+            'depth': {
+                'buy': [{'price': bid, 'quantity': 100}, {'price': bid - 0.05, 'quantity': 120}],
+                'sell': [{'price': ask, 'quantity': 110}, {'price': ask + 0.05, 'quantity': 130}],
+            },
+        }
+
+    @patch('ai_options.data.get_provider')
+    def test_enrichment_replaces_chain_marks_with_timestamped_v3_depth_and_quote(self, get_provider_mock):
+        provider = self.Provider({
+            'NSE_FO:CALL1': self._quote('NSE_FO|CALL1', 101, 100.95, 101.05),
+            'NSE_FO:PUT1': self._quote('NSE_FO|PUT1', 99, 98.95, 99.05),
+        })
+        get_provider_mock.return_value = provider
+        result = enrich_option_chain_quotes(self._chain())
+
+        call = result['chain'][0]['call']
+        put = result['chain'][0]['put']
+        self.assertEqual(provider.requested_keys, ['NSE_FO|CALL1', 'NSE_FO|PUT1'])
+        self.assertEqual(call['ltp'], 101)
+        self.assertEqual(call['bid'], 100.95)
+        self.assertEqual(call['ask'], 101.05)
+        self.assertEqual(call['bid_qty'], 100)
+        self.assertEqual(call['ask_qty'], 110)
+        self.assertEqual(call['volume'], 5000)
+        self.assertEqual(call['oi'], 20000)
+        self.assertIsNotNone(call['quote_timestamp'])
+        self.assertEqual(call['quote_status'], 'FRESH')
+        self.assertEqual(result['quote_enrichment']['quoted_contracts'], 2)
+        self.assertEqual(result['quote_enrichment']['missing_contracts'], 0)
+
+        # The enrichment must use the provider snapshot, never the old chain bid/ask.
+        self.assertNotEqual(call['bid'], 990)
+        self.assertNotEqual(put['ask'], 890)
+
+    @patch('ai_options.data.get_provider')
+    def test_missing_quote_contract_is_left_unverified_not_filled_from_chain(self, get_provider_mock):
+        provider = self.Provider({
+            'NSE_FO:CALL1': self._quote('NSE_FO|CALL1', 101, 100.95, 101.05),
+        })
+        get_provider_mock.return_value = provider
+        result = enrich_option_chain_quotes(self._chain())
+        put = result['chain'][0]['put']
+        self.assertIsNone(put['quote_timestamp'])
+        self.assertEqual(put['quote_status'], 'MISSING')
+        self.assertEqual(result['quote_enrichment']['missing_contracts'], 1)
+
+    @patch('ai_options.data.get_provider')
+    def test_stale_full_market_snapshot_is_reported_as_stale(self, get_provider_mock):
+        stale_time = datetime.now(timezone.utc) - timedelta(minutes=5)
+        provider = self.Provider({
+            'NSE_FO:CALL1': self._quote('NSE_FO|CALL1', 101, 100.95, 101.05, stale_time),
+            'NSE_FO:PUT1': self._quote('NSE_FO|PUT1', 99, 98.95, 99.05, stale_time),
+        })
+        get_provider_mock.return_value = provider
+        result = enrich_option_chain_quotes(self._chain(), max_age_seconds=60)
+        self.assertEqual(result['quote_enrichment']['stale_or_unverifiable_contracts'], 2)
+        self.assertEqual(result['chain'][0]['call']['quote_status'], 'STALE_OR_UNVERIFIABLE')
+        self.assertGreater(result['chain'][0]['call']['quote_age_seconds'], 60)
+
+    @patch('ai_options.data.get_provider')
+    def test_non_upstox_provider_is_not_used_as_quote_timestamp_substitute(self, get_provider_mock):
+        class Yahoo:
+            name = 'yahoo'
+        get_provider_mock.return_value = Yahoo()
+        with self.assertRaises(MarketDataError):
+            enrich_option_chain_quotes(self._chain())
