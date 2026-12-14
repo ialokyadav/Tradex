@@ -224,9 +224,15 @@ Open **Options Terminal → AI Assistant → Train / refresh XGBoost model** aft
 - Yahoo Finance mode explicitly reports the NIFTY option chain as unavailable. Yahoo data is not silently substituted for broker options.
 - If Upstox rejects the option-contract/chain request because of token scope, entitlement, rate limits or API availability, TradeX returns an unavailable state and no fabricated contracts.
 - AI output is recommendation-only. There is no order placement route in this module. A directional score is not a calibrated probability or a guarantee.
-- Entry uses the broker ask when present (otherwise broker LTP); the 25% premium stop and 1R/2R/3R targets are mechanical risk levels, not forecast price targets. Check bid/ask spread, lot size, liquidity and brokerage separately.
+- AI contract selection now requires two-sided positive bid/ask, non-crossed quotes, configurable maximum spread, minimum displayed bid/ask depth, traded volume and open interest. Missing or failing fields cause `NO TRADE`; defaults are configurable with `TRADEX_OPTIONS_*` variables in `.env`.
+- Entry uses the broker ask only; it never silently substitutes LTP. The 25% premium stop and 1R/2R/3R targets are mechanical risk levels, not forecast price targets.
+- The documented option-chain response does not include a per-contract quote timestamp. TradeX marks quote freshness as unverifiable and shows fetch time separately; fetch time is not evidence that the quote itself is fresh. Confirm the current contract quote manually before considering any trade. See the [Upstox option-chain response fields](https://upstox.com/developer/api-documentation/get-pc-option-chain/).
 - Greeks from the chain are broker-provided where present. The standalone BSM calculator documents its European-option, constant-volatility and dividend-free assumptions.
 - Model artifacts are written under `backend/ai_options/artifacts/` and ignored by Git. Retrain locally with your own provider feed; do not commit credentials or private market data.
+
+
+
+Default AI option-liquidity gates are maximum spread 5%, minimum open interest 1,000, minimum traded volume 100, and minimum displayed bid and ask quantities of 1 each. These are configurable research safeguards rather than exchange rules; change them only with an understood reason. Missing bid/ask or depth values are not imputed.
 
 ### Options archive, IV history and advanced tools
 
