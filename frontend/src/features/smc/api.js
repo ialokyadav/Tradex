@@ -76,3 +76,38 @@ export async function deleteSavedSMCScan(id, token) {
   }
   return true;
 }
+
+
+export async function getSMCReviewJournal(token, filters = {}) {
+  return request('/api/smc/review-journal/?' + query(filters), undefined, {
+    headers: { Authorization: `Token ${token}` },
+  });
+}
+
+export async function createSMCReview(payload, token) {
+  return request('/api/smc/review-journal/', undefined, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Token ${token}` },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function updateSMCReview(id, payload, token) {
+  return request('/api/smc/review-journal/' + encodeURIComponent(id) + '/', undefined, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', Authorization: `Token ${token}` },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function deleteSMCReview(id, token) {
+  const response = await fetch(API + '/api/smc/review-journal/' + encodeURIComponent(id) + '/', {
+    method: 'DELETE',
+    headers: { Authorization: `Token ${token}` },
+  });
+  if (!response.ok && response.status !== 204) {
+    const payload = await response.json().catch(() => ({}));
+    throw new Error(payload.detail || 'Unable to delete SMC review.');
+  }
+  return true;
+}
