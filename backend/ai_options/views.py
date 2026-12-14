@@ -37,7 +37,7 @@ from .premium_ml import forecast_chain_premiums, train_premium_forecaster
 from .risk import calculate_position_risk
 from .signals import build_recommendation
 from .paper import evaluate_paper_signal
-from .portfolio import build_correlation_matrix, daily_returns, weighted_portfolio_metrics
+from .portfolio import build_broker_equity_exposure, build_correlation_matrix, daily_returns, weighted_portfolio_metrics
 
 
 class OptionsChainView(APIView):
@@ -1471,6 +1471,31 @@ class BrokerPortfolioSnapshotView(APIView):
             return Response({'status': 'UNAVAILABLE', 'source': 'upstox', 'detail': str(exc)},
                             status=status.HTTP_503_SERVICE_UNAVAILABLE)
         return Response(snapshot)
+
+
+class BrokerPortfolioHoldingsRiskView(APIView):
+    """Read-only concentration analysis for actual Upstox NSE/BSE cash holdings."""
+    permission_classes = [IsAuthenticated, IsBrokerAccountUser]
+
+    def get(self, request):
+        provider_name = str(request.query_params.get('provider', 'upstox')).lower()
+        if provider_name != 'upstox':
+            return Response({
+                'status': 'UNAVAILABLE',
+                'detail': 'Broker holdings risk is available only from the Upstox account snapshot; Yahoo has no account holdings API.',
+            }, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            snapshot = get_provider('upstox').portfolio_snapshot()
+            result = build_broker_equity_exposure(snapshot)
+            return Response(result)
+        except MarketDataError as exc:
+            return Response({
+                'status': 'UNAVAILABLE',
+                'source': 'upstox',
+                'detail': str(exc),
+            }, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+        except ValueError as exc:
+            return Response({'status': 'UNAVAILABLE', 'detail': str(exc)}, status=status.HTTP_502_BAD_GATEWAY)
 
 
 class BrokerPortfolioGreeksView(APIView):
