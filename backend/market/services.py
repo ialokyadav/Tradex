@@ -254,7 +254,8 @@ class UpstoxMarketDataProvider:
             close = float(quote.get('ohlc', {}).get('close') or 0)
             net_change = float(quote.get('net_change') or 0)
             indices.append({
-                **base,
+                'symbol': base['symbol'],
+                'label': base['label'],
                 'value': float(quote['last_price']),
                 'change': round(net_change / close * 100, 2) if close else 0,
             })
