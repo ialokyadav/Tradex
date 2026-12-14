@@ -86,9 +86,10 @@ Legend:
 - [x] Risk-budget position sizing, lot rounding and daily-loss / exposure guardrails.
 - [x] Manual portfolio Greeks aggregation for up to 50 positions using user-entered contract multipliers.
 - [x] Option recommendation entry, stop-loss and three targets.
-- [x] Scenario payoff builder and net-P&L-after-user-entered-charges estimates.
+- [x] Scenario payoff builder, exact strategy max-profit/max-loss analysis, unlimited-call-tail risk detection and breakeven calculations.
+- [x] Net-P&L-after-user-entered-charges estimates; strategy risk profile clearly reports that max-profit/max-loss figures are before charges.
 - [~] Portfolio aggregation is manual and model-based; it is not a broker position sync, verified holdings or a margin calculation.
-- [ ] Add portfolio-level scenario stress tests, concentration/correlation analytics and max-loss/max-profit summaries.
+- [~] Add portfolio-level scenario stress tests and concentration/correlation analytics; max-profit/max-loss and breakeven summaries are available for each strategy payoff calculation.
 - [ ] Add configurable daily/weekly loss limits, max trades, cooldowns and manual kill switch.
 - [ ] Add saved risk presets and risk budgets by strategy.
 - [ ] Add broker margin estimates only if an official supported source is available.
