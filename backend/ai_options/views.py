@@ -2,6 +2,12 @@ from datetime import date, timedelta
 import math
 import re
 from decimal import Decimal, InvalidOperation
+import os
+import warnings
+from PIL import Image
+from django.http import FileResponse
+from django.utils.text import get_valid_filename
+from rest_framework.parsers import FormParser, MultiPartParser
 
 from django.db import IntegrityError
 from django.db.models import Q
@@ -25,7 +31,7 @@ from .data import archive_option_chain, enrich_option_chain_quotes, get_option_c
 from .expiry import expiry_analytics
 from .greeks import black_scholes_greeks
 from .ml import train
-from .models import OptionChainSnapshot, OptionTrade, PaperSignal, SmartAlert, SmartAlertEvent, UserRiskProfile, RiskPreset, StrategyRiskBudget
+from .models import OptionChainSnapshot, OptionTrade, OptionTradeEvidence, PaperSignal, SmartAlert, SmartAlertEvent, UserRiskProfile, RiskPreset, StrategyRiskBudget
 from .permissions import IsBrokerAccountUser
 from .premium_ml import forecast_chain_premiums, train_premium_forecaster
 from .risk import calculate_position_risk
@@ -1015,6 +1021,7 @@ def _serialize_option_trade(trade):
         'paper_signal_id': trade.paper_signal_id,
         'paper_signal_outcome': trade.paper_signal.outcome if trade.paper_signal_id else None,
         'paper_signal_premium_status': trade.paper_signal.premium_status if trade.paper_signal_id else None,
+        'evidence': [_option_trade_evidence_payload(item) for item in trade.evidence.all()],
         'entry_at': trade.entry_at,
         'exit_at': trade.exit_at,
         'status': 'CLOSED' if closed else 'OPEN',
@@ -1278,6 +1285,134 @@ class OptionMarginEstimateView(APIView):
                 'It is not a reservation, guarantee or order; margin can change with market conditions, positions and broker rules.'
             ),
         })
+
+
+
+
+MAX_OPTION_TRADE_EVIDENCE_BYTES = 5 * 1024 * 1024
+MAX_OPTION_TRADE_IMAGE_DIMENSION = 8000
+MAX_OPTION_TRADE_IMAGE_PIXELS = 32_000_000
+
+
+def _option_trade_evidence_payload(item):
+    return {
+        'id': item.id,
+        'original_name': item.original_name,
+        'content_type': item.content_type,
+        'size_bytes': item.size_bytes,
+        'caption': item.caption,
+        'uploaded_at': item.uploaded_at,
+    }
+
+
+def _validate_option_trade_evidence(uploaded_file):
+    if uploaded_file.size <= 0 or uploaded_file.size > MAX_OPTION_TRADE_EVIDENCE_BYTES:
+        raise ValueError('Screenshot must be larger than 0 bytes and at most 5 MB.')
+
+    header = uploaded_file.read(12)
+    uploaded_file.seek(0)
+    if header.startswith(b'\\x89PNG\\r\\n\\x1a\\n'):
+        allowed_format, content_type, extension = 'PNG', 'image/png', '.png'
+    elif header.startswith(b'\\xff\\xd8\\xff'):
+        allowed_format, content_type, extension = 'JPEG', 'image/jpeg', '.jpg'
+    elif len(header) >= 12 and header[:4] == b'RIFF' and header[8:12] == b'WEBP':
+        allowed_format, content_type, extension = 'WEBP', 'image/webp', '.webp'
+    else:
+        raise ValueError('Only PNG, JPEG and WebP screenshots are supported.')
+
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter('error', Image.DecompressionBombWarning)
+            with Image.open(uploaded_file) as image:
+                if image.format != allowed_format:
+                    raise ValueError('Screenshot content does not match a supported image format.')
+                width, height = image.size
+                if (width <= 0 or height <= 0 or width > MAX_OPTION_TRADE_IMAGE_DIMENSION
+                        or height > MAX_OPTION_TRADE_IMAGE_DIMENSION
+                        or width * height > MAX_OPTION_TRADE_IMAGE_PIXELS):
+                    raise ValueError('Screenshot dimensions exceed the 8,000 px / 32 MP safety limit.')
+                image.verify()
+    except (Image.UnidentifiedImageError, Image.DecompressionBombError,
+            Image.DecompressionBombWarning, OSError) as exc:
+        raise ValueError('Uploaded file is not a valid supported image.') from exc
+    finally:
+        uploaded_file.seek(0)
+
+    safe_name = get_valid_filename(os.path.basename(str(uploaded_file.name or 'screenshot')))
+    return content_type, extension, (safe_name or 'screenshot')[:255]
+
+
+class OptionTradeEvidenceListUploadView(APIView):
+    permission_classes = [IsAuthenticated]
+    parser_classes = [MultiPartParser, FormParser]
+
+    def get(self, request, trade_id):
+        trade = OptionTrade.objects.filter(user=request.user, id=trade_id).first()
+        if trade is None:
+            return Response({'detail': 'Options journal trade not found.'}, status=status.HTTP_404_NOT_FOUND)
+        rows = trade.evidence.all()
+        return Response({
+            'count': rows.count(),
+            'results': [_option_trade_evidence_payload(item) for item in rows],
+            'max_file_size_bytes': MAX_OPTION_TRADE_EVIDENCE_BYTES,
+            'supported_formats': ['image/png', 'image/jpeg', 'image/webp'],
+        })
+
+    def post(self, request, trade_id):
+        trade = OptionTrade.objects.filter(user=request.user, id=trade_id).first()
+        if trade is None:
+            return Response({'detail': 'Options journal trade not found.'}, status=status.HTTP_404_NOT_FOUND)
+        uploaded_file = request.FILES.get('file')
+        if uploaded_file is None:
+            return Response({'detail': 'Attach one screenshot image using the file field.'}, status=status.HTTP_400_BAD_REQUEST)
+        caption = str(request.data.get('caption', '')).strip()
+        if len(caption) > 240:
+            return Response({'detail': 'Screenshot caption is limited to 240 characters.'}, status=status.HTTP_400_BAD_REQUEST)
+        if trade.evidence.count() >= 5:
+            return Response({'detail': 'A trade can contain at most five screenshot attachments.'}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            content_type, extension, safe_name = _validate_option_trade_evidence(uploaded_file)
+        except ValueError as exc:
+            return Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        upload_name = os.path.splitext(safe_name)[0] + extension
+        item = OptionTradeEvidence.objects.create(
+            trade=trade,
+            file=uploaded_file,
+            original_name=upload_name,
+            content_type=content_type,
+            size_bytes=uploaded_file.size,
+            caption=caption,
+        )
+        return Response(_option_trade_evidence_payload(item), status=status.HTTP_201_CREATED)
+
+
+class OptionTradeEvidenceDetailView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, evidence_id):
+        item = OptionTradeEvidence.objects.filter(
+            id=evidence_id, trade__user=request.user,
+        ).first()
+        if item is None:
+            return Response({'detail': 'Trade evidence not found.'}, status=status.HTTP_404_NOT_FOUND)
+        response = FileResponse(
+            item.file.open('rb'), as_attachment=False,
+            filename=item.original_name, content_type=item.content_type,
+        )
+        response['Cache-Control'] = 'private, no-store'
+        response['X-Content-Type-Options'] = 'nosniff'
+        response['Content-Security-Policy'] = "default-src 'none'; sandbox"
+        return response
+
+    def delete(self, request, evidence_id):
+        item = OptionTradeEvidence.objects.filter(
+            id=evidence_id, trade__user=request.user,
+        ).first()
+        if item is None:
+            return Response({'detail': 'Trade evidence not found.'}, status=status.HTTP_404_NOT_FOUND)
+        item.file.delete(save=False)
+        item.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 class OptionTradeReviewView(APIView):
