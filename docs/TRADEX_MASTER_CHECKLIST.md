@@ -118,7 +118,9 @@ Legend:
 - [x] Portfolio Greeks and spot/IV/time-decay stress testing are implemented for manually entered positions with current mark premiums; the new live broker Greeks endpoint handles only eligible NIFTY CE/PE positions and is not broker margin, liquidation value or a full portfolio stress model.
 - [x] Add authenticated provider-backed daily-return correlation matrix for 2–12 user-selected symbols, with timestamp alignment, per-pair observation counts and explicit missing/insufficient-data states.
 - [x] Optional signed user-weighted portfolio risk: gross-normalized weights, historical volatility, concentration HHI, effective number of positions and per-symbol variance contribution using complete aligned daily returns.
-- [~] Read-only Upstox positions/long-term holdings API and portfolio UI are implemented behind a staff/username allowlist; NIFTY CE/PE broker quantities now feed model-based Greeks. Live account/static-IP permission validation, equity/ETF holdings risk, non-NIFTY derivatives, broker-synced stress testing and cross-asset risk aggregation remain pending.
+- [x] Read-only Upstox positions/long-term holdings API and portfolio UI are implemented behind a staff/username allowlist; NIFTY CE/PE broker quantities feed model-based Greeks and stress scenarios.
+- [x] Add broker-synced NSE/BSE cash-equity and ETF concentration analysis using actual signed quantities and broker-reported marks, combining duplicate instrument keys across holdings and short-term positions. Missing/invalid marks are excluded without Yahoo or synthetic fallback.
+- [~] Live account/static-IP permission validation, non-NIFTY derivatives, sector-aware holdings risk, historical volatility/ VaR and full cross-asset risk aggregation remain pending.
 - [x] Per-user risk policy supports max daily/weekly realized loss, max journal entries/day, cooldown, max exposure and manual kill switch; risk sizing is blocked when guards trip.
 - [~] Guardrails use the manual options journal and do not see unjournaled trades or open/unrealized P&L.
 - [x] Add authenticated, user-scoped named risk presets with validation, duplicate-name protection, edit/delete and explicit apply to the active risk policy.
@@ -140,7 +142,8 @@ Legend:
 - [x] NIFTY options journal supports user-scoped tags, review status/notes, linking trades to owned paper signals, and an attribution summary grouping manual closed-trade P&L with underlying outcomes and premium-mark statuses.
 - [x] Add private owner-scoped options trade screenshot evidence: PNG/JPEG/WebP validation, 5 MB and 32 MP limits, up to five attachments per trade, authenticated preview/download/delete endpoints, safe response headers and file cleanup when evidence or parent trade is deleted.
 - [~] Deeper statistical attribution remains pending. Local private media storage is implemented; optional retention controls and documented encrypted backups are personal-data safeguards.
-- [~] Live read-only Upstox holdings/positions snapshot and NIFTY CE/PE Greeks integration are implemented alongside manual risk tools; account entitlement/static-IP verification, equity/ETF and other derivatives risk, and broker-synced stress scenarios for eligible NIFTY CE/PE are implemented; equity/ETF and non-NIFTY derivatives risk remain pending.
+- [x] Live read-only Upstox holdings/positions snapshot, NIFTY CE/PE Greeks and stress, and NSE/BSE cash-equity/ETF concentration view are integrated with the portfolio workspace.
+- [~] Account entitlement/static-IP verification, sector-aware equity risk, non-NIFTY derivatives and full cross-asset risk aggregation remain pending.
 
 ## 9. Security, compliance and reliability
 - [x] Token-authenticated personal endpoints and per-user ownership filters for alerts, journal records and saved SMC/options scans.
