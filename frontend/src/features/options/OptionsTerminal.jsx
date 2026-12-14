@@ -41,7 +41,10 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
   const [portfolioStress, setPortfolioStress] = useState(null);
   const [alertResults, setAlertResults] = useState([]);
   const [alertForm, setAlertForm] = useState({ alert_type: 'PRICE', operator: 'ABOVE', threshold: '', symbol: 'NIFTY', option_type: 'CE', strike: '', email_on_trigger: false });
-  const [riskForm, setRiskForm] = useState({ side: 'BUY', capital: '100000', risk_percent: '1', entry: '100', stop_loss: '75', lot_size: '25', daily_pnl: '0', max_daily_loss: '3000' });
+  const [riskForm, setRiskForm] = useState({ side: 'BUY', capital: '100000', risk_percent: '1', entry: '100', stop_loss: '75', lot_size: '25' });
+  const [riskPolicy, setRiskPolicy] = useState({ risk_percent: '1', default_lot_size: '25', max_daily_loss: '', max_weekly_loss: '', max_trades_per_day: '', cooldown_minutes: '0', max_exposure: '', kill_switch_enabled: false });
+  const [riskContext, setRiskContext] = useState(null);
+  const [riskPolicySaving, setRiskPolicySaving] = useState(false);
   const [legs, setLegs] = useState([{ type: 'CE', side: 'BUY', strike: '', premium: '', quantity: '1' }]);
   const [scenario, setScenario] = useState('');
 
@@ -383,9 +386,70 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
     try { const response = await fetch(`${API}/api/options/alerts/${id}/`, { method: 'DELETE', headers: { Authorization: `Token ${token}` } }); if (!response.ok && response.status !== 204) throw new Error('Unable to delete alert.'); await loadAlerts(); } catch (err) { setError(err.message); }
   }
 
+  async function loadRiskPolicy() {
+    const token = localStorage.getItem('tradex_token');
+    if (!token) { setError('Sign in to load your personal risk controls.'); return; }
+    try {
+      const response = await fetch(API + '/api/options/risk/settings/', { headers: { Authorization: 'Token ' + token } });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Unable to load risk settings.');
+      setRiskPolicy(Object.fromEntries(Object.entries(data.settings).map(([key,value]) => [
+        key, typeof value === 'boolean' ? value : value == null ? '' : String(value),
+      ])));
+      setRiskContext(data.context);
+    } catch (err) { setError(err.message); }
+  }
+
+  async function saveRiskPolicy(event) {
+    event?.preventDefault();
+    const token = localStorage.getItem('tradex_token');
+    if (!token) { setError('Sign in to save your personal risk controls.'); return; }
+    setRiskPolicySaving(true); setError('');
+    try {
+      const numeric = ['risk_percent','default_lot_size','cooldown_minutes'];
+      const optionalNumeric = ['max_daily_loss','max_weekly_loss','max_trades_per_day','max_exposure'];
+      const payload = { kill_switch_enabled: riskPolicy.kill_switch_enabled };
+      numeric.forEach(key => { payload[key] = Number(riskPolicy[key]); });
+      optionalNumeric.forEach(key => { payload[key] = riskPolicy[key] === '' ? null : Number(riskPolicy[key]); });
+      const response = await fetch(API + '/api/options/risk/settings/', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Token ' + token },
+        body: JSON.stringify(payload),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Unable to save risk controls.');
+      setRiskPolicy(Object.fromEntries(Object.entries(data.settings).map(([key,value]) => [
+        key, typeof value === 'boolean' ? value : value == null ? '' : String(value),
+      ])));
+      setRiskContext(data.context);
+      setRiskForm({...riskForm, risk_percent: String(data.settings.risk_percent), lot_size: String(data.settings.default_lot_size)});
+    } catch (err) { setError(err.message); }
+    finally { setRiskPolicySaving(false); }
+  }
+
   async function calculateRisk() {
+    const token = localStorage.getItem('tradex_token');
+    if (!token) { setError('Sign in to calculate risk using your saved policy.'); return; }
     setRiskResult(null); setError('');
-    try { const response = await fetch(`${API}/api/options/risk/calculate/`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(Object.fromEntries(Object.entries(riskForm).map(([key,value]) => [key, key === 'side' ? value : Number(value)]))) }); const data = await response.json(); if (!response.ok) throw new Error(data.detail || 'Risk calculation failed.'); setRiskResult(data); } catch (err) { setError(err.message); }
+    try {
+      const payload = {
+        side: riskForm.side,
+        capital: Number(riskForm.capital),
+        risk_percent: Number(riskForm.risk_percent),
+        entry: Number(riskForm.entry),
+        stop_loss: Number(riskForm.stop_loss),
+        lot_size: Number(riskForm.lot_size),
+      };
+      const response = await fetch(API + '/api/options/risk/calculate/', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Token ' + token },
+        body: JSON.stringify(payload),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Risk calculation failed.');
+      setRiskResult(data);
+      setRiskContext(data.guard_context || riskContext);
+    } catch (err) { setError(err.message); }
   }
 
   async function calculatePayoff() {
@@ -401,6 +465,7 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
   }
 
   useEffect(() => {
+    if (tab === 'risk') loadRiskPolicy();
     if (tab === 'history') loadHistory();
     if (tab === 'strategy') loadStrategyPresets();
     if (tab === 'journal') loadOptionJournal();
@@ -581,11 +646,36 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
     </>}
 
     {tab === 'risk' && <>
+      <section className="options-risk-policy">
+        <div className="options-panel-heading"><div><h3>Personal risk policy</h3><p>Limits are enforced by the server. Loss caps use closed trades in your manual options journal.</p></div><button type="button" onClick={loadRiskPolicy}>Refresh policy</button></div>
+        <form className="options-toolbar strategy-inputs" onSubmit={saveRiskPolicy}>
+          {Object.entries(riskPolicy).map(([key,value]) => <label key={key} className={key==='kill_switch_enabled'?'risk-kill-toggle':''}>
+            {key.replaceAll('_',' ')}
+            {key === 'kill_switch_enabled'
+              ? <input type="checkbox" checked={Boolean(value)} onChange={e=>setRiskPolicy({...riskPolicy,[key]:e.target.checked})}/>
+              : <input type="number" min="0" step="any" value={value} onChange={e=>setRiskPolicy({...riskPolicy,[key]:e.target.value})} placeholder={['max_daily_loss','max_weekly_loss','max_trades_per_day','max_exposure'].includes(key)?'Disabled':''}/>}
+          </label>)}
+          <button type="submit" disabled={riskPolicySaving}>{riskPolicySaving?'Saving…':'Save risk policy'}</button>
+        </form>
+        {riskContext && <>
+          <div className="options-kpis">
+            <div><small>REALIZED TODAY</small><b className={riskContext.daily_realized_pnl>=0?'positive':'negative'}>{money(riskContext.daily_realized_pnl)}</b></div>
+            <div><small>REALIZED THIS WEEK</small><b className={riskContext.weekly_realized_pnl>=0?'positive':'negative'}>{money(riskContext.weekly_realized_pnl)}</b></div>
+            <div><small>JOURNAL ENTRIES TODAY</small><b>{riskContext.journal_entries_today}{riskContext.max_trades_per_day==null?'':' / '+riskContext.max_trades_per_day}</b></div>
+            <div><small>COOLDOWN REMAINING</small><b>{riskContext.cooldown_remaining_seconds ? fmt(riskContext.cooldown_remaining_seconds)+' sec' : 'OFF'}</b></div>
+            <div><small>NEW RISK STATUS</small><b>{riskContext.trading_blocked?'BLOCKED':'ALLOWED'}</b></div>
+          </div>
+          {riskContext.block_reasons?.map((reason,index)=><div className="options-error" key={index}>{reason}</div>)}
+          <p className="options-footnote">{riskContext.scope_note}</p>
+        </>}
+      </section>
+      <div className="options-panel-heading"><h3>Position sizing calculator</h3></div>
       <div className="options-toolbar strategy-inputs">
         {Object.entries(riskForm).map(([key,value]) => <label key={key}>{key.replaceAll('_',' ')}{key === 'side' ? <select value={value} onChange={e=>setRiskForm({...riskForm,side:e.target.value})}><option value="BUY">BUY / LONG</option><option value="SELL">SELL / SHORT</option></select> : <input type="number" value={value} onChange={e => setRiskForm({...riskForm,[key]:e.target.value})}/>}</label>)}
         <button onClick={calculateRisk}>Calculate position risk</button>
       </div>
       {riskResult && <><div className="options-kpis"><div><small>RISK BUDGET</small><b>{money(riskResult.risk_budget)}</b></div><div><small>QUANTITY</small><b>{fmt(riskResult.quantity_units)}</b></div><div><small>LOTS</small><b>{fmt(riskResult.lots)}</b></div><div><small>LOSS AT STOP</small><b>{money(riskResult.max_loss_at_stop)}</b></div><div><small>1R / 2R / 3R PROFIT</small><b>{riskResult.max_profit_targets.map(value=>money(value)).join(' / ')}</b></div><div><small>STATUS</small><b>{riskResult.status}</b></div></div>{riskResult.warnings.map((warning,index)=><div className="options-error" key={index}>{warning}</div>)}</>}
+      <p className="options-footnote">The kill switch and limits block new risk sizing only. They do not close, hedge or modify existing broker positions and are not an exchange risk control.</p>
     </>}
 
     {tab === 'journal' && <>
