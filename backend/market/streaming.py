@@ -10,7 +10,7 @@ import re
 import time
 import uuid
 from datetime import datetime, timezone
-from hashlib import sha1
+from hashlib import sha256
 
 from django.conf import settings
 from django.core.cache import cache
@@ -20,7 +20,7 @@ STREAM_STATUS_CACHE_KEY = 'tradex_upstox_market_stream_status'
 
 
 def market_tick_group_name(instrument_key):
-    digest = sha1(str(instrument_key).encode('utf-8')).hexdigest()[:32]
+    digest = sha256(str(instrument_key).encode('utf-8')).hexdigest()[:32]
     return 'tradex_market_tick_' + digest
 
 
