@@ -26,7 +26,7 @@ class OptionsAnalyticsTests(SimpleTestCase):
 
 
 from django.contrib.auth import get_user_model
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from rest_framework.test import APIClient
 from .models import SmartAlert
 
@@ -199,6 +199,30 @@ class AlertOperationsTests(TestCase):
         self.assertEqual(events.status_code, 200)
         self.assertEqual(events.data[0]['symbol'], 'NIFTY')
 
+    def test_email_opt_in_requires_an_account_email(self):
+        response = self.client.post('/api/options/alerts/', {
+            'alert_type': 'PRICE',
+            'operator': 'ABOVE',
+            'threshold': '25000',
+            'provider': 'upstox',
+            'email_on_trigger': True,
+        }, format='json')
+        self.assertEqual(response.status_code, 400)
+        self.assertIn('email address', response.data['detail'])
+
+    def test_email_opt_in_is_saved_on_alert(self):
+        self.user.email = 'trader@example.com'
+        self.user.save(update_fields=['email'])
+        response = self.client.post('/api/options/alerts/', {
+            'alert_type': 'PRICE',
+            'operator': 'ABOVE',
+            'threshold': '25000',
+            'provider': 'upstox',
+            'email_on_trigger': True,
+        }, format='json')
+        self.assertEqual(response.status_code, 201)
+        self.assertTrue(SmartAlert.objects.get(user=self.user).email_on_trigger)
+
     def test_alert_event_history_is_user_scoped(self):
         SmartAlertEvent.objects.create(
             user=self.user,
@@ -232,6 +256,52 @@ class AlertOperationsTests(TestCase):
         ) as mocked:
             call_command('check_option_alerts', verbosity=0)
         mocked.assert_called_once()
+
+
+    @override_settings(EMAIL_BACKEND='django.core.mail.backends.locmem.EmailBackend')
+    def test_pending_email_event_is_delivered_and_status_is_recorded(self):
+        from django.core import mail
+
+        self.user.email = 'alerts@example.com'
+        self.user.save(update_fields=['email'])
+        event = SmartAlertEvent.objects.create(
+            user=self.user,
+            symbol='NIFTY',
+            alert_type='PRICE',
+            provider='upstox',
+            value='25100',
+            threshold='25000',
+            payload={'operator': 'ABOVE'},
+            email_status='PENDING',
+        )
+        call_command('send_pending_option_alert_emails', verbosity=0)
+        event.refresh_from_db()
+        self.assertEqual(event.email_status, 'SENT')
+        self.assertEqual(event.email_attempts, 1)
+        self.assertEqual(event.email_last_error, '')
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertIn('NIFTY', mail.outbox[0].subject)
+
+    @override_settings(EMAIL_BACKEND='django.core.mail.backends.locmem.EmailBackend')
+    def test_failed_email_delivery_is_recorded_for_bounded_retry(self):
+        event = SmartAlertEvent.objects.create(
+            user=self.user,
+            symbol='NIFTY',
+            alert_type='PRICE',
+            provider='upstox',
+            value='25100',
+            threshold='25000',
+            email_status='PENDING',
+        )
+        with patch(
+            'ai_options.management.commands.send_pending_option_alert_emails.send_mail',
+            side_effect=RuntimeError('SMTP unavailable'),
+        ):
+            call_command('send_pending_option_alert_emails', verbosity=0)
+        event.refresh_from_db()
+        self.assertEqual(event.email_status, 'FAILED')
+        self.assertEqual(event.email_attempts, 1)
+        self.assertIn('SMTP unavailable', event.email_last_error)
 
 
 from .models import OptionTrade
