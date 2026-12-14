@@ -135,7 +135,7 @@ Legend:
 - [~] The scheduled worker requires operator-configured cron/task scheduling and a persistent database; there is no hosted scheduler configured by code alone.
 - [x] Add opt-in email notifications per alert, persisted delivery status, attempt count, one-minute retry and stale-SENDING recovery through the scheduled worker.
 - [~] SMS/push channels, delivery provider receipts, richer notification preferences and exactly-once delivery across multiple hosts remain pending.
-- [~] NIFTY options journal now supports user-scoped tags, review status/notes and linking a trade to an owned paper signal with its underlying/premium outcome status; private trade screenshot attachments and richer attribution/performance analysis remain pending.
+- [~] NIFTY options journal supports user-scoped tags, review status/notes, linking trades to owned paper signals, and an attribution summary grouping manual closed-trade P&L with underlying outcomes and premium-mark statuses. Private trade screenshot attachments and deeper statistical attribution remain pending.
 - [~] Portfolio holdings and positions are user-entered only; live broker portfolio sync is not implemented.
 
 ## 9. Security, compliance and reliability
