@@ -49,3 +49,31 @@ class OptionChainSnapshot(models.Model):
                 name='opt_snap_history_idx',
             ),
         ]
+
+
+class SmartAlertEvent(models.Model):
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name='tradex_options_alert_events',
+    )
+    alert = models.ForeignKey(
+        SmartAlert,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='events',
+    )
+    symbol = models.CharField(max_length=24)
+    alert_type = models.CharField(max_length=20)
+    provider = models.CharField(max_length=12)
+    value = models.DecimalField(max_digits=18, decimal_places=6)
+    threshold = models.DecimalField(max_digits=18, decimal_places=6)
+    payload = models.JSONField(default=dict, blank=True)
+    triggered_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-triggered_at']
+        indexes = [
+            models.Index(fields=['user', 'triggered_at'], name='opt_alert_event_idx'),
+        ]
