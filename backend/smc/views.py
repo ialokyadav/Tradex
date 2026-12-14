@@ -1,16 +1,22 @@
 import math
+import os
 import re
+import warnings
 from decimal import Decimal, InvalidOperation
 
+from PIL import Image
+from django.http import FileResponse
 from django.db.models import Q
 from django.utils import timezone
+from django.utils.text import get_valid_filename
 from rest_framework import status
 from rest_framework.permissions import AllowAny, IsAuthenticated
+from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from market.services import MarketDataError
-from .models import SMCReview, SavedSMCScan
+from .models import SMCReview, SMCReviewEvidence, SavedSMCScan
 from .services import ALLOWED_INTERVALS, analyze_multi_timeframe, analyze_symbol, backtest_symbol, scan_market
 from .reviews import evaluate_smc_review
 
@@ -364,6 +370,141 @@ class SMCReviewJournalEvaluateView(APIView):
             'count': len(results),
             'detail': 'Only new completed provider-returned candles after each saved review timestamp are counted. This is underlying price-path context, not realized trade P&L.',
         })
+
+
+MAX_SMC_EVIDENCE_BYTES = 5 * 1024 * 1024
+MAX_SMC_IMAGE_DIMENSION = 8000
+MAX_SMC_IMAGE_PIXELS = 32_000_000
+
+
+def _smc_evidence_payload(item):
+    return {
+        'id': item.id,
+        'original_name': item.original_name,
+        'content_type': item.content_type,
+        'size_bytes': item.size_bytes,
+        'caption': item.caption,
+        'uploaded_at': item.uploaded_at,
+    }
+
+
+def _validate_smc_evidence(uploaded_file):
+    if uploaded_file.size <= 0 or uploaded_file.size > MAX_SMC_EVIDENCE_BYTES:
+        raise ValueError('Screenshot must be larger than 0 bytes and at most 5 MB.')
+
+    header = uploaded_file.read(12)
+    uploaded_file.seek(0)
+    if header.startswith(b'\x89PNG\r\n\x1a\n'):
+        allowed_format, content_type, extension = 'PNG', 'image/png', '.png'
+    elif header.startswith(b'\xff\xd8\xff'):
+        allowed_format, content_type, extension = 'JPEG', 'image/jpeg', '.jpg'
+    elif len(header) >= 12 and header[:4] == b'RIFF' and header[8:12] == b'WEBP':
+        allowed_format, content_type, extension = 'WEBP', 'image/webp', '.webp'
+    else:
+        raise ValueError('Only PNG, JPEG and WebP screenshots are supported.')
+
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter('error', Image.DecompressionBombWarning)
+            with Image.open(uploaded_file) as image:
+                if image.format != allowed_format:
+                    raise ValueError('Screenshot extension/content does not match a supported image format.')
+                width, height = image.size
+                if (
+                    width <= 0 or height <= 0
+                    or width > MAX_SMC_IMAGE_DIMENSION
+                    or height > MAX_SMC_IMAGE_DIMENSION
+                    or width * height > MAX_SMC_IMAGE_PIXELS
+                ):
+                    raise ValueError('Screenshot dimensions exceed the 8,000 px / 32 MP safety limit.')
+                image.verify()
+    except (Image.UnidentifiedImageError, Image.DecompressionBombError, Image.DecompressionBombWarning, OSError) as exc:
+        raise ValueError('Uploaded file is not a valid supported image.') from exc
+    finally:
+        uploaded_file.seek(0)
+
+    safe_name = get_valid_filename(os.path.basename(str(uploaded_file.name or 'screenshot')))
+    if not safe_name:
+        safe_name = 'screenshot'
+    return content_type, extension, safe_name[:255]
+
+
+class SMCReviewEvidenceListUploadView(APIView):
+    permission_classes = [IsAuthenticated]
+    parser_classes = [MultiPartParser, FormParser]
+
+    def get(self, request, review_id):
+        review = SMCReview.objects.filter(user=request.user, id=review_id).first()
+        if review is None:
+            return Response({'detail': 'SMC review not found.'}, status=status.HTTP_404_NOT_FOUND)
+        rows = review.evidence.all()
+        return Response({
+            'count': rows.count(),
+            'results': [_smc_evidence_payload(item) for item in rows],
+            'max_file_size_bytes': MAX_SMC_EVIDENCE_BYTES,
+            'supported_formats': ['image/png', 'image/jpeg', 'image/webp'],
+        })
+
+    def post(self, request, review_id):
+        review = SMCReview.objects.filter(user=request.user, id=review_id).first()
+        if review is None:
+            return Response({'detail': 'SMC review not found.'}, status=status.HTTP_404_NOT_FOUND)
+        uploaded_file = request.FILES.get('file')
+        if uploaded_file is None:
+            return Response({'detail': 'Attach one screenshot image using the file field.'}, status=status.HTTP_400_BAD_REQUEST)
+        caption = str(request.data.get('caption', '')).strip()
+        if len(caption) > 240:
+            return Response({'detail': 'Screenshot caption is limited to 240 characters.'}, status=status.HTTP_400_BAD_REQUEST)
+        if review.evidence.count() >= 5:
+            return Response({'detail': 'A review can contain at most five screenshot attachments.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            content_type, extension, safe_name = _validate_smc_evidence(uploaded_file)
+        except ValueError as exc:
+            return Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
+        upload_name = os.path.splitext(safe_name)[0] + extension
+        item = SMCReviewEvidence.objects.create(
+            review=review,
+            file=uploaded_file,
+            original_name=upload_name,
+            content_type=content_type,
+            size_bytes=uploaded_file.size,
+            caption=caption,
+        )
+        return Response(_smc_evidence_payload(item), status=status.HTTP_201_CREATED)
+
+
+class SMCReviewEvidenceDetailView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, evidence_id):
+        item = SMCReviewEvidence.objects.filter(
+            id=evidence_id,
+            review__user=request.user,
+        ).first()
+        if item is None:
+            return Response({'detail': 'Review evidence not found.'}, status=status.HTTP_404_NOT_FOUND)
+        response = FileResponse(
+            item.file.open('rb'),
+            as_attachment=True,
+            filename=item.original_name,
+            content_type=item.content_type,
+        )
+        response['Cache-Control'] = 'private, no-store'
+        response['X-Content-Type-Options'] = 'nosniff'
+        return response
+
+    def delete(self, request, evidence_id):
+        item = SMCReviewEvidence.objects.filter(
+            id=evidence_id,
+            review__user=request.user,
+        ).first()
+        if item is None:
+            return Response({'detail': 'Review evidence not found.'}, status=status.HTTP_404_NOT_FOUND)
+        item.file.delete(save=False)
+        item.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 class SMCReviewJournalDetailView(APIView):
