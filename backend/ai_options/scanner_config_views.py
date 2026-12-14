@@ -9,7 +9,10 @@ from .scanner import scan_option_chain
 
 FILTER_KEYS = {
     'scan_type', 'min_oi', 'min_volume', 'max_spread_percent',
-    'max_quote_age_seconds', 'limit',
+    'max_quote_age_seconds', 'limit', 'max_atm_distance_percent',
+    'min_iv', 'max_iv', 'min_volume_oi_ratio', 'min_score',
+    'activity_weight', 'oi_change_weight', 'iv_bonus',
+    'spread_base_bonus', 'spread_penalty',
 }
 
 
@@ -52,6 +55,16 @@ class SavedOptionsScanListCreateView(APIView):
             'max_spread_percent': filters.get('max_spread_percent', 5),
             'max_quote_age_seconds': filters.get('max_quote_age_seconds', 60),
             'limit': filters.get('limit', 50),
+            'max_atm_distance_percent': filters.get('max_atm_distance_percent', 1.5),
+            'min_iv': filters.get('min_iv', 20),
+            'max_iv': filters.get('max_iv', 15),
+            'min_volume_oi_ratio': filters.get('min_volume_oi_ratio', 0.5),
+            'min_score': filters.get('min_score', 0),
+            'activity_weight': filters.get('activity_weight', 12),
+            'oi_change_weight': filters.get('oi_change_weight', 0.5),
+            'iv_bonus': filters.get('iv_bonus', 10),
+            'spread_base_bonus': filters.get('spread_base_bonus', 15),
+            'spread_penalty': filters.get('spread_penalty', 3),
         }
         try:
             scan_option_chain({'chain': []}, **normalized)
