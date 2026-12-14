@@ -118,6 +118,13 @@ function MarketStreamPanel({ provider, user }) {
     };
   }, [provider, user]);
 
+  const lastTickDate = worker?.last_tick_at ? new Date(worker.last_tick_at) : null;
+  const tickAgeSeconds = lastTickDate && Number.isFinite(lastTickDate.getTime())
+    ? Math.max(0, Math.floor((Date.now() - lastTickDate.getTime()) / 1000))
+    : null;
+  const tickFreshness = tickAgeSeconds == null ? 'NO TICK YET' : tickAgeSeconds <= 30 ? 'RECENT TICK' : 'NO RECENT TICK';
+  const heartbeatDate = worker?.last_heartbeat_at ? new Date(worker.last_heartbeat_at) : null;
+
   const statusLabel = {
     LIVE: 'LIVE TICKS RECEIVED',
     SUBSCRIBED: 'SUBSCRIBED · WAITING FOR TICKS',
@@ -153,7 +160,7 @@ function MarketStreamPanel({ provider, user }) {
         {tick.open_interest != null && <small>OI {Number(tick.open_interest).toLocaleString('en-IN')}</small>}
       </div>)}
     </div>}
-    <small className="local-note">Last tick: {worker?.last_tick_at ? new Date(worker.last_tick_at).toLocaleTimeString('en-IN') : 'No tick received yet'} · Count: {worker?.tick_count ?? 0}. A connected socket may be quiet outside the active market. No market values are fabricated.</small>
+    <small className="local-note">Feed freshness: {tickFreshness}{tickAgeSeconds == null ? '' : ' · ' + tickAgeSeconds + 's ago'} · Last heartbeat: {heartbeatDate && Number.isFinite(heartbeatDate.getTime()) ? heartbeatDate.toLocaleTimeString('en-IN') : 'Unavailable'} · Count: {worker?.tick_count ?? 0}. A quiet stream can be normal outside the active market; a connected socket is not proof of a recent tick. No market values are fabricated.</small>
   </section>;
 }
 
