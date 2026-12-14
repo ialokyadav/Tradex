@@ -770,3 +770,111 @@ class SMCReviewEvidenceAPITests(TestCase):
         self.assertEqual(long_caption.status_code, 400)
         self.assertEqual(SMCReviewEvidence.objects.count(), 0)
 
+
+
+import os
+from io import BytesIO
+from django.core.files.uploadedfile import SimpleUploadedFile
+from PIL import Image
+
+
+class SMCReviewEvidenceAPITests(TestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(username='smc-evidence-owner', password='test-password-123')
+        self.client = APIClient()
+        self.client.force_authenticate(user=self.user)
+        self.review = SMCReview.objects.create(
+            user=self.user,
+            symbol='NIFTY 50',
+            provider='upstox',
+            interval='15min',
+            bias='bullish',
+            reference_price='25000',
+            captured_at=django_timezone.now(),
+        )
+
+    @staticmethod
+    def _png_file(name='chart capture.png'):
+        buffer = BytesIO()
+        Image.new('RGB', (8, 8), (36, 90, 140)).save(buffer, format='PNG')
+        return SimpleUploadedFile(name, buffer.getvalue(), content_type='image/png')
+
+    def test_upload_list_download_and_delete_evidence_for_review_owner(self):
+        response = self.client.post(
+            f'/api/smc/review-journal/{self.review.id}/evidence/',
+            {'file': self._png_file(), 'caption': 'NIFTY bullish structure at capture'},
+            format='multipart',
+        )
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.data['content_type'], 'image/png')
+        self.assertEqual(response.data['caption'], 'NIFTY bullish structure at capture')
+        evidence_id = response.data['id']
+        evidence = SMCReviewEvidence.objects.get(id=evidence_id)
+
+        listing = self.client.get(f'/api/smc/review-journal/{self.review.id}/evidence/')
+        self.assertEqual(listing.status_code, 200)
+        self.assertEqual(listing.data['count'], 1)
+        self.assertEqual(listing.data['results'][0]['id'], evidence_id)
+
+        download = self.client.get(f'/api/smc/review-journal/evidence/{evidence_id}/')
+        self.assertEqual(download.status_code, 200)
+        self.assertIn('attachment;', download['Content-Disposition'])
+        self.assertEqual(download['Content-Type'], 'image/png')
+        self.assertEqual(b''.join(download.streaming_content)[:8], b'\x89PNG\r\n\x1a\n')
+
+        path = evidence.file.path
+        deleted = self.client.delete(f'/api/smc/review-journal/evidence/{evidence_id}/')
+        self.assertEqual(deleted.status_code, 204)
+        self.assertFalse(os.path.exists(path))
+        self.assertEqual(SMCReviewEvidence.objects.filter(id=evidence_id).count(), 0)
+
+    def test_evidence_is_private_to_review_owner(self):
+        response = self.client.post(
+            f'/api/smc/review-journal/{self.review.id}/evidence/',
+            {'file': self._png_file()},
+            format='multipart',
+        )
+        self.assertEqual(response.status_code, 201)
+        evidence_id = response.data['id']
+        other = get_user_model().objects.create_user(username='smc-evidence-other', password='test-password-123')
+        other_client = APIClient()
+        other_client.force_authenticate(user=other)
+        self.assertEqual(other_client.get(f'/api/smc/review-journal/{self.review.id}/evidence/').status_code, 404)
+        self.assertEqual(other_client.get(f'/api/smc/review-journal/evidence/{evidence_id}/').status_code, 404)
+        self.assertEqual(other_client.delete(f'/api/smc/review-journal/evidence/{evidence_id}/').status_code, 404)
+
+    def test_invalid_image_format_size_and_caption_are_rejected(self):
+        invalid = self.client.post(
+            f'/api/smc/review-journal/{self.review.id}/evidence/',
+            {'file': SimpleUploadedFile('script.svg', b'<svg/>', content_type='image/svg+xml')},
+            format='multipart',
+        )
+        oversized = self.client.post(
+            f'/api/smc/review-journal/{self.review.id}/evidence/',
+            {'file': SimpleUploadedFile('too-big.png', b'x' * (5 * 1024 * 1024 + 1), content_type='image/png')},
+            format='multipart',
+        )
+        long_caption = self.client.post(
+            f'/api/smc/review-journal/{self.review.id}/evidence/',
+            {'file': self._png_file(), 'caption': 'x' * 241},
+            format='multipart',
+        )
+        self.assertEqual(invalid.status_code, 400)
+        self.assertEqual(oversized.status_code, 400)
+        self.assertEqual(long_caption.status_code, 400)
+        self.assertEqual(SMCReviewEvidence.objects.count(), 0)
+
+    def test_deleting_review_cleans_up_associated_private_evidence_files(self):
+        response = self.client.post(
+            f'/api/smc/review-journal/{self.review.id}/evidence/',
+            {'file': self._png_file()},
+            format='multipart',
+        )
+        self.assertEqual(response.status_code, 201)
+        evidence = SMCReviewEvidence.objects.get(id=response.data['id'])
+        path = evidence.file.path
+        self.assertTrue(os.path.exists(path))
+        deleted = self.client.delete(f'/api/smc/review-journal/{self.review.id}/')
+        self.assertEqual(deleted.status_code, 204)
+        self.assertFalse(os.path.exists(path))
+        self.assertEqual(SMCReviewEvidence.objects.filter(review_id=self.review.id).count(), 0)
