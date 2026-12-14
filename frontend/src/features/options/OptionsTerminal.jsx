@@ -14,6 +14,9 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
   const [training, setTraining] = useState(false);
   const [trainingResult, setTrainingResult] = useState(null);
   const [payoff, setPayoff] = useState(null);
+  const [expiryData, setExpiryData] = useState(null);
+  const [riskResult, setRiskResult] = useState(null);
+  const [riskForm, setRiskForm] = useState({ capital: '100000', risk_percent: '1', entry: '100', stop_loss: '75', lot_size: '25', daily_pnl: '0', max_daily_loss: '3000' });
   const [leg, setLeg] = useState({ type: 'CE', side: 'BUY', strike: '26000', premium: '100', quantity: '1' });
   const [scenario, setScenario] = useState('26000');
 
@@ -56,6 +59,16 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
     finally { setTraining(false); }
   }
 
+  async function loadExpiry() {
+    setExpiryData(null); setError('');
+    try { const query = new URLSearchParams({ provider }); if (expiry) query.set('expiry', expiry); const response = await fetch(`${API}/api/options/expiry/?${query}`); const data = await response.json(); if (!response.ok) throw new Error(data.detail || 'Expiry analytics unavailable.'); setExpiryData(data); } catch (err) { setError(err.message); }
+  }
+
+  async function calculateRisk() {
+    setRiskResult(null); setError('');
+    try { const response = await fetch(`${API}/api/options/risk/calculate/`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(Object.fromEntries(Object.entries(riskForm).map(([key,value]) => [key, Number(value)]))) }); const data = await response.json(); if (!response.ok) throw new Error(data.detail || 'Risk calculation failed.'); setRiskResult(data); } catch (err) { setError(err.message); }
+  }
+
   async function calculatePayoff() {
     setPayoff(null); setError('');
     try {
@@ -79,7 +92,7 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
     </div>
 
     <div className="options-tabs">
-      {['chain','greeks','strategy','ai'].map(item => <button key={item} className={tab === item ? 'active' : ''} onClick={() => setTab(item)}>{item === 'ai' ? 'AI Assistant' : item === 'chain' ? 'Option Chain' : item === 'greeks' ? 'Greeks' : 'Strategy Builder'}</button>)}
+      {['chain','greeks','strategy','expiry','risk','ai'].map(item => <button key={item} className={tab === item ? 'active' : ''} onClick={() => setTab(item)}>{item === 'ai' ? 'AI Assistant' : item === 'chain' ? 'Option Chain' : item === 'greeks' ? 'Greeks' : item === 'strategy' ? 'Strategy Builder' : item === 'expiry' ? 'Expiry & Volatility' : 'Risk Manager'}</button>)}
     </div>
 
     {error && <div className="options-error">{error}</div>}
@@ -124,6 +137,19 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
       </div>
       <div className="options-empty">Payoff uses the premium and quantity you enter. Use broker quotes to fill these values; this calculator does not assume a lot size or margin requirement.</div>
       {payoff && <div className="options-kpis">{payoff.map(point => <div key={point.spot}><small>EXPIRY SPOT {fmt(point.spot)}</small><b className={point.pnl >= 0 ? 'positive' : 'negative'}>{money(point.pnl)}</b></div>)}</div>}
+    </>}
+
+    {tab === 'expiry' && <>
+      <div className="options-toolbar"><label>Expiry <input value={expiry} onChange={e => setExpiry(e.target.value)} placeholder="YYYY-MM-DD (blank = nearest)" /></label><button onClick={loadExpiry}>Load expiry analytics</button></div>
+      {expiryData ? <div className="options-kpis"><div><small>DAYS TO EXPIRY</small><b>{expiryData.days_to_expiry}</b></div><div><small>ATM IV</small><b>{expiryData.atm_iv_annualized == null ? '—' : (expiryData.atm_iv_annualized*100).toFixed(2)+'%'}</b></div><div><small>EXPECTED MOVE</small><b>{expiryData.expected_move_points == null ? '—' : fmt(expiryData.expected_move_points)+' pts'}</b></div><div><small>HISTORICAL VOL</small><b>{expiryData.historical_volatility_annualized == null ? '—' : (expiryData.historical_volatility_annualized*100).toFixed(2)+'%'}</b></div><div><small>IV RANK / PERCENTILE</small><b>Unavailable</b></div></div> : <div className="options-empty">IV Rank and IV Percentile require a retained historical IV series. TradeX will not estimate them from one snapshot.</div>}
+    </>}
+
+    {tab === 'risk' && <>
+      <div className="options-toolbar strategy-inputs">
+        {Object.entries(riskForm).map(([key,value]) => <label key={key}>{key.replaceAll('_',' ')}<input type="number" value={value} onChange={e => setRiskForm({...riskForm,[key]:e.target.value})}/></label>)}
+        <button onClick={calculateRisk}>Calculate position risk</button>
+      </div>
+      {riskResult && <><div className="options-kpis"><div><small>RISK BUDGET</small><b>{money(riskResult.risk_budget)}</b></div><div><small>QUANTITY</small><b>{fmt(riskResult.quantity_units)}</b></div><div><small>LOTS</small><b>{fmt(riskResult.lots)}</b></div><div><small>LOSS AT STOP</small><b>{money(riskResult.max_loss_at_stop)}</b></div><div><small>STATUS</small><b>{riskResult.status}</b></div></div>{riskResult.warnings.map((warning,index)=><div className="options-error" key={index}>{warning}</div>)}</>}
     </>}
 
     {tab === 'ai' && <>
