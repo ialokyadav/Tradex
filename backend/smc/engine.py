@@ -67,42 +67,159 @@ def _ema(values, period):
 
 
 def calculate_indicators(rows):
+    """Calculate latest-bar technical indicators from validated OHLCV candles."""
     closes = [row["close"] for row in rows]
     highs = [row["high"] for row in rows]
     lows = [row["low"] for row in rows]
     volumes = [row["volume"] for row in rows]
     if not rows:
         return {}
+
+    def mean(values):
+        return sum(values) / len(values) if values else None
+
+    def sma(values, period):
+        return mean(values[-min(period, len(values)):]) if values else None
+
+    def rolling_std(values, period):
+        window = values[-min(period, len(values)):]
+        avg = mean(window)
+        return (sum((value - avg) ** 2 for value in window) / len(window)) ** 0.5 if window else None
+
     tr = _true_ranges(rows)
-    atr_period = min(14, len(tr))
-    atr = sum(tr[-atr_period:]) / atr_period
-    ema9, ema21, ema50 = _ema(closes, 9), _ema(closes, 21), _ema(closes, 50)
+    atr = mean(tr[-min(14, len(tr)):])
+    atr10 = []
+    for index in range(len(rows)):
+        lookback = min(10, index + 1)
+        atr10.append(mean(tr[index - lookback + 1:index + 1]))
+
+    ema9, ema12, ema21, ema26, ema50 = (
+        _ema(closes, 9), _ema(closes, 12), _ema(closes, 21), _ema(closes, 26), _ema(closes, 50)
+    )
     gains, losses = [], []
     for before, after in zip(closes, closes[1:]):
         delta = after - before
         gains.append(max(delta, 0))
         losses.append(max(-delta, 0))
     window = min(14, len(gains))
-    avg_gain = sum(gains[-window:]) / window if window else 0
-    avg_loss = sum(losses[-window:]) / window if window else 0
+    avg_gain = mean(gains[-window:]) if window else 0
+    avg_loss = mean(losses[-window:]) if window else 0
     rsi = 100.0 if avg_loss == 0 and avg_gain else 50.0 if avg_loss == 0 else 100 - 100 / (1 + avg_gain / avg_loss)
-    macd_line = _ema(closes, 12)[-1] - _ema(closes, 26)[-1]
-    macd_series = [a - b for a, b in zip(_ema(closes, 12), _ema(closes, 26))]
+
+    macd_series = [a - b for a, b in zip(ema12, ema26)]
+    macd_line = macd_series[-1]
     macd_signal = _ema(macd_series, 9)[-1]
     total_volume = sum(volumes)
     vwap = sum(row["close"] * row["volume"] for row in rows) / total_volume if total_volume else None
+
+    bollinger_mid = sma(closes, 20)
+    bollinger_std = rolling_std(closes, 20)
+    bollinger_upper = bollinger_mid + 2 * bollinger_std
+    bollinger_lower = bollinger_mid - 2 * bollinger_std
+
+    stochastic_values = []
+    for index in range(len(rows)):
+        period = min(14, index + 1)
+        high = max(highs[index - period + 1:index + 1])
+        low = min(lows[index - period + 1:index + 1])
+        stochastic_values.append((closes[index] - low) / (high - low) * 100 if high > low else 50.0)
+    stochastic_k = stochastic_values[-1]
+    stochastic_d = mean(stochastic_values[-3:])
+
+    plus_dm, minus_dm = [], []
+    for index in range(1, len(rows)):
+        up = highs[index] - highs[index - 1]
+        down = lows[index - 1] - lows[index]
+        plus_dm.append(up if up > down and up > 0 else 0.0)
+        minus_dm.append(down if down > up and down > 0 else 0.0)
+    dm_period = min(14, len(plus_dm))
+    avg_plus_dm = mean(plus_dm[-dm_period:]) if dm_period else 0
+    avg_minus_dm = mean(minus_dm[-dm_period:]) if dm_period else 0
+    avg_tr_dm = mean(tr[-dm_period:]) if dm_period else 0
+    plus_di = 100 * avg_plus_dm / avg_tr_dm if avg_tr_dm else 0.0
+    minus_di = 100 * avg_minus_dm / avg_tr_dm if avg_tr_dm else 0.0
+    dx_series = []
+    for index in range(len(plus_dm)):
+        period = min(14, index + 1)
+        local_plus = mean(plus_dm[index - period + 1:index + 1]) or 0
+        local_minus = mean(minus_dm[index - period + 1:index + 1]) or 0
+        local_tr = mean(tr[index - period + 1:index + 1]) or 0
+        pdi = 100 * local_plus / local_tr if local_tr else 0
+        mdi = 100 * local_minus / local_tr if local_tr else 0
+        denominator = pdi + mdi
+        dx_series.append(100 * abs(pdi - mdi) / denominator if denominator else 0)
+    adx = mean(dx_series[-min(14, len(dx_series)):]) if dx_series else 0.0
+
+    final_upper, final_lower = [], []
+    direction = 1
+    supertrend = None
+    for index, row in enumerate(rows):
+        midpoint = (row["high"] + row["low"]) / 2
+        basic_upper = midpoint + 3.0 * atr10[index]
+        basic_lower = midpoint - 3.0 * atr10[index]
+        if index == 0:
+            upper, lower = basic_upper, basic_lower
+        else:
+            upper = basic_upper if basic_upper < final_upper[-1] or closes[index - 1] > final_upper[-1] else final_upper[-1]
+            lower = basic_lower if basic_lower > final_lower[-1] or closes[index - 1] < final_lower[-1] else final_lower[-1]
+        if index > 0:
+            if direction == 1 and row["close"] < lower:
+                direction = -1
+            elif direction == -1 and row["close"] > upper:
+                direction = 1
+        final_upper.append(upper)
+        final_lower.append(lower)
+        supertrend = lower if direction == 1 else upper
+
+    profile = []
+    profile_bins = 12
+    profile_low, profile_high = min(lows), max(highs)
+    if profile_high > profile_low:
+        width = (profile_high - profile_low) / profile_bins
+        totals = [0.0] * profile_bins
+        for row in rows:
+            typical = (row["high"] + row["low"] + row["close"]) / 3
+            bin_index = min(profile_bins - 1, max(0, int((typical - profile_low) / width)))
+            totals[bin_index] += row["volume"]
+        profile = [
+            {"price": round(profile_low + (index + 0.5) * width, 4), "volume": round(volume, 2)}
+            for index, volume in sorted(enumerate(totals), key=lambda pair: pair[1], reverse=True)[:3]
+        ]
+
+    previous = rows[-1]
+    pivot = (previous["high"] + previous["low"] + previous["close"]) / 3
+    range_value = previous["high"] - previous["low"]
     return {
         "last_price": closes[-1],
         "atr": round(atr, 4),
         "ema_9": round(ema9[-1], 4),
         "ema_21": round(ema21[-1], 4),
         "ema_50": round(ema50[-1], 4),
+        "sma_20": round(sma(closes, 20), 4),
+        "sma_50": round(sma(closes, 50), 4),
         "rsi_14": round(rsi, 2),
         "macd": round(macd_line, 5),
         "macd_signal": round(macd_signal, 5),
         "macd_histogram": round(macd_line - macd_signal, 5),
         "vwap": round(vwap, 4) if vwap is not None else None,
+        "bollinger_mid_20": round(bollinger_mid, 4),
+        "bollinger_upper_20": round(bollinger_upper, 4),
+        "bollinger_lower_20": round(bollinger_lower, 4),
+        "stochastic_k_14": round(stochastic_k, 2),
+        "stochastic_d_3": round(stochastic_d, 2),
+        "adx_14": round(adx, 2),
+        "plus_di_14": round(plus_di, 2),
+        "minus_di_14": round(minus_di, 2),
+        "supertrend_10_3": round(supertrend, 4) if supertrend is not None else None,
+        "supertrend_direction": "bullish" if direction == 1 else "bearish",
+        "last_candle_pivot": round(pivot, 4),
+        "last_candle_r1": round(2 * pivot - previous["low"], 4),
+        "last_candle_s1": round(2 * pivot - previous["high"], 4),
+        "last_candle_r2": round(pivot + range_value, 4),
+        "last_candle_s2": round(pivot - range_value, 4),
+        "volume_profile_high_volume_nodes": profile,
         "volume": volumes[-1],
+        "method_note": "ADX uses rolling directional-movement averages; Supertrend is ATR(10) × 3; volume profile is a 12-bin typical-price approximation, not tick-level volume-at-price.",
     }
 
 
