@@ -526,3 +526,76 @@ class OptionsPremiumMLDataTests(TestCase):
         result = train_premium_forecaster('upstox')
         self.assertEqual(result['status'], 'INSUFFICIENT_HISTORY')
         self.assertEqual(result['data']['sample_count'], 6)
+
+
+class StrategyRiskProfileTests(SimpleTestCase):
+    def test_bull_call_spread_has_defined_risk_and_one_breakeven(self):
+        from .analytics import strategy_risk_profile
+
+        result = strategy_risk_profile([
+            {'type': 'CE', 'side': 'BUY', 'strike': 100, 'premium': 10, 'quantity': 1},
+            {'type': 'CE', 'side': 'SELL', 'strike': 120, 'premium': 4, 'quantity': 1},
+        ])
+        self.assertEqual(result['maximum_loss'], 6)
+        self.assertEqual(result['maximum_profit'], 14)
+        self.assertFalse(result['max_profit_unlimited'])
+        self.assertFalse(result['max_loss_unlimited'])
+        self.assertEqual(result['breakeven_points'], [106.0])
+
+    def test_long_call_reports_unlimited_profit_and_premium_limited_loss(self):
+        from .analytics import strategy_risk_profile
+
+        result = strategy_risk_profile([
+            {'type': 'CE', 'side': 'BUY', 'strike': 100, 'premium': 5, 'quantity': 1},
+        ])
+        self.assertIsNone(result['maximum_profit'])
+        self.assertTrue(result['max_profit_unlimited'])
+        self.assertEqual(result['maximum_loss'], 5)
+        self.assertFalse(result['max_loss_unlimited'])
+        self.assertEqual(result['breakeven_points'], [105.0])
+
+    def test_naked_short_call_reports_unlimited_loss(self):
+        from .analytics import strategy_risk_profile
+
+        result = strategy_risk_profile([
+            {'type': 'CE', 'side': 'SELL', 'strike': 100, 'premium': 5, 'quantity': 1},
+        ])
+        self.assertEqual(result['maximum_profit'], 5)
+        self.assertTrue(result['max_loss_unlimited'])
+        self.assertIsNone(result['maximum_loss'])
+        self.assertEqual(result['breakeven_points'], [105.0])
+
+    def test_long_straddle_reports_two_breakevens(self):
+        from .analytics import strategy_risk_profile
+
+        result = strategy_risk_profile([
+            {'type': 'CE', 'side': 'BUY', 'strike': 100, 'premium': 5, 'quantity': 1},
+            {'type': 'PE', 'side': 'BUY', 'strike': 100, 'premium': 5, 'quantity': 1},
+        ])
+        self.assertEqual(result['breakeven_points'], [90.0, 110.0])
+        self.assertEqual(result['maximum_loss'], 10)
+        self.assertTrue(result['max_profit_unlimited'])
+
+    def test_risk_profile_rejects_fractional_quantity(self):
+        from .analytics import strategy_risk_profile
+
+        with self.assertRaisesMessage(ValueError, 'positive integer'):
+            strategy_risk_profile([
+                {'type': 'CE', 'side': 'BUY', 'strike': 100, 'premium': 5, 'quantity': 0.5},
+            ])
+
+
+class StrategyRiskProfileAPITests(SimpleTestCase):
+    def test_payoff_api_returns_risk_profile_and_scenarios(self):
+        client = APIClient()
+        response = client.post('/api/options/strategy/payoff/', {
+            'legs': [
+                {'type': 'CE', 'side': 'BUY', 'strike': 100, 'premium': 10, 'quantity': 1},
+                {'type': 'CE', 'side': 'SELL', 'strike': 120, 'premium': 4, 'quantity': 1},
+            ],
+            'expiry_spots': [90, 100, 110, 130],
+        }, format='json')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['risk_profile']['breakeven_points'], [106.0])
+        self.assertEqual(response.data['risk_profile']['maximum_profit'], 14)
+        self.assertEqual(len(response.data['scenarios']), 4)
