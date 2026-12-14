@@ -6,6 +6,13 @@ const money = value => value == null ? '—' : '₹' + fmt(value);
 
 export default function OptionsTerminal({ provider = 'upstox' }) {
   const [chain, setChain] = useState(null);
+  const [historyData, setHistoryData] = useState(null);
+  const [historyFilter, setHistoryFilter] = useState({ strike: '', option_type: 'CE' });
+  const [chargeResult, setChargeResult] = useState(null);
+  const [chargeSchedule, setChargeSchedule] = useState({ brokerage_per_order: '0', exchange_transaction_percent: '0', stt_percent: '0', gst_percent: '0', sebi_per_crore: '0', stamp_duty_percent: '0' });
+  const [greeksSurface, setGreeksSurface] = useState(null);
+  const [strategyPresets, setStrategyPresets] = useState([]);
+  const [selectedPreset, setSelectedPreset] = useState('');
   const [recommendation, setRecommendation] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -20,8 +27,8 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
   const [alertResults, setAlertResults] = useState([]);
   const [alertForm, setAlertForm] = useState({ alert_type: 'PRICE', operator: 'ABOVE', threshold: '', symbol: 'NIFTY', option_type: 'CE', strike: '' });
   const [riskForm, setRiskForm] = useState({ capital: '100000', risk_percent: '1', entry: '100', stop_loss: '75', lot_size: '25', daily_pnl: '0', max_daily_loss: '3000' });
-  const [legs, setLegs] = useState([{ type: 'CE', side: 'BUY', strike: '26000', premium: '100', quantity: '1' }]);
-  const [scenario, setScenario] = useState('26000');
+  const [legs, setLegs] = useState([{ type: 'CE', side: 'BUY', strike: '', premium: '', quantity: '1' }]);
+  const [scenario, setScenario] = useState('');
 
   async function loadChain() {
     setLoading(true); setError(''); setChain(null); setRecommendation(null);
@@ -34,6 +41,99 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
       setChain(data);
     } catch (err) { setError(err.message); }
     finally { setLoading(false); }
+  }
+
+  async function loadHistory() {
+    setHistoryData(null); setError('');
+    try {
+      const query = new URLSearchParams({ provider, limit: '100' });
+      if (expiry) query.set('expiry', expiry);
+      if (historyFilter.strike) {
+        query.set('strike', historyFilter.strike);
+        query.set('option_type', historyFilter.option_type);
+      }
+      const response = await fetch(`${API}/api/options/history/?${query}`);
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Option history unavailable.');
+      setHistoryData(data);
+    } catch (err) { setError(err.message); }
+  }
+
+  async function loadStrategyPresets() {
+    try {
+      const response = await fetch(`${API}/api/options/strategy/presets/`);
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Strategy presets unavailable.');
+      setStrategyPresets(data.presets || []);
+    } catch (err) { setError(err.message); }
+  }
+
+  function applyStrategyPreset() {
+    const preset = strategyPresets.find(item => item.id === selectedPreset);
+    if (!preset) return;
+    const rows = chain?.chain || [];
+    const atmIndex = rows.findIndex(row => row.strike === chain?.atm_strike);
+    if (atmIndex < 0) { setError('Load the Upstox option chain before applying a preset.'); return; }
+    const prepared = preset.legs.map(leg => {
+      const row = rows[atmIndex + leg.strike_offset];
+      const quote = row?.[leg.type === 'CE' ? 'call' : 'put'];
+      return {
+        type: leg.type,
+        side: leg.side,
+        strike: row ? String(row.strike) : '',
+        premium: quote?.ltp == null ? '' : String(quote.ltp),
+        quantity: String(leg.ratio || 1),
+      };
+    });
+    if (prepared.some(leg => !leg.strike)) {
+      setError('The selected preset needs strikes outside the returned option-chain range.');
+      return;
+    }
+    setLegs(prepared);
+    setPayoff(null);
+    setChargeResult(null);
+    setError('');
+    setTab('strategy');
+  }
+
+  async function calculateCharges() {
+    setChargeResult(null); setError('');
+    try {
+      const center = Number(scenario || chain?.spot || 0);
+      const expirySpots = center > 0 ? [center * .95, center * .975, center, center * 1.025, center * 1.05] : [];
+      const response = await fetch(`${API}/api/options/strategy/charges/`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          legs: legs.map(item => ({ ...item, strike: Number(item.strike), premium: Number(item.premium), quantity: Number(item.quantity) })),
+          schedule: Object.fromEntries(Object.entries(chargeSchedule).map(([key, value]) => [key, Number(value)])),
+          expiry_spots: expirySpots,
+        }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Charge calculation failed.');
+      setChargeResult(data);
+    } catch (err) { setError(err.message); }
+  }
+
+  async function calculateSurface() {
+    setGreeksSurface(null); setError('');
+    try {
+      if (!chain || !selected) throw new Error('Load a broker option chain first.');
+      const rawIv = selected.call?.iv;
+      const iv = rawIv == null ? null : Number(rawIv) > 1 ? Number(rawIv) / 100 : Number(rawIv);
+      if (!iv || iv <= 0) throw new Error('The selected chain row does not contain call IV.');
+      const expiryDate = new Date(chain.expiry + 'T15:30:00+05:30');
+      const days = Math.max(1, (expiryDate.getTime() - Date.now()) / 86400000);
+      const query = new URLSearchParams({
+        spot: String(chain.spot), strike: String(selected.strike), days: String(days),
+        iv: String(iv), type: 'CE', points: '5', spot_range_pct: '5', iv_range_pct: '30',
+      });
+      const response = await fetch(`${API}/api/options/greeks/surface/?${query}`);
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Greeks sensitivity surface unavailable.');
+      setGreeksSurface(data);
+    } catch (err) { setError(err.message); }
   }
 
   async function loadAI() {
@@ -99,13 +199,18 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
   async function calculatePayoff() {
     setPayoff(null); setError('');
     try {
-      const center = Number(scenario);
+      const center = Number(scenario || chain?.spot || 0);
       const response = await fetch(`${API}/api/options/strategy/payoff/`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ legs: legs.map(item => ({ ...item, strike: Number(item.strike), premium: Number(item.premium), quantity: Number(item.quantity) })), expiry_spots: [center * .95, center * .975, center, center * 1.025, center * 1.05] }) });
       const data = await response.json();
       if (!response.ok) throw new Error(data.detail || 'Payoff calculation failed.');
       setPayoff(data.scenarios);
     } catch (err) { setError(err.message); }
   }
+
+  useEffect(() => {
+    if (tab === 'history') loadHistory();
+    if (tab === 'strategy') loadStrategyPresets();
+  }, [tab, provider]);
 
   useEffect(() => {
     if (tab !== 'alerts') return undefined;
@@ -125,7 +230,7 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
     </div>
 
     <div className="options-tabs">
-      {['chain','greeks','strategy','expiry','risk','alerts','ai'].map(item => <button key={item} className={tab === item ? 'active' : ''} onClick={() => setTab(item)}>{item === 'ai' ? 'AI Assistant' : item === 'chain' ? 'Option Chain' : item === 'greeks' ? 'Greeks' : item === 'strategy' ? 'Strategy Builder' : item === 'expiry' ? 'Expiry & Volatility' : item === 'risk' ? 'Risk Manager' : item === 'alerts' ? 'Smart Alerts' : 'Risk Manager'}</button>)}
+      {['chain','history','greeks','strategy','charges','expiry','risk','alerts','ai'].map(item => <button key={item} className={tab === item ? 'active' : ''} onClick={() => setTab(item)}>{item === 'ai' ? 'AI Assistant' : item === 'chain' ? 'Option Chain' : item === 'history' ? 'Chain History' : item === 'greeks' ? 'Greeks' : item === 'strategy' ? 'Strategy Builder' : item === 'charges' ? 'Charges' : item === 'expiry' ? 'Expiry & Volatility' : item === 'risk' ? 'Risk Manager' : item === 'alerts' ? 'Smart Alerts' : 'Risk Manager'}</button>)}
     </div>
 
     {error && <div className="options-error">{error}</div>}
@@ -151,14 +256,30 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
       {!chain && !loading && <div className="options-empty">No option-chain data is available from this provider. Yahoo Finance does not provide this supported NIFTY chain integration.</div>}
     </>}
 
+    {tab === 'history' && <>
+      <div className="options-toolbar strategy-inputs">
+        <label>Expiry <input value={expiry} onChange={e => setExpiry(e.target.value)} placeholder="YYYY-MM-DD (optional)"/></label>
+        <label>Contract strike <input type="number" value={historyFilter.strike} onChange={e => setHistoryFilter({...historyFilter,strike:e.target.value})} placeholder="Blank = all snapshots"/></label>
+        <label>Option <select value={historyFilter.option_type} onChange={e => setHistoryFilter({...historyFilter,option_type:e.target.value})}><option>CE</option><option>PE</option></select></label>
+        <button onClick={loadHistory}>Load archived history</button>
+      </div>
+      <div className="options-empty">Snapshots are retained only from the moment TradeX starts receiving real Upstox option-chain responses. This is not a complete exchange backfill. Yahoo option history is not substituted.</div>
+      {historyData?.kind === 'CONTRACT_HISTORY' ? <div className="options-table-wrap"><table className="options-table"><thead><tr><th>CAPTURED AT</th><th>SPOT</th><th>STRIKE</th><th>TYPE</th><th>PREMIUM</th><th>BID</th><th>ASK</th><th>OI</th><th>IV</th><th>VOLUME</th></tr></thead><tbody>{(historyData.points || []).map((point,index)=><tr key={index}><td>{new Date(point.captured_at).toLocaleString('en-IN')}</td><td>{fmt(point.spot)}</td><td>{fmt(point.strike)}</td><td>{point.option_type}</td><td>{fmt(point.premium)}</td><td>{fmt(point.bid)}</td><td>{fmt(point.ask)}</td><td>{fmt(point.oi)}</td><td>{fmt(point.iv)}</td><td>{fmt(point.volume)}</td></tr>)}</tbody></table></div>
+        : historyData ? <div className="options-table-wrap"><table className="options-table"><thead><tr><th>CAPTURED AT</th><th>EXPIRY</th><th>SPOT</th><th>ATM IV</th><th>STRIKES</th></tr></thead><tbody>{(historyData.snapshots || []).map(item=><tr key={item.id}><td>{new Date(item.captured_at).toLocaleString('en-IN')}</td><td>{item.expiry}</td><td>{fmt(item.spot)}</td><td>{item.atm_iv == null ? '—' : (item.atm_iv*100).toFixed(2)+'%'}</td><td>{item.strike_count}</td></tr>)}</tbody></table></div> : <div className="options-empty">No archived snapshots are available yet.</div>}
+    </>}
+
     {tab === 'greeks' && <>
       <div className="options-kpis">
         <div><small>ATM CALL DELTA</small><b>{fmt(selected?.call?.delta)}</b></div><div><small>ATM CALL GAMMA</small><b>{fmt(selected?.call?.gamma)}</b></div><div><small>ATM CALL THETA</small><b>{fmt(selected?.call?.theta)}</b></div><div><small>ATM CALL VEGA</small><b>{fmt(selected?.call?.vega)}</b></div><div><small>ATM CALL IV</small><b>{fmt(selected?.call?.iv)}</b></div>
       </div>
       <div className="options-empty">Greeks displayed above are broker-returned Upstox values for the ATM call. If unavailable, TradeX leaves the field blank rather than inventing it. The API also exposes Black–Scholes–Merton calculations with explicit assumptions at /api/options/greeks/.</div>
+      <div className="options-toolbar"><button onClick={calculateSurface}>Calculate ATM call Greeks sensitivity surface</button></div>
+      {greeksSurface && <div className="options-table-wrap"><table className="options-table"><thead><tr><th>IV / SPOT</th>{greeksSurface.spot_scenarios.map(value=><th key={value}>{fmt(value)}</th>)}</tr></thead><tbody>{greeksSurface.surface.map(row=><tr key={row.iv}><td>{(row.iv*100).toFixed(2)}%</td>{row.values.map((cell,index)=><td key={index}>Δ {fmt(cell.delta)}<br/>Γ {fmt(cell.gamma)}<br/>Θ {fmt(cell.theta_per_day)}<br/>V {fmt(cell.vega_per_1pct_iv)}</td>)}</tr>)}</tbody></table></div>}
+
     </>}
 
     {tab === 'strategy' && <>
+      <div className="options-toolbar"><label>Strategy preset <select value={selectedPreset} onChange={e=>setSelectedPreset(e.target.value)}><option value="">Choose a preset</option>{strategyPresets.map(item=><option key={item.id} value={item.id}>{item.name} · {item.bias}</option>)}</select></label><button onClick={applyStrategyPreset} disabled={!selectedPreset || !chain}>Load preset using current chain prices</button></div>
       {legs.map((leg,index) => <div className="options-toolbar strategy-inputs" key={index}>
         <label>Leg {index+1} <select value={leg.type} onChange={e => setLegs(legs.map((item,i)=>i===index?{...item,type:e.target.value}:item))}><option>CE</option><option>PE</option></select></label>
         <label>Side <select value={leg.side} onChange={e => setLegs(legs.map((item,i)=>i===index?{...item,side:e.target.value}:item))}><option>BUY</option><option>SELL</option></select></label>
@@ -167,14 +288,27 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
         <label>Qty <input type="number" min="1" value={leg.quantity} onChange={e => setLegs(legs.map((item,i)=>i===index?{...item,quantity:e.target.value}:item))}/></label>
         {legs.length>1 && <button onClick={()=>setLegs(legs.filter((_,i)=>i!==index))}>Remove leg</button>}
       </div>)}
-      <div className="options-toolbar"><label>Expiry spot center <input type="number" value={scenario} onChange={e => setScenario(e.target.value)}/></label><button onClick={()=>setLegs([...legs,{type:'PE',side:'BUY',strike:'25800',premium:'100',quantity:'1'}])} disabled={legs.length>=8}>Add option leg</button><button onClick={calculatePayoff}>Calculate payoff</button></div>
+      <div className="options-toolbar"><label>Expiry spot center <input type="number" value={scenario} onChange={e => setScenario(e.target.value)} placeholder={chain ? String(chain.spot) : 'Enter value'}/></label><button onClick={()=>setLegs([...legs,{type:'PE',side:'BUY',strike:'25800',premium:'100',quantity:'1'}])} disabled={legs.length>=8}>Add option leg</button><button onClick={calculatePayoff}>Calculate payoff</button></div>
       <div className="options-empty">Payoff uses the premium and quantity you enter. Use broker quotes to fill these values; this calculator does not assume a lot size or margin requirement.</div>
       {payoff && <div className="options-kpis">{payoff.map(point => <div key={point.spot}><small>EXPIRY SPOT {fmt(point.spot)}</small><b className={point.pnl >= 0 ? 'positive' : 'negative'}>{money(point.pnl)}</b></div>)}</div>}
     </>}
 
+    {tab === 'charges' && <>
+      <div className="options-empty">Enter your broker's current options charge schedule. TradeX deliberately does not hard-code statutory or broker rates because they can vary by date, broker, product and order type.</div>
+      <div className="options-toolbar strategy-inputs">
+        {Object.entries(chargeSchedule).map(([key,value])=><label key={key}>{key.replaceAll('_',' ')}<input type="number" min="0" step="any" value={value} onChange={e=>setChargeSchedule({...chargeSchedule,[key]:e.target.value})}/></label>)}
+        <button onClick={calculateCharges}>Calculate charges and net scenarios</button>
+      </div>
+      {chargeResult && <>
+        <div className="options-kpis"><div><small>PREMIUM TURNOVER</small><b>{money(chargeResult.total_premium_turnover)}</b></div><div><small>BROKERAGE</small><b>{money(chargeResult.brokerage)}</b></div><div><small>EXCHANGE CHARGES</small><b>{money(chargeResult.exchange_transaction_charges)}</b></div><div><small>STT ESTIMATE</small><b>{money(chargeResult.stt_estimate)}</b></div><div><small>GST ESTIMATE</small><b>{money(chargeResult.gst_estimate)}</b></div><div><small>TOTAL ESTIMATED CHARGES</small><b>{money(chargeResult.total_estimated_charges)}</b></div></div>
+        {chargeResult.net_scenarios?.length > 0 && <div className="options-kpis">{chargeResult.net_scenarios.map(point=><div key={point.spot}><small>NET P&L AT {fmt(point.spot)}</small><b className={point.net_pnl_estimate>=0?'positive':'negative'}>{money(point.net_pnl_estimate)}</b></div>)}</div>}
+        <p className="options-footnote">{chargeResult.disclaimer}</p>
+      </>}
+    </>}
+
     {tab === 'expiry' && <>
       <div className="options-toolbar"><label>Expiry <input value={expiry} onChange={e => setExpiry(e.target.value)} placeholder="YYYY-MM-DD (blank = nearest)" /></label><button onClick={loadExpiry}>Load expiry analytics</button></div>
-      {expiryData ? <div className="options-kpis"><div><small>DAYS TO EXPIRY</small><b>{expiryData.days_to_expiry}</b></div><div><small>ATM IV</small><b>{expiryData.atm_iv_annualized == null ? '—' : (expiryData.atm_iv_annualized*100).toFixed(2)+'%'}</b></div><div><small>EXPECTED MOVE</small><b>{expiryData.expected_move_points == null ? '—' : fmt(expiryData.expected_move_points)+' pts'}</b></div><div><small>HISTORICAL VOL</small><b>{expiryData.historical_volatility_annualized == null ? '—' : (expiryData.historical_volatility_annualized*100).toFixed(2)+'%'}</b></div><div><small>IV RANK / PERCENTILE</small><b>Unavailable</b></div></div> : <div className="options-empty">IV Rank and IV Percentile require a retained historical IV series. TradeX will not estimate them from one snapshot.</div>}
+      {expiryData ? <div className="options-kpis"><div><small>DAYS TO EXPIRY</small><b>{expiryData.days_to_expiry}</b></div><div><small>ATM IV</small><b>{expiryData.atm_iv_annualized == null ? '—' : (expiryData.atm_iv_annualized*100).toFixed(2)+'%'}</b></div><div><small>EXPECTED MOVE</small><b>{expiryData.expected_move_points == null ? '—' : fmt(expiryData.expected_move_points)+' pts'}</b></div><div><small>HISTORICAL VOL</small><b>{expiryData.historical_volatility_annualized == null ? '—' : (expiryData.historical_volatility_annualized*100).toFixed(2)+'%'}</b></div><div><small>IV RANK</small><b>{expiryData.iv_rank == null ? '—' : fmt(expiryData.iv_rank)+'%'}</b></div><div><small>IV PERCENTILE</small><b>{expiryData.iv_percentile == null ? '—' : fmt(expiryData.iv_percentile)+'%'}</b></div></div> : <div className="options-empty">IV Rank / Percentile use archived ATM IV observations for the selected expiry. {expiryData ? `${expiryData.iv_history_observations} observations · ${expiryData.iv_rank_status}` : 'Load expiry analytics to inspect the archive status.'}</div>}
     </>}
 
     {tab === 'risk' && <>
