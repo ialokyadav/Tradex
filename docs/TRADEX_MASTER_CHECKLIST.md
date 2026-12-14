@@ -17,7 +17,8 @@ Legend:
 - [~] Validate Upstox credentials, instrument keys, entitlements, rate limits and every endpoint with the user's live account.
 - [~] Show request latency, last-success timestamps and stale-data warnings consistently across all workspaces.
 - [ ] Add equivalent explicit retry/error taxonomy for Yahoo Finance requests, plus circuit breakers and provider-wide request budgets.
-- [ ] Add PostgreSQL production profile, Redis cache/queue, managed secret storage and deployment configuration.
+- [x] Add environment-driven PostgreSQL DATABASE_URL and Redis cache configuration; SQLite and LocMem remain local defaults.
+- [~] Managed secrets, production host/reverse-proxy configuration, external database provisioning and deployment runbooks remain operator-managed.
 - [ ] Add audit logs, structured logs, metrics, tracing and operational health dashboard.
 
 ## 2. Market overview and market breadth
@@ -88,7 +89,7 @@ Legend:
 - [x] Option recommendation entry, stop-loss and three targets.
 - [x] Scenario payoff builder, exact strategy max-profit/max-loss analysis, unlimited-call-tail risk detection and breakeven calculations.
 - [x] Net-P&L-after-user-entered-charges estimates; strategy risk profile clearly reports that max-profit/max-loss figures are before charges.
-- [~] Portfolio aggregation is manual and model-based; it is not a broker position sync, verified holdings or a margin calculation.
+- [~] Portfolio Greeks and spot/IV/time-decay stress testing are implemented for manually entered positions with current mark premiums; they are not broker-synced holdings, real-time valuations or a margin calculation.
 - [~] Add portfolio-level scenario stress tests and concentration/correlation analytics; max-profit/max-loss and breakeven summaries are available for each strategy payoff calculation.
 - [ ] Add configurable daily/weekly loss limits, max trades, cooldowns and manual kill switch.
 - [ ] Add saved risk presets and risk budgets by strategy.
