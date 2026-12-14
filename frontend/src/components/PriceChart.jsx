@@ -176,6 +176,7 @@ export default function PriceChart({ stock, provider }) {
     ...(structure?.fair_value_gaps || []).flatMap(zone => [Number(zone.low), Number(zone.high)]),
     ...(structure?.structure_breaks || []).map(event => Number(event.level)),
     ...(structure?.liquidity_sweeps || []).map(event => Number(event.level)),
+    ...manualLevels.map(level => Number(level.price)),
   ].filter(Number.isFinite);
   const ema20 = emaSeries(candles, 20);
   const ema50 = emaSeries(candles, 50);
