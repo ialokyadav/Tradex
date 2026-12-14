@@ -14,6 +14,7 @@ from .analytics import (
     calculate_option_charges,
     option_analytics,
     strategy_payoff,
+    strategy_risk_profile,
 )
 from .data import archive_option_chain, get_option_chain, get_option_contracts
 from .expiry import expiry_analytics
@@ -215,6 +216,7 @@ class StrategyPayoffView(APIView):
                     {'spot': float(spot), 'pnl': strategy_payoff(legs, float(spot))}
                     for spot in spots
                 ],
+                'risk_profile': strategy_risk_profile(legs),
             })
         except (KeyError, TypeError, ValueError) as exc:
             return Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
