@@ -2022,3 +2022,103 @@ class StrategyRiskBudgetAPITests(TestCase):
         self.assertEqual(self.client.get('/api/options/risk/strategy-budgets/').data['count'], 0)
         self.assertEqual(self.client.patch(f'/api/options/risk/strategy-budgets/{budget.id}/', {'enabled': False}, format='json').status_code, 404)
         self.assertEqual(self.client.delete(f'/api/options/risk/strategy-budgets/{budget.id}/').status_code, 404)
+
+
+from .models import PaperSignal
+
+
+class OptionJournalReviewAndAttributionTests(TestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(username='review-owner', password='test-password-123')
+        self.other = get_user_model().objects.create_user(username='review-other', password='test-password-123')
+        self.client = APIClient()
+        self.client.force_authenticate(user=self.user)
+        self.expiry = (date.today() + timedelta(days=14)).isoformat()
+
+    def make_signal(self, owner):
+        return PaperSignal.objects.create(
+            user=owner,
+            provider='upstox',
+            signal='CE',
+            underlying='NIFTY',
+            reference_spot='25000',
+            expiry=self.expiry,
+            strike='25000',
+            instrument_key='NSE_FO|NIFTY_CE',
+            entry_premium='100',
+            premium_status='PENDING',
+        )
+
+    def create_trade(self, **extra):
+        payload = {
+            'expiry': self.expiry,
+            'strike': '25000',
+            'option_type': 'CE',
+            'side': 'BUY',
+            'quantity': 25,
+            'entry_premium': '100',
+        }
+        payload.update(extra)
+        return self.client.post('/api/options/journal/', payload, format='json')
+
+    def test_create_trade_saves_normalized_tags_and_owned_signal_attribution(self):
+        signal = self.make_signal(self.user)
+        response = self.create_trade(
+            tags=['Breakout', '  VWAP  ', 'breakout'],
+            paper_signal_id=signal.id,
+        )
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.data['tags'], ['breakout', 'vwap'])
+        self.assertEqual(response.data['paper_signal_id'], signal.id)
+        self.assertEqual(response.data['paper_signal_outcome'], 'PENDING')
+        self.assertEqual(OptionTrade.objects.get(id=response.data['id']).paper_signal_id, signal.id)
+
+    def test_trade_cannot_be_linked_to_another_users_paper_signal(self):
+        signal = self.make_signal(self.other)
+        response = self.create_trade(paper_signal_id=signal.id)
+        self.assertEqual(response.status_code, 400)
+        self.assertIn('does not exist for this account', response.data['detail'])
+
+    def test_trade_tags_are_validated(self):
+        response = self.create_trade(tags=['ok', 123])
+        self.assertEqual(response.status_code, 400)
+        response = self.create_trade(tags=[f'tag-{index}' for index in range(13)])
+        self.assertEqual(response.status_code, 400)
+
+    def test_owner_can_update_review_and_tags(self):
+        created = self.create_trade(tags=['opening-range'])
+        trade_id = created.data['id']
+        response = self.client.patch(
+            f'/api/options/journal/{trade_id}/review/',
+            {
+                'tags': ['reviewed', 'good-risk'],
+                'review_status': 'REVIEWED',
+                'review_notes': 'Followed the plan; exit was disciplined.',
+            },
+            format='json',
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['review_status'], 'REVIEWED')
+        self.assertEqual(response.data['tags'], ['reviewed', 'good-risk'])
+        self.assertIn('disciplined', response.data['review_notes'])
+
+    def test_review_endpoint_is_user_scoped(self):
+        trade = OptionTrade.objects.create(
+            user=self.user,
+            expiry=self.expiry,
+            strike='25000',
+            option_type='PE',
+            side='BUY',
+            quantity=25,
+            entry_premium='80',
+        )
+        client = APIClient()
+        client.force_authenticate(user=self.other)
+        response = client.patch(
+            f'/api/options/journal/{trade.id}/review/',
+            {'review_status': 'REVIEWED'},
+            format='json',
+        )
+        self.assertEqual(response.status_code, 404)
+        trade.refresh_from_db()
+        self.assertEqual(trade.review_status, 'PENDING')
