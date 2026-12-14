@@ -3,6 +3,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from django.conf import settings
+from django.core.management import call_command
 from django.contrib.auth import get_user_model
 from django.core.management.base import BaseCommand
 
@@ -55,6 +56,7 @@ class Command(BaseCommand):
                 self.stdout.write(self.style.SUCCESS(
                     f'Alert worker complete: checked={checked}, triggered={triggered}, unavailable={unavailable}.'
                 ))
+                call_command('send_pending_option_alert_emails')
             finally:
                 lock_file.seek(0)
                 if os.name == 'nt':
