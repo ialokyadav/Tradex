@@ -23,3 +23,52 @@ class SavedSMCScan(models.Model):
         constraints = [
             models.UniqueConstraint(fields=['user', 'name'], name='unique_user_smc_scan_name'),
         ]
+
+
+class SMCReview(models.Model):
+    PROVIDERS = [('upstox', 'Upstox'), ('yahoo', 'Yahoo Finance')]
+    STATUSES = [
+        ('OPEN', 'Open review'),
+        ('REVIEWED', 'Reviewed'),
+        ('ARCHIVED', 'Archived'),
+    ]
+    OUTCOMES = [
+        ('PENDING', 'Not reviewed'),
+        ('WORKED', 'Setup behaved as expected'),
+        ('FAILED', 'Setup invalidated / failed'),
+        ('UNCLEAR', 'No clear follow-through'),
+        ('NOT_TAKEN', 'Setup was not traded'),
+    ]
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name='tradex_smc_reviews',
+    )
+    symbol = models.CharField(max_length=24)
+    provider = models.CharField(max_length=12, choices=PROVIDERS)
+    interval = models.CharField(max_length=8, default='15min')
+    bias = models.CharField(max_length=12, default='unknown')
+    setup_score = models.DecimalField(max_digits=5, decimal_places=2, null=True, blank=True)
+    reference_price = models.DecimalField(max_digits=16, decimal_places=4, null=True, blank=True)
+    support = models.DecimalField(max_digits=16, decimal_places=4, null=True, blank=True)
+    resistance = models.DecimalField(max_digits=16, decimal_places=4, null=True, blank=True)
+    event_snapshot = models.JSONField(default=dict, blank=True)
+    thesis = models.TextField(blank=True)
+    invalidation_condition = models.TextField(blank=True)
+    tags = models.JSONField(default=list, blank=True)
+    status = models.CharField(max_length=12, choices=STATUSES, default='OPEN')
+    outcome = models.CharField(max_length=12, choices=OUTCOMES, default='PENDING')
+    review_note = models.TextField(blank=True)
+    captured_at = models.DateTimeField()
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['-created_at']
+        indexes = [
+            models.Index(fields=['user', 'status', 'created_at'], name='smc_review_user_status_idx'),
+            models.Index(fields=['user', 'symbol', 'created_at'], name='smc_review_user_symbol_idx'),
+        ]
+
