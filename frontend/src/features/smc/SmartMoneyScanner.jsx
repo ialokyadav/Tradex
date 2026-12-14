@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Activity, ArrowUpRight, BrainCircuit, RefreshCw } from 'lucide-react';
-import { backtestSMC, createSMCReview, deleteSavedSMCScan, deleteSMCReview, getSavedSMCScans, getSMCAnalysis, getSMCMultiTimeframe, getSMCReviewJournal, saveSMCScan, scanSMC, updateSMCReview } from './api';
+import { backtestSMC, createSMCReview, deleteSavedSMCScan, deleteSMCReview, getSavedSMCScans, getSMCAnalysis, getSMCMultiTimeframe, getSMCReviewJournal, saveSMCScan, scanSMC, updateSMCReview, evaluateSMCReviews } from './api';
 import './smc.css';
 
 const INTERVALS = [
@@ -60,6 +60,7 @@ export default function SmartMoneyScanner({ provider, stocks = [], onOpenChart }
   const [reviewRows, setReviewRows] = useState([]);
   const [reviewSummary, setReviewSummary] = useState({});
   const [reviewLoading, setReviewLoading] = useState(false);
+  const [reviewEvaluating, setReviewEvaluating] = useState(false);
   const [reviewSaving, setReviewSaving] = useState(false);
   const [reviewError, setReviewError] = useState('');
   const [reviewThesis, setReviewThesis] = useState('');
@@ -192,6 +193,25 @@ export default function SmartMoneyScanner({ provider, stocks = [], onOpenChart }
       setReviewError(err.message);
     } finally {
       setReviewSaving(false);
+    }
+  }
+
+  async function evaluateReviewFollowthrough() {
+    const token = localStorage.getItem('tradex_token');
+    if (!token) { setReviewError('Sign in to evaluate your personal SMC reviews.'); return; }
+    setReviewEvaluating(true);
+    setReviewError('');
+    try {
+      const result = await evaluateSMCReviews(token);
+      await loadReviewJournal();
+      const changed = (result.results || []).filter(item => item.updated).length;
+      setReviewError(changed
+        ? `Updated ${changed} review(s) from new provider candles.`
+        : 'No new completed provider candles were available for pending reviews.');
+    } catch (err) {
+      setReviewError(err.message);
+    } finally {
+      setReviewEvaluating(false);
     }
   }
 
@@ -472,13 +492,17 @@ export default function SmartMoneyScanner({ provider, stocks = [], onOpenChart }
     <section className="panel smart-money-panel smc-review-panel">
       <div className="panel-heading">
         <div><h3>SMC signal review journal</h3><p>Capture the current provider-backed structure snapshot, thesis and invalidation level. Review outcomes later; no trades are placed.</p></div>
-        <button className="refresh-btn" onClick={loadReviewJournal} disabled={reviewLoading}>{reviewLoading ? 'Loading…' : 'Refresh journal'}</button>
+        <div className="smc-toolbar">
+          <button className="control-btn" onClick={evaluateReviewFollowthrough} disabled={reviewEvaluating}>{reviewEvaluating ? 'Evaluating…' : 'Evaluate follow-through'}</button>
+          <button className="refresh-btn" onClick={loadReviewJournal} disabled={reviewLoading}>{reviewLoading ? 'Loading…' : 'Refresh journal'}</button>
+        </div>
       </div>
       <div className="smc-review-summary">
         <Metric label="TOTAL REVIEWS" value={reviewSummary.total ?? 0}/>
         <Metric label="OPEN" value={reviewSummary.open ?? 0}/>
         <Metric label="REVIEWED" value={reviewSummary.reviewed ?? 0}/>
         <Metric label="PENDING OUTCOME" value={reviewSummary.pending_outcome ?? 0}/>
+        <Metric label="PENDING PRICE PATH" value={reviewSummary.pending_followthrough ?? 0}/>
       </div>
       <div className="smc-review-create">
         <div><b>Save current analysis · {symbol || 'No symbol selected'}</b><small>{analysis ? provider.toUpperCase() + ' · ' + interval + ' · ' + (summary.bias || 'unknown').toUpperCase() + ' · score ' + (summary.setup_score ?? '—') : 'Load a symbol analysis before saving.'}</small></div>
@@ -503,6 +527,10 @@ export default function SmartMoneyScanner({ provider, stocks = [], onOpenChart }
             {item.thesis && <p><b>Thesis:</b> {item.thesis}</p>}
             {item.invalidation_condition && <p><b>Invalidation:</b> {item.invalidation_condition}</p>}
             <div className="smc-review-events">
+              <span>Market follow-through: <b>{item.market_followthrough}</b></span>
+              <span>Observed candles: {item.observed_bars}/{item.tracking_horizon_bars}</span>
+              <span>Price change: {item.price_change_percent == null ? '—' : (item.price_change_percent > 0 ? '+' : '') + item.price_change_percent + '%'}</span>
+              <span>Latest: {money(item.latest_price)}</span>
               <span>OB {snapshot.order_blocks?.length || 0}</span>
               <span>BOS/CHoCH {snapshot.structure_breaks?.length || 0}</span>
               <span>FVG {snapshot.fair_value_gaps?.length || 0}</span>
@@ -518,7 +546,7 @@ export default function SmartMoneyScanner({ provider, stocks = [], onOpenChart }
           </article>;
         })}
       </div> : <div className="empty-state">{reviewLoading ? 'Loading personal SMC reviews…' : 'No SMC reviews saved yet. Capture the selected symbol analysis to start a private review history.'}</div>}
-      <p className="local-note">The event snapshot is a point-in-time provider-derived analytical view. It does not prove institutional order ownership, actual execution, or realized trade performance. Screenshot evidence and post-trade chart annotations are not included in this journal yet.</p>
+      <p className="local-note">The event snapshot is a point-in-time provider-derived analytical view. Market follow-through is calculated from only the next configured number of new provider candle closes and remains separate from the human review outcome. It does not prove institutional order ownership, actual execution or realized trade performance. Screenshot evidence and post-trade chart annotations are not included in this journal yet.</p>
     </section>
   </div>;
 }
