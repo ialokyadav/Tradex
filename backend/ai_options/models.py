@@ -74,6 +74,7 @@ class SmartAlertEvent(models.Model):
     email_status = models.CharField(max_length=16, default='NOT_REQUESTED')
     email_attempts = models.PositiveSmallIntegerField(default=0)
     email_sent_at = models.DateTimeField(null=True, blank=True)
+    email_last_attempt_at = models.DateTimeField(null=True, blank=True)
     email_last_error = models.CharField(max_length=500, blank=True)
     triggered_at = models.DateTimeField(auto_now_add=True)
 
