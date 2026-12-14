@@ -171,6 +171,25 @@ class PaperSignal(models.Model):
     strike = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
     instrument_key = models.CharField(max_length=120, blank=True)
     entry_premium = models.DecimalField(max_digits=14, decimal_places=4, null=True, blank=True)
+    latest_option_bid = models.DecimalField(max_digits=14, decimal_places=4, null=True, blank=True)
+    premium_return_percent = models.DecimalField(max_digits=10, decimal_places=4, null=True, blank=True)
+    premium_horizon_observations = models.PositiveSmallIntegerField(default=8)
+    premium_observations = models.PositiveSmallIntegerField(default=0)
+    premium_status = models.CharField(
+        max_length=16,
+        choices=[
+            ('PENDING', 'Pending fresh quote observations'),
+            ('POSITIVE', 'Premium mark increased'),
+            ('NEGATIVE', 'Premium mark decreased'),
+            ('FLAT', 'Premium mark stayed within neutral band'),
+            ('UNAVAILABLE', 'Premium tracking unavailable'),
+        ],
+        default='UNAVAILABLE',
+    )
+    premium_quote_timestamp = models.CharField(max_length=64, blank=True)
+    premium_last_checked_at = models.DateTimeField(null=True, blank=True)
+    premium_resolved_at = models.DateTimeField(null=True, blank=True)
+    premium_last_error = models.CharField(max_length=255, blank=True)
     stop_loss = models.DecimalField(max_digits=14, decimal_places=4, null=True, blank=True)
     targets = models.JSONField(default=list, blank=True)
     horizon_bars = models.PositiveSmallIntegerField(default=8)
