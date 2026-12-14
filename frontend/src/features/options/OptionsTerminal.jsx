@@ -16,6 +16,9 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
   const [payoff, setPayoff] = useState(null);
   const [expiryData, setExpiryData] = useState(null);
   const [riskResult, setRiskResult] = useState(null);
+  const [alerts, setAlerts] = useState([]);
+  const [alertResults, setAlertResults] = useState([]);
+  const [alertForm, setAlertForm] = useState({ alert_type: 'PRICE', operator: 'ABOVE', threshold: '', symbol: 'NIFTY', option_type: 'CE', strike: '' });
   const [riskForm, setRiskForm] = useState({ capital: '100000', risk_percent: '1', entry: '100', stop_loss: '75', lot_size: '25', daily_pnl: '0', max_daily_loss: '3000' });
   const [legs, setLegs] = useState([{ type: 'CE', side: 'BUY', strike: '26000', premium: '100', quantity: '1' }]);
   const [scenario, setScenario] = useState('26000');
@@ -64,6 +67,30 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
     try { const query = new URLSearchParams({ provider }); if (expiry) query.set('expiry', expiry); const response = await fetch(`${API}/api/options/expiry/?${query}`); const data = await response.json(); if (!response.ok) throw new Error(data.detail || 'Expiry analytics unavailable.'); setExpiryData(data); } catch (err) { setError(err.message); }
   }
 
+  async function loadAlerts() {
+    const token = localStorage.getItem('tradex_token');
+    if (!token) { setError('Sign in to create and manage personal smart alerts.'); return; }
+    try { const response = await fetch(`${API}/api/options/alerts/`, { headers: { Authorization: `Token ${token}` } }); const data = await response.json(); if (!response.ok) throw new Error(data.detail || 'Unable to load alerts.'); setAlerts(data); } catch (err) { setError(err.message); }
+  }
+
+  async function createAlert(event) {
+    event.preventDefault();
+    const token = localStorage.getItem('tradex_token');
+    if (!token) { setError('Sign in to create personal alerts.'); return; }
+    try { const response = await fetch(`${API}/api/options/alerts/`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Token ${token}` }, body: JSON.stringify({ ...alertForm, provider, threshold: Number(alertForm.threshold), strike: alertForm.strike ? Number(alertForm.strike) : null }) }); const data = await response.json(); if (!response.ok) throw new Error(data.detail || 'Unable to create alert.'); setAlertForm({...alertForm,threshold:'',strike:''}); await loadAlerts(); } catch (err) { setError(err.message); }
+  }
+
+  async function checkAlerts() {
+    const token = localStorage.getItem('tradex_token');
+    if (!token) return;
+    try { const response = await fetch(`${API}/api/options/alerts/check/`, { method: 'POST', headers: { Authorization: `Token ${token}` } }); const data = await response.json(); if (!response.ok) throw new Error(data.detail || 'Alert check failed.'); setAlertResults(data.results || []); await loadAlerts(); } catch (err) { setError(err.message); }
+  }
+
+  async function deleteAlert(id) {
+    const token = localStorage.getItem('tradex_token');
+    try { const response = await fetch(`${API}/api/options/alerts/${id}/`, { method: 'DELETE', headers: { Authorization: `Token ${token}` } }); if (!response.ok && response.status !== 204) throw new Error('Unable to delete alert.'); await loadAlerts(); } catch (err) { setError(err.message); }
+  }
+
   async function calculateRisk() {
     setRiskResult(null); setError('');
     try { const response = await fetch(`${API}/api/options/risk/calculate/`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(Object.fromEntries(Object.entries(riskForm).map(([key,value]) => [key, Number(value)]))) }); const data = await response.json(); if (!response.ok) throw new Error(data.detail || 'Risk calculation failed.'); setRiskResult(data); } catch (err) { setError(err.message); }
@@ -80,6 +107,13 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
     } catch (err) { setError(err.message); }
   }
 
+  useEffect(() => {
+    if (tab !== 'alerts') return undefined;
+    loadAlerts();
+    const timer = setInterval(checkAlerts, 30000);
+    return () => clearInterval(timer);
+  }, [tab, provider]);
+
   const rows = chain?.chain || [];
   const selected = useMemo(() => rows.find(row => row.strike === chain?.atm_strike) || rows[0], [rows, chain]);
   const active = provider === 'upstox' ? 'UPSTOX BROKER SNAPSHOT' : 'YAHOO FINANCE · OPTIONS UNAVAILABLE';
@@ -91,7 +125,7 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
     </div>
 
     <div className="options-tabs">
-      {['chain','greeks','strategy','expiry','risk','ai'].map(item => <button key={item} className={tab === item ? 'active' : ''} onClick={() => setTab(item)}>{item === 'ai' ? 'AI Assistant' : item === 'chain' ? 'Option Chain' : item === 'greeks' ? 'Greeks' : item === 'strategy' ? 'Strategy Builder' : item === 'expiry' ? 'Expiry & Volatility' : 'Risk Manager'}</button>)}
+      {['chain','greeks','strategy','expiry','risk','alerts','ai'].map(item => <button key={item} className={tab === item ? 'active' : ''} onClick={() => setTab(item)}>{item === 'ai' ? 'AI Assistant' : item === 'chain' ? 'Option Chain' : item === 'greeks' ? 'Greeks' : item === 'strategy' ? 'Strategy Builder' : item === 'expiry' ? 'Expiry & Volatility' : item === 'risk' ? 'Risk Manager' : item === 'alerts' ? 'Smart Alerts' : 'Risk Manager'}</button>)}
     </div>
 
     {error && <div className="options-error">{error}</div>}
@@ -149,6 +183,20 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
         <button onClick={calculateRisk}>Calculate position risk</button>
       </div>
       {riskResult && <><div className="options-kpis"><div><small>RISK BUDGET</small><b>{money(riskResult.risk_budget)}</b></div><div><small>QUANTITY</small><b>{fmt(riskResult.quantity_units)}</b></div><div><small>LOTS</small><b>{fmt(riskResult.lots)}</b></div><div><small>LOSS AT STOP</small><b>{money(riskResult.max_loss_at_stop)}</b></div><div><small>STATUS</small><b>{riskResult.status}</b></div></div>{riskResult.warnings.map((warning,index)=><div className="options-error" key={index}>{warning}</div>)}</>}
+    </>}
+
+    {tab === 'alerts' && <>
+      <form className="options-toolbar strategy-inputs" onSubmit={createAlert}>
+        <label>Alert type <select value={alertForm.alert_type} onChange={e=>setAlertForm({...alertForm,alert_type:e.target.value})}><option value="PRICE">Underlying price</option><option value="OPTION_PREMIUM">Option premium</option><option value="PCR">PCR</option><option value="OI">Open interest</option><option value="IV">Implied volatility</option></select></label>
+        <label>Condition <select value={alertForm.operator} onChange={e=>setAlertForm({...alertForm,operator:e.target.value})}><option value="ABOVE">Above</option><option value="BELOW">Below</option></select></label>
+        <label>Threshold <input required type="number" step="any" value={alertForm.threshold} onChange={e=>setAlertForm({...alertForm,threshold:e.target.value})}/></label>
+        {alertForm.alert_type !== 'PCR' && <label>Underlying <input value={alertForm.symbol} onChange={e=>setAlertForm({...alertForm,symbol:e.target.value.toUpperCase()})}/></label>}
+        {['OPTION_PREMIUM','OI','IV'].includes(alertForm.alert_type) && <><label>Option <select value={alertForm.option_type} onChange={e=>setAlertForm({...alertForm,option_type:e.target.value})}><option>CE</option><option>PE</option></select></label><label>Strike <input required type="number" value={alertForm.strike} onChange={e=>setAlertForm({...alertForm,strike:e.target.value})}/></label></>}
+        <button type="submit">Create alert</button><button type="button" onClick={checkAlerts}>Check now</button>
+      </form>
+      <div className="options-empty">Alerts are account-scoped and one-shot. Active alerts are checked while this workspace is open; the app polls every 30 seconds. Option-chain alerts require Upstox.</div>
+      {alertResults.filter(item=>item.triggered).map(item=><div className="options-error" key={item.id}>ALERT TRIGGERED · {item.symbol} · {item.alert_type} = {fmt(item.value)}</div>)}
+      {alerts.length ? alerts.map(alert=><div className="options-toolbar" key={alert.id}><b>{alert.symbol} · {alert.alert_type}</b><span>{alert.operator} {alert.threshold}</span><span>{alert.is_active ? 'ACTIVE' : alert.triggered_at ? 'TRIGGERED' : 'PAUSED'}</span><button onClick={()=>deleteAlert(alert.id)}>Delete</button></div>) : <div className="options-empty">No saved alerts. Sign in to create your first alert.</div>}
     </>}
 
     {tab === 'ai' && <>
