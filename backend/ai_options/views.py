@@ -20,6 +20,7 @@ from .expiry import expiry_analytics
 from .greeks import black_scholes_greeks
 from .ml import train
 from .models import OptionChainSnapshot, OptionTrade, SmartAlert, SmartAlertEvent
+from .premium_ml import forecast_chain_premiums, train_premium_forecaster
 from .risk import calculate_position_risk
 from .signals import build_recommendation
 
@@ -708,4 +709,43 @@ class OptionContractMasterView(APIView):
                 'source': provider,
                 'status': 'UNAVAILABLE',
                 'contracts': [],
+            }, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+
+
+class PremiumModelTrainView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        provider = str(request.data.get('provider', 'upstox')).lower()
+        expiry = request.data.get('expiry')
+        if provider not in ('upstox', 'yahoo'):
+            return Response({'detail': 'provider must be upstox or yahoo.'}, status=status.HTTP_400_BAD_REQUEST)
+        if expiry:
+            try:
+                date.fromisoformat(expiry)
+            except (TypeError, ValueError):
+                return Response({'detail': 'expiry must use YYYY-MM-DD.'}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            result = train_premium_forecaster(provider, expiry)
+            return Response(result)
+        except (RuntimeError, ValueError) as exc:
+            return Response({'status': 'TRAINING_UNAVAILABLE', 'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
+
+class PremiumForecastView(APIView):
+    permission_classes = [AllowAny]
+    authentication_classes = []
+
+    def get(self, request):
+        provider = str(request.query_params.get('provider', 'upstox')).lower()
+        try:
+            chain = get_option_chain(provider, request.query_params.get('expiry'))
+            archive_option_chain(chain)
+            result = forecast_chain_premiums(chain, provider)
+            return Response(result, status=status.HTTP_200_OK)
+        except MarketDataError as exc:
+            return Response({
+                'status': 'DATA_UNAVAILABLE',
+                'detail': str(exc),
+                'forecasts': [],
             }, status=status.HTTP_503_SERVICE_UNAVAILABLE)
