@@ -121,6 +121,8 @@ Pass `?provider=upstox` or `?provider=yahoo` to market-data endpoints. If omitte
 | GET | `/api/smc/scan/?provider=yahoo&interval=15min` | Ranked SMC scan across the selected provider's tracked universe |
 | GET | `/api/smc/multi-timeframe/SBIN/?provider=upstox&intervals=5min,15min,1h,4h` | Multi-timeframe bias, score, support and resistance comparison |
 | GET | `/api/smc/backtest/SBIN/?provider=upstox&interval=15min` | Historical order-block retest study with explicit simulation limits |
+| GET/POST | `/api/smc/review-journal/` | Authenticated personal SMC analysis snapshot, thesis and review journal |
+| PATCH/DELETE | `/api/smc/review-journal/{id}/` | Update review status/outcome/notes or delete an owned review |
 | GET | `/api/market/institutional/` | NSE-published institutional activity |
 | POST | `/api/auth/register/` | Create account |
 | POST | `/api/auth/login/` | Login |
@@ -153,7 +155,9 @@ const analysis = await getSMCAnalysis("SBIN", { provider, interval: "15min" });
 const context = await getSMCMultiTimeframe("SBIN", { provider });
 ```
 
-The engine also groups confirmed swing points into equal-high/equal-low liquidity pools and reports price location in a recent confirmed swing dealing range (premium, discount or equilibrium). These remain OHLCV-derived candidate context, not confirmed resting orders or exchange liquidity. When provider timestamps are parseable as NSE intraday times, it also reports the latest and prior session high/low, a 09:15–09:30 opening range and candidate sweeps of the previous session extremes; unavailable timestamps are reported as unavailable rather than inferred. The scanner's score is a rule-based confluence ranking, not a probability of profit. The backtest assumes midpoint entry on the first order-block retest and stop-first handling when target and stop are both touched in one candle. It excludes brokerage, taxes, spreads, slippage, liquidity, partial fills and survivorship bias. It must not be treated as evidence of future profitability. The engine does not identify institutional order ownership, and it does not execute trades.
+The engine also groups confirmed swing points into equal-high/equal-low liquidity pools and reports price location in a recent confirmed swing dealing range (premium, discount or equilibrium). These remain OHLCV-derived candidate context, not confirmed resting orders or exchange liquidity. When provider timestamps are parseable as NSE intraday times, it also reports the latest and prior session high/low, a 09:15–09:30 opening range and candidate sweeps of the previous session extremes; unavailable timestamps are reported as unavailable rather than inferred. The authenticated SMC review journal is available from **Smart Money Engine → SMC signal review journal**. Saving a review captures a fresh provider-backed analysis snapshot (bias, setup score, reference price, support/resistance and recent OB/BOS/FVG/sweep candidates), together with the user's thesis, invalidation condition and tags. Users can later record a review status, an outcome label and review notes. The record is a research/review artifact, not a trade fill, execution report or realized P&L. Screenshot evidence and chart annotations are not included yet.
+
+The scanner's score is a rule-based confluence ranking, not a probability of profit. The backtest assumes midpoint entry on the first order-block retest and stop-first handling when target and stop are both touched in one candle. It excludes brokerage, taxes, spreads, slippage, liquidity, partial fills and survivorship bias. It must not be treated as evidence of future profitability. The engine does not identify institutional order ownership, and it does not execute trades.
 
 ## Before deploying publicly
 
