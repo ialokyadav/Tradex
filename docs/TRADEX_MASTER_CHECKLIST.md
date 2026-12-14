@@ -90,8 +90,8 @@ Legend:
 - [x] Authenticated user-scoped Smart Alerts stored in the database.
 - [x] In-app alert evaluation while the options workspace is open.
 - [x] Existing watchlist and trading journal foundations.
-- [~] Current alerts are one-shot/in-app and polling-based; they are not guaranteed background notifications.
-- [ ] Server-side scheduled alert worker so alerts continue when the browser is closed.
+- [x] Triggered alert history is persisted per user and shown in the Options Terminal.\n- [~] Scheduled worker runs only when deployment cron/task scheduler is configured; in-app polling remains as a second path.
+- [x] Cron-ready Django management command `check_option_alerts` with process lock for scheduled evaluation when browser is closed; deployment scheduler configuration is still operator-managed.
 - [ ] Email, push and other opt-in notification channels.
 - [ ] Alert deduplication, retry policy, delivery receipts, snooze and alert history.
 - [ ] Options-specific trade journal with planned vs actual entry/exit, screenshots, tags and review notes.
