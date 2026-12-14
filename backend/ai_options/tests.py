@@ -2166,7 +2166,7 @@ class OptionJournalSignalAttributionSummaryTests(TestCase):
 
 class OfficialOptionsMarginEstimateAPITests(TestCase):
     def setUp(self):
-        self.user = get_user_model().objects.create_user(username='margin-owner', password='test-password-123')
+        self.user = get_user_model().objects.create_user(username='margin-owner', password='test-password-123', is_staff=True)
         self.client = APIClient()
         self.client.force_authenticate(user=self.user)
         self.expiry = (date.today() + timedelta(days=14)).isoformat()
@@ -2240,7 +2240,7 @@ class OfficialMarginQuantityValidationTests(TestCase):
     @patch('ai_options.views.get_option_contracts')
     @patch('ai_options.views.get_provider')
     def test_fractional_quantity_is_rejected_before_broker_margin_call(self, get_provider_mock, contracts_mock):
-        user = get_user_model().objects.create_user(username='fractional-margin', password='test-password-123')
+        user = get_user_model().objects.create_user(username='fractional-margin', password='test-password-123', is_staff=True)
         client = APIClient()
         client.force_authenticate(user=user)
         expiry = (date.today() + timedelta(days=14)).isoformat()
@@ -2269,7 +2269,7 @@ class OfficialMarginQuantityValidationTests(TestCase):
 
 class BrokerPortfolioSnapshotAPITests(TestCase):
     def setUp(self):
-        self.user = get_user_model().objects.create_user(username='broker-portfolio-user', password='test-password-123')
+        self.user = get_user_model().objects.create_user(username='broker-portfolio-user', password='test-password-123', is_staff=True)
         self.client = APIClient()
         self.client.force_authenticate(user=self.user)
 
@@ -2301,3 +2301,14 @@ class BrokerPortfolioSnapshotAPITests(TestCase):
         self.client.force_authenticate(None)
         response = self.client.get('/api/options/portfolio/broker/')
         self.assertEqual(response.status_code, 401)
+
+
+class BrokerAccountPermissionTests(TestCase):
+    def test_non_allowlisted_user_cannot_access_shared_broker_account(self):
+        user = get_user_model().objects.create_user(username='regular-tradex-user', password='test-password-123')
+        client = APIClient()
+        client.force_authenticate(user=user)
+        margin = client.post('/api/options/risk/margin-estimate/', {}, format='json')
+        portfolio = client.get('/api/options/portfolio/broker/')
+        self.assertEqual(margin.status_code, 403)
+        self.assertEqual(portfolio.status_code, 403)
