@@ -177,20 +177,20 @@ The options workspace is isolated in `backend/ai_options/` and `frontend/src/fea
 | GET | `/api/options/chain/?provider=upstox` | Upstox NIFTY option chain, ATM, PCR, OI and max-pain analytics; successful reads are archived |
 | GET | `/api/options/contracts/?provider=upstox` | Broker contract master with strike, CE/PE, expiry, lot size, tick size and freeze quantity |
 | GET | `/api/options/history/?provider=upstox&expiry=YYYY-MM-DD` | Archived chain snapshots and selected contract history |
-| GET | `/api/options/history/?provider=upstox&expiry=YYYY-MM-DD` | Read archived chain snapshots; add `strike` and `option_type=CE|PE` for a contract premium/OI/IV history |
 | GET | `/api/options/greeks/?spot=...&strike=...&days=...&iv=...&type=CE` | Black–Scholes–Merton Greeks (IV as annual decimal) |
 | GET | `/api/options/greeks/surface/?spot=...&strike=...&days=...&iv=...&type=CE` | Bounded spot/volatility sensitivity surface |
-| GET | `/api/options/greeks/surface/?spot=...&strike=...&days=...&iv=...&type=CE` | Bounded spot/volatility sensitivity matrix for Delta, Gamma, Theta and Vega |
-| GET | `/api/options/strategy/presets/` | Common strategy structures with relative strike offsets; fill with actual chain prices |
-| POST | `/api/options/strategy/charges/` | Estimate brokerage, exchange, STT, GST, SEBI and stamp charges from user-supplied rates |
 | GET | `/api/options/strategy/presets/` | Common strategy structures and relative strike offsets |
 | POST | `/api/options/strategy/payoff/` | Expiry payoff scenarios for up to eight option legs |
-| POST | `/api/options/strategy/charges/` | Estimated charges from user-supplied rates |
+| POST | `/api/options/strategy/charges/` | Estimated brokerage, exchange, STT, GST, SEBI and stamp charges using user-supplied rates |
 | GET/POST/DELETE | `/api/options/alerts/` | User-scoped smart alert management (authentication required) |
+| POST | `/api/options/alerts/check/` | Evaluate active alerts against the selected provider |
 | GET | `/api/options/alerts/events/` | Authenticated history of triggered alerts |
-| POST | `/api/options/alerts/check/` | Evaluate active alerts against the selected real provider feed |
-| GET | `/api/options/expiry/?provider=upstox` | Days to expiry, ATM IV, expected move and historical volatility |
-| POST | `/api/options/risk/calculate/` | Risk-budget sizing, lot rounding and daily-loss guardrails |
+| GET | `/api/options/expiry/?provider=upstox` | Days to expiry, ATM IV, expected move, historical volatility and observed archived IV statistics |
+| POST | `/api/options/risk/calculate/` | Risk-budget sizing, lot rounding and daily-loss/exposure guardrails |
+| POST | `/api/options/portfolio/greeks/` | Model-based aggregation of manually entered option positions |
+| GET/POST | `/api/options/journal/` | Authenticated manual options journal and performance summary |
+| POST | `/api/options/journal/{id}/close/` | Close a journal record with actual exit premium and charges |
+| DELETE | `/api/options/journal/{id}/` | Delete a user-owned journal record |
 | POST | `/api/options/ai/train/` | Train NIFTY XGBoost from selected-provider historical candles |
 | GET | `/api/options/ai/recommendation/?provider=upstox` | CE / PE / NO TRADE recommendation with premium risk levels |
 | POST | `/api/options/ai/premium/train/` | Train a next-observation premium-return model from archived real Upstox chain snapshots |
