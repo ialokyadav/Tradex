@@ -199,9 +199,95 @@ class UpstoxMarketDataProvider:
         if not instrument_keys:
             return {}
         payload = self._request(
-            f'{self.base_url}/v2/market-quote/quotes',
+            f'{self.base_url}/v3/market-quote/quotes',
             params={'instrument_key': ','.join(instrument_keys)},
         )
+        return payload
+
+    def order_flow(self, symbol):
+        """Return an order-book pressure snapshot, not participant identity."""
+        from django.core.cache import cache
+
+        cache_key = f'tradex_upstox_order_flow_{symbol.upper()}'
+        cached = cache.get(cache_key)
+        if cached is not None:
+            return cached
+
+        self._require_token()
+        instrument_key = self._instruments().get(symbol.upper())
+        if not instrument_key:
+            raise MarketDataError(f'No Upstox instrument key found for {symbol.upper()}.')
+
+        quotes = self._quotes([instrument_key])
+        quote = self._quote_for(quotes, instrument_key)
+        if not quote:
+            raise MarketDataError(f'Upstox returned no order-book snapshot for {symbol.upper()}.')
+
+        depth = quote.get('depth') or {}
+        buy_levels = depth.get('buy') or []
+        sell_levels = depth.get('sell') or []
+
+        def normalize(levels):
+            return [
+                {
+                    'price': float(level.get('price') or 0),
+                    'quantity': int(level.get('quantity') or 0),
+                    'orders': int(level.get('orders') or 0),
+                }
+                for level in levels[:5]
+            ]
+
+        buy = normalize(buy_levels)
+        sell = normalize(sell_levels)
+        bid_quantity = sum(level['quantity'] for level in buy)
+        ask_quantity = sum(level['quantity'] for level in sell)
+        if not bid_quantity:
+            bid_quantity = int(quote.get('total_buy_quantity') or 0)
+        if not ask_quantity:
+            ask_quantity = int(quote.get('total_sell_quantity') or 0)
+
+        total_depth = bid_quantity + ask_quantity
+        imbalance = (
+            round((bid_quantity - ask_quantity) / total_depth * 100, 2)
+            if total_depth else None
+        )
+        if imbalance is None:
+            interpretation = 'insufficient depth data'
+        elif imbalance >= 15:
+            interpretation = 'bid-side depth stronger'
+        elif imbalance <= -15:
+            interpretation = 'ask-side depth stronger'
+        else:
+            interpretation = 'balanced displayed depth'
+
+        current_oi = quote.get('oi')
+        previous_oi = quote.get('previous_oi')
+        oi_change = (
+            float(current_oi) - float(previous_oi)
+            if current_oi is not None and previous_oi is not None else None
+        )
+        payload = {
+            'symbol': symbol.upper(),
+            'instrument_key': instrument_key,
+            'source': self.name,
+            'as_of': quote.get('timestamp') or quote.get('last_trade_time'),
+            'last_price': float(quote.get('last_price') or 0),
+            'volume': int(quote.get('volume') or 0),
+            'open_interest': float(current_oi) if current_oi is not None else None,
+            'previous_open_interest': float(previous_oi) if previous_oi is not None else None,
+            'open_interest_change': oi_change,
+            'total_bid_quantity': bid_quantity,
+            'total_ask_quantity': ask_quantity,
+            'depth_imbalance_percent': imbalance,
+            'interpretation': interpretation,
+            'buy_levels': buy,
+            'sell_levels': sell,
+            'disclaimer': (
+                'Order-book quantities are visible resting liquidity and can be modified or cancelled. '
+                'They do not identify the trader, beneficial owner or institution and are not proof of executed buying or selling.'
+            ),
+        }
+        cache.set(cache_key, payload, timeout=8)
         return payload
 
     @staticmethod
