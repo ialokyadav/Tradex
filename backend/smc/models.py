@@ -60,6 +60,25 @@ class SMCReview(models.Model):
     status = models.CharField(max_length=12, choices=STATUSES, default='OPEN')
     outcome = models.CharField(max_length=12, choices=OUTCOMES, default='PENDING')
     review_note = models.TextField(blank=True)
+    tracking_horizon_bars = models.PositiveSmallIntegerField(default=8)
+    observed_bars = models.PositiveSmallIntegerField(default=0)
+    baseline_candle_time = models.CharField(max_length=64, blank=True)
+    last_candle_time = models.CharField(max_length=64, blank=True)
+    latest_price = models.DecimalField(max_digits=16, decimal_places=4, null=True, blank=True)
+    price_change_percent = models.DecimalField(max_digits=10, decimal_places=4, null=True, blank=True)
+    market_followthrough = models.CharField(
+        max_length=16,
+        choices=[
+            ('PENDING', 'Pending provider candles'),
+            ('FAVOURABLE', 'Price followed saved bias'),
+            ('ADVERSE', 'Price moved against saved bias'),
+            ('FLAT', 'Price movement was neutral'),
+            ('NOT_DIRECTIONAL', 'Saved analysis had no directional bias'),
+        ],
+        default='PENDING',
+    )
+    tracking_last_error = models.CharField(max_length=255, blank=True)
+    tracking_completed_at = models.DateTimeField(null=True, blank=True)
     captured_at = models.DateTimeField()
     reviewed_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
