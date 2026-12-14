@@ -66,6 +66,7 @@ export default function SmartMoneyScanner({ provider, stocks = [], onOpenChart }
   const [reviewThesis, setReviewThesis] = useState('');
   const [reviewInvalidation, setReviewInvalidation] = useState('');
   const [reviewTags, setReviewTags] = useState('');
+  const [reviewTrackingHorizon, setReviewTrackingHorizon] = useState('8');
   const [reviewDrafts, setReviewDrafts] = useState({});
 
 
@@ -184,6 +185,7 @@ export default function SmartMoneyScanner({ provider, stocks = [], onOpenChart }
         thesis: reviewThesis,
         invalidation_condition: reviewInvalidation,
         tags: reviewTags.split(',').map(value => value.trim()).filter(Boolean),
+        tracking_horizon_bars: Number(reviewTrackingHorizon),
       }, token);
       setReviewThesis('');
       setReviewInvalidation('');
@@ -508,6 +510,7 @@ export default function SmartMoneyScanner({ provider, stocks = [], onOpenChart }
         <div><b>Save current analysis · {symbol || 'No symbol selected'}</b><small>{analysis ? provider.toUpperCase() + ' · ' + interval + ' · ' + (summary.bias || 'unknown').toUpperCase() + ' · score ' + (summary.setup_score ?? '—') : 'Load a symbol analysis before saving.'}</small></div>
         <label>Trade thesis / context<textarea rows="3" maxLength="5000" value={reviewThesis} onChange={event=>setReviewThesis(event.target.value)} placeholder="Why does this setup matter? What confluence supports it?"/></label>
         <label>Invalidation condition<textarea rows="2" maxLength="2000" value={reviewInvalidation} onChange={event=>setReviewInvalidation(event.target.value)} placeholder="What price action or structure would invalidate the idea?"/></label>
+        <label>Follow-through horizon<select className="select-dark" value={reviewTrackingHorizon} onChange={event=>setReviewTrackingHorizon(event.target.value)}><option value="2">2 candles</option><option value="4">4 candles</option><option value="8">8 candles</option><option value="12">12 candles</option><option value="20">20 candles</option><option value="30">30 candles</option><option value="50">50 candles</option></select></label>
         <label>Tags (comma-separated)<input value={reviewTags} onChange={event=>setReviewTags(event.target.value)} placeholder="BOS, demand, opening-range"/></label>
         <button className="refresh-btn" onClick={saveCurrentReview} disabled={reviewSaving || !analysis}>{reviewSaving ? 'Saving…' : 'Save analysis to review journal'}</button>
       </div>
