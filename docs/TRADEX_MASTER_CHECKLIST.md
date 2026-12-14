@@ -39,9 +39,11 @@ Legend:
 - [x] OHLC chart and Smart Money overlays.
 - [x] EMA, SMA, RSI, MACD, VWAP, ATR, Bollinger Bands, stochastic, ADX / DI, Supertrend, approximate volume-profile nodes and pivot levels in the SMC engine.
 - [x] Multi-timeframe SMC context across supported candle intervals.
-- [~] Chart currently exposes the existing price-action overlays; a complete indicator settings panel and configurable chart templates are not finished.
-- [ ] Add multi-chart layouts, synchronized crosshair and drawing tools.
-- [ ] Add persistent chart templates, custom indicator parameters and overlay visibility preferences.
+- [x] Configurable EMA 20/50, session VWAP and Bollinger (20,2) overlays; visibility preferences persist in browser storage.
+- [x] Hover crosshair reports selected candle OHLC and cursor price; user-drawn horizontal price levels persist per symbol.
+- [~] Advanced drawing tools (trendlines, Fibonacci, rectangles), multi-chart layouts, synchronized multi-symbol crosshair and custom indicator parameters remain pending.
+- [~] Add multi-chart layouts, synchronized multi-symbol crosshair and advanced drawing tools.
+- [~] Add full chart-template presets and custom indicator parameters; current indicator visibility and horizontal levels are saved locally.
 - [ ] Add historical candle pagination and documented corporate-action adjustment behavior.
 - [x] Add optional Upstox V3 Protobuf streaming worker, Redis Channels fanout, reconnect/backoff, heartbeats, authenticated ASGI browser subscriptions and a server-side instrument allowlist.
 - [x] Overview stream panel shows only received ticks, last-tick freshness, worker heartbeat and explicit not-running/unsupported-provider states.
@@ -101,7 +103,8 @@ Legend:
 - [x] Net-P&L-after-user-entered-charges estimates; strategy risk profile clearly reports that max-profit/max-loss figures are before charges.
 - [x] Portfolio Greeks and spot/IV/time-decay stress testing are implemented for manually entered positions with current mark premiums; these are not broker-synced holdings, real-time valuations or a margin calculation.
 - [ ] Add portfolio concentration/correlation analytics and risk aggregation across multiple underlyings.
-- [ ] Add configurable daily/weekly loss limits, max trades, cooldowns and manual kill switch.
+- [x] Per-user risk policy supports max daily/weekly realized loss, max journal entries/day, cooldown, max exposure and manual kill switch; risk sizing is blocked when guards trip.
+- [~] Guardrails use the manual options journal and do not see unjournaled trades or open/unrealized P&L.
 - [ ] Add saved risk presets and risk budgets by strategy.
 - [ ] Add broker margin estimates only if an official supported source is available.
 
@@ -132,7 +135,7 @@ Legend:
 - [ ] Complete accessibility, keyboard navigation, responsive behavior and browser compatibility review.
 
 ## 10. Testing and release readiness
-- [x] Backend Django tests and frontend Vite build passed on earlier commits in this branch.
+- [x] Backend Django tests and frontend Vite build passed on earlier commits in this branch; current chart-overlay/crosshair changes are awaiting CI.
 - [x] Streaming tests cover WebSocket auth, allowlists, subscribe/unsubscribe, tick fanout, headers and decoding real Upstox V3 Protobuf packet structures.
 - [x] Add API and evaluator tests for paper-signal capture, user scoping, abstention behavior, new-candle gating and outcome labels.
 - [x] Deterministic tests cover provider behavior, SMC analytics, options analytics/risk, journal/alerts, market internals calculations and Upstox retry policy.
