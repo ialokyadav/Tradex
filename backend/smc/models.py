@@ -1,5 +1,7 @@
 from django.conf import settings
 from django.db import models
+from django.db.models.signals import post_delete
+from django.dispatch import receiver
 
 
 class SavedSMCScan(models.Model):
@@ -122,3 +124,9 @@ class SMCReviewEvidence(models.Model):
         indexes = [
             models.Index(fields=['review', 'uploaded_at'], name='smc_evidence_review_idx'),
         ]
+
+
+@receiver(post_delete, sender=SMCReviewEvidence)
+def delete_smc_review_evidence_file(sender, instance, **kwargs):
+    if instance.file and instance.file.name:
+        instance.file.storage.delete(instance.file.name)
