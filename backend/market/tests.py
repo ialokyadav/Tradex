@@ -920,3 +920,14 @@ class UpstoxMarginEstimateAdapterTests(SimpleTestCase):
         provider.access_token = ''
         with self.assertRaisesMessage(MarketDataError, 'UPSTOX_ACCESS_TOKEN is not configured'):
             provider.margin_estimate([])
+
+
+class UpstoxMalformedMarginResponseTests(SimpleTestCase):
+    def test_non_object_margin_response_becomes_provider_error(self):
+        provider = UpstoxMarketDataProvider()
+        provider.access_token = 'test-token'
+        response = Mock()
+        response.json.return_value = ['unexpected']
+        provider.session.post = Mock(return_value=response)
+        with self.assertRaisesMessage(MarketDataError, 'valid margin estimate'):
+            provider.margin_estimate([])
