@@ -1,10 +1,13 @@
-from django.test import SimpleTestCase
+from django.test import SimpleTestCase, TestCase
+from django.contrib.auth import get_user_model
+from rest_framework.test import APIClient
 from math import isfinite
 from django.core.cache import cache
 from unittest.mock import patch
 
 from .engine import analyze_market_structure, backtest_order_block_retests, calculate_indicators, normalize_candles
 from .services import scan_market
+from .models import SavedSMCScan
 
 
 def sample_candles():
@@ -187,3 +190,58 @@ class ConfigurableScannerTests(SimpleTestCase):
             scan_market('yahoo', '15min', 'AAA', 10, filters={'bias': 'sideways'})
         with self.assertRaisesMessage(ValueError, 'cannot be negative'):
             scan_market('yahoo', '15min', 'AAA', 10, weights={'structure': -1})
+
+
+class SavedSMCScanAPITests(TestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(username='smc-owner', password='test-password-123')
+        self.client = APIClient()
+        self.client.force_authenticate(user=self.user)
+
+    def test_create_and_list_saved_scan_configuration(self):
+        response = self.client.post('/api/smc/saved-scans/', {
+            'name': 'NIFTY momentum',
+            'provider': 'upstox',
+            'interval': '15min',
+            'symbols': ['NIFTY 50', 'BANK NIFTY'],
+            'filters': {'bias': 'bullish', 'min_score': 65, 'min_relative_volume': 1.5, 'require_fresh_ob': True},
+            'weights': {'structure': 50, 'momentum': 20, 'volume': 10, 'indicator_alignment': 20},
+        }, format='json')
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.data['symbols'], ['NIFTY 50', 'BANK NIFTY'])
+        self.assertEqual(response.data['filters']['min_score'], 65.0)
+        saved = self.client.get('/api/smc/saved-scans/')
+        self.assertEqual(saved.status_code, 200)
+        self.assertEqual(len(saved.data), 1)
+        self.assertEqual(saved.data[0]['name'], 'NIFTY momentum')
+
+    def test_saving_same_name_updates_owned_configuration(self):
+        first = self.client.post('/api/smc/saved-scans/', {
+            'name': 'My scan', 'provider': 'upstox', 'interval': '15min',
+        }, format='json')
+        self.assertEqual(first.status_code, 201)
+        second = self.client.post('/api/smc/saved-scans/', {
+            'name': 'My scan', 'provider': 'yahoo', 'interval': '1h',
+        }, format='json')
+        self.assertEqual(second.status_code, 200)
+        self.assertEqual(SavedSMCScan.objects.filter(user=self.user, name='My scan').count(), 1)
+        self.assertEqual(second.data['provider'], 'yahoo')
+
+    def test_saved_scans_are_user_scoped(self):
+        self.client.post('/api/smc/saved-scans/', {
+            'name': 'Private scan', 'provider': 'upstox', 'interval': '15min',
+        }, format='json')
+        other = get_user_model().objects.create_user(username='smc-other', password='test-password-123')
+        client = APIClient()
+        client.force_authenticate(user=other)
+        self.assertEqual(client.get('/api/smc/saved-scans/').data, [])
+
+    def test_delete_saved_scan_is_user_scoped(self):
+        created = self.client.post('/api/smc/saved-scans/', {
+            'name': 'Delete me', 'provider': 'upstox', 'interval': '15min',
+        }, format='json')
+        other = get_user_model().objects.create_user(username='smc-delete-other', password='test-password-123')
+        client = APIClient()
+        client.force_authenticate(user=other)
+        response = client.delete(f"/api/smc/saved-scans/{created.data['id']}/")
+        self.assertEqual(response.status_code, 404)
