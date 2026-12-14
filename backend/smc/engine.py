@@ -3,7 +3,9 @@
 All outputs are price-action candidates calculated from supplied OHLCV candles.
 They are not evidence of institutional ownership or guaranteed trading signals.
 """
+from datetime import datetime, time, timezone as dt_timezone
 from math import isfinite
+from zoneinfo import ZoneInfo
 from statistics import median
 
 
@@ -234,6 +236,107 @@ def _confirmed_swings(rows, window):
     return highs, lows
 
 
+def _session_liquidity(rows):
+    """Summarize the latest and prior NSE cash/F&O session from timestamped intraday candles."""
+    market_tz = ZoneInfo("Asia/Kolkata")
+
+    def local_time(value):
+        if isinstance(value, datetime):
+            parsed = value
+        else:
+            text = str(value or "").strip()
+            try:
+                numeric = float(text)
+                if abs(numeric) < 1_000_000_000:
+                    return None
+                if abs(numeric) > 100_000_000_000:
+                    numeric /= 1000
+                parsed = datetime.fromtimestamp(numeric, tz=dt_timezone.utc)
+            except (TypeError, ValueError, OverflowError, OSError):
+                try:
+                    parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+                except (TypeError, ValueError):
+                    return None
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=market_tz)
+        return parsed.astimezone(market_tz)
+
+    grouped = {}
+    for row in rows:
+        stamp = local_time(row.get("time"))
+        if stamp is None or not (time(9, 15) <= stamp.time() <= time(15, 30)):
+            continue
+        grouped.setdefault(stamp.date(), []).append((stamp, row))
+    dates = sorted(grouped)
+    if not dates:
+        return {
+            "status": "UNAVAILABLE",
+            "timezone": "Asia/Kolkata",
+            "reason": "The selected candle feed did not provide parseable intraday NSE session timestamps.",
+            "current_session": None,
+            "previous_session": None,
+            "opening_range_15m": None,
+            "previous_session_sweeps": [],
+        }
+
+    latest_date = dates[-1]
+    latest_rows = sorted(grouped[latest_date], key=lambda item: item[0])
+    current_high = max(row["high"] for _, row in latest_rows)
+    current_low = min(row["low"] for _, row in latest_rows)
+    opening = [row for stamp, row in latest_rows if time(9, 15) <= stamp.time() < time(9, 30)]
+    opening_range = None
+    if opening:
+        opening_range = {
+            "high": round(max(row["high"] for row in opening), 4),
+            "low": round(min(row["low"] for row in opening), 4),
+            "candle_count": len(opening),
+            "window": "09:15-09:30 Asia/Kolkata",
+        }
+
+    previous = None
+    sweeps = []
+    if len(dates) >= 2:
+        previous_date = dates[-2]
+        previous_rows = [row for _, row in grouped[previous_date]]
+        previous_high = max(row["high"] for row in previous_rows)
+        previous_low = min(row["low"] for row in previous_rows)
+        previous = {
+            "date": previous_date.isoformat(),
+            "high": round(previous_high, 4),
+            "low": round(previous_low, 4),
+        }
+        for stamp, row in latest_rows:
+            if row["high"] > previous_high and row["close"] < previous_high:
+                sweeps.append({
+                    "type": "PREVIOUS_SESSION_HIGH_SWEEP",
+                    "level": round(previous_high, 4),
+                    "time": stamp.isoformat(),
+                    "side": "buy-side",
+                })
+            if row["low"] < previous_low and row["close"] > previous_low:
+                sweeps.append({
+                    "type": "PREVIOUS_SESSION_LOW_SWEEP",
+                    "level": round(previous_low, 4),
+                    "time": stamp.isoformat(),
+                    "side": "sell-side",
+                })
+
+    return {
+        "status": "AVAILABLE",
+        "timezone": "Asia/Kolkata",
+        "current_session": {
+            "date": latest_date.isoformat(),
+            "high": round(current_high, 4),
+            "low": round(current_low, 4),
+            "candle_count": len(latest_rows),
+        },
+        "previous_session": previous,
+        "opening_range_15m": opening_range,
+        "previous_session_sweeps": sweeps[-10:],
+        "method": "Latest two available timestamped intraday sessions in the provider candle window; session levels are based on returned candles only.",
+    }
+
+
 def _equal_liquidity_pools(pivots, rows, side, tolerance):
     """Group confirmed swing points into equal-high/low liquidity candidates."""
     pools = []
@@ -304,6 +407,7 @@ def analyze_market_structure(candles, swing_window=3, impulse_atr_multiple=1.2):
         "order_blocks": [], "structure_breaks": [], "fair_value_gaps": [],
         "liquidity_sweeps": [], "liquidity_levels": [], "liquidity_pools": [],
         "dealing_range": {"high": None, "low": None, "equilibrium": None, "position_pct": None, "zone": "unavailable"},
+        "session_liquidity": {"status": "UNAVAILABLE", "current_session": None, "previous_session": None, "opening_range_15m": None, "previous_session_sweeps": []},
         "indicators": {},
         "summary": {"trend": "unknown", "bias": "unknown", "setup_score": 0, "score_components": {}, "relative_volume": None, "last_price": rows[-1]["close"] if rows else None, "support": None, "resistance": None, "atr": None, "valid_candles": len(rows), "rejected_candles": rejected},
         "method": "confirmed swing pivots + ATR displacement + zone lifecycle",
@@ -408,6 +512,7 @@ def analyze_market_structure(candles, swing_window=3, impulse_atr_multiple=1.2):
     )
     liquidity_pools.sort(key=lambda item: item["latest_time"])
     dealing_range = _dealing_range(rows, swing_highs, swing_lows)
+    session_liquidity = _session_liquidity(rows)
     recent_closes = [r["close"] for r in rows[-min(20, len(rows)):]]
     trend_move = recent_closes[-1] - recent_closes[0]
     efficiency_path = sum(abs(b - a) for a, b in zip(recent_closes, recent_closes[1:]))
@@ -437,7 +542,8 @@ def analyze_market_structure(candles, swing_window=3, impulse_atr_multiple=1.2):
         "order_blocks": order_blocks[-30:], "structure_breaks": breaks[-40:],
         "fair_value_gaps": gaps[-40:], "liquidity_sweeps": sweeps[-40:],
         "liquidity_levels": levels, "liquidity_pools": liquidity_pools,
-        "dealing_range": dealing_range, "indicators": indicators, "summary": summary,
+        "dealing_range": dealing_range, "session_liquidity": session_liquidity,
+        "indicators": indicators, "summary": summary,
         "method": "confirmed swing pivots + ATR displacement + mitigation/invalidation tracking + volume/EMA/RSI alignment",
         "disclaimer": "Setup score is a rule-based confluence score, not a probability of profit. OHLCV data cannot identify institutional order ownership. Validate with live market conditions and independent testing.",
     }
