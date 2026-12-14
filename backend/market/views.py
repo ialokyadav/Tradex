@@ -507,6 +507,7 @@ class MarketStreamStatusView(APIView):
             'mode': payload.get('mode'),
             'instrument_keys': list(getattr(settings, 'TRADEX_STREAM_INSTRUMENT_KEYS', [])),
             'last_tick_at': payload.get('last_tick_at'),
+            'last_heartbeat_at': payload.get('last_heartbeat_at'),
             'tick_count': payload.get('tick_count', 0),
             'reconnect_attempt': payload.get('reconnect_attempt', 0),
             'last_error': payload.get('last_error'),
