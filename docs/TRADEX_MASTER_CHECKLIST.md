@@ -112,7 +112,8 @@ Legend:
 - [~] Actual broker holdings integration, automatic weights and cross-asset risk aggregation remain pending.
 - [x] Per-user risk policy supports max daily/weekly realized loss, max journal entries/day, cooldown, max exposure and manual kill switch; risk sizing is blocked when guards trip.
 - [~] Guardrails use the manual options journal and do not see unjournaled trades or open/unrealized P&L.
-- [ ] Add saved risk presets and risk budgets by strategy.
+- [x] Add authenticated, user-scoped named risk presets with validation, duplicate-name protection, edit/delete and explicit apply to the active risk policy.
+- [ ] Add risk budgets by strategy.
 - [ ] Add broker margin estimates only if an official supported source is available.
 
 ## 8. Alerts, journal and portfolio
