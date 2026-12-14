@@ -120,7 +120,8 @@ Legend:
 - [x] Per-user risk policy supports max daily/weekly realized loss, max journal entries/day, cooldown, max exposure and manual kill switch; risk sizing is blocked when guards trip.
 - [~] Guardrails use the manual options journal and do not see unjournaled trades or open/unrealized P&L.
 - [x] Add authenticated, user-scoped named risk presets with validation, duplicate-name protection, edit/delete and explicit apply to the active risk policy.
-- [ ] Add risk budgets by strategy.
+- [x] Add authenticated named per-strategy risk budgets (risk percentage cap, max daily realized loss, max open journal trades, enable/disable, edit/delete) and enforce them in the risk calculator.
+- [x] Link each manual options journal trade to a validated strategy preset ID separately from free-text setup notes so per-strategy budgets can match entries; legacy exact setup-ID labels remain supported.
 - [ ] Add broker margin estimates only if an official supported source is available.
 
 ## 8. Alerts, journal and portfolio
