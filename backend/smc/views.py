@@ -1,10 +1,15 @@
+import math
+import re
+from decimal import Decimal, InvalidOperation
+
+from django.utils import timezone
 from rest_framework import status
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from market.services import MarketDataError
-from .models import SavedSMCScan
+from .models import SMCReview, SavedSMCScan
 from .services import ALLOWED_INTERVALS, analyze_multi_timeframe, analyze_symbol, backtest_symbol, scan_market
 
 
@@ -106,6 +111,222 @@ class SMCMultiTimeframeView(APIView):
             return Response(payload)
         except (MarketDataError, ValueError, TypeError) as exc:
             return Response({"detail": str(exc)}, status=status.HTTP_502_BAD_GATEWAY)
+
+
+def _smc_review_payload(item):
+    return {
+        'id': item.id,
+        'symbol': item.symbol,
+        'provider': item.provider,
+        'interval': item.interval,
+        'bias': item.bias,
+        'setup_score': float(item.setup_score) if item.setup_score is not None else None,
+        'reference_price': float(item.reference_price) if item.reference_price is not None else None,
+        'support': float(item.support) if item.support is not None else None,
+        'resistance': float(item.resistance) if item.resistance is not None else None,
+        'event_snapshot': item.event_snapshot,
+        'thesis': item.thesis,
+        'invalidation_condition': item.invalidation_condition,
+        'tags': item.tags,
+        'status': item.status,
+        'outcome': item.outcome,
+        'review_note': item.review_note,
+        'captured_at': item.captured_at,
+        'reviewed_at': item.reviewed_at,
+        'created_at': item.created_at,
+        'updated_at': item.updated_at,
+    }
+
+
+class SMCReviewJournalView(APIView):
+    """Personal review journal; snapshots come from the selected provider, not client-supplied prices."""
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        rows = SMCReview.objects.filter(user=request.user)
+        symbol = str(request.query_params.get('symbol', '')).strip().upper()
+        status_filter = str(request.query_params.get('status', '')).strip().upper()
+        outcome_filter = str(request.query_params.get('outcome', '')).strip().upper()
+        if symbol:
+            rows = rows.filter(symbol=symbol)
+        if status_filter:
+            if status_filter not in dict(SMCReview.STATUSES):
+                return Response({'detail': 'Unknown review status.'}, status=status.HTTP_400_BAD_REQUEST)
+            rows = rows.filter(status=status_filter)
+        if outcome_filter:
+            if outcome_filter not in dict(SMCReview.OUTCOMES):
+                return Response({'detail': 'Unknown review outcome.'}, status=status.HTTP_400_BAD_REQUEST)
+            rows = rows.filter(outcome=outcome_filter)
+        try:
+            limit = int(request.query_params.get('limit', 100))
+        except (TypeError, ValueError):
+            return Response({'detail': 'limit must be a whole number.'}, status=status.HTTP_400_BAD_REQUEST)
+        limit = min(max(limit, 1), 200)
+        records = list(rows[:limit])
+        summary = {
+            'total': SMCReview.objects.filter(user=request.user).count(),
+            'open': SMCReview.objects.filter(user=request.user, status='OPEN').count(),
+            'reviewed': SMCReview.objects.filter(user=request.user, status='REVIEWED').count(),
+            'archived': SMCReview.objects.filter(user=request.user, status='ARCHIVED').count(),
+            'pending_outcome': SMCReview.objects.filter(user=request.user, outcome='PENDING').count(),
+        }
+        return Response({
+            'count': len(records),
+            'results': [_smc_review_payload(item) for item in records],
+            'summary': summary,
+            'scope_note': 'The stored event snapshot is an analytical context captured from the selected provider at save time. It is not a trade fill, proof of an order block or realized P&L.',
+        })
+
+    def post(self, request):
+        symbol = str(request.data.get('symbol', '')).strip().upper()
+        provider = str(request.data.get('provider', 'upstox')).strip().lower()
+        interval = str(request.data.get('interval', '15min')).strip()
+        thesis = str(request.data.get('thesis', '')).strip()
+        invalidation = str(request.data.get('invalidation_condition', '')).strip()
+        tags = request.data.get('tags') or []
+
+        if not re.fullmatch(r'[A-Z0-9&._ -]{1,24}', symbol):
+            return Response({'detail': 'Enter a valid market symbol (1–24 letters, digits or . _ & - characters).'}, status=status.HTTP_400_BAD_REQUEST)
+        if provider not in ('upstox', 'yahoo') or interval not in ALLOWED_INTERVALS:
+            return Response({'detail': 'Choose a supported provider and timeframe.'}, status=status.HTTP_400_BAD_REQUEST)
+        if len(thesis) > 5000 or len(invalidation) > 2000:
+            return Response({'detail': 'Thesis is limited to 5,000 characters and invalidation condition to 2,000.'}, status=status.HTTP_400_BAD_REQUEST)
+        if isinstance(tags, str):
+            tags = [item.strip() for item in tags.split(',') if item.strip()]
+        if not isinstance(tags, list) or len(tags) > 10 or any(not isinstance(tag, str) or len(tag.strip()) > 32 for tag in tags):
+            return Response({'detail': 'Provide up to ten text tags, each at most 32 characters.'}, status=status.HTTP_400_BAD_REQUEST)
+        tags = list(dict.fromkeys(tag.strip() for tag in tags if tag.strip()))
+
+        try:
+            analysis = analyze_symbol(symbol, provider, interval, 240)
+        except (MarketDataError, ValueError, TypeError) as exc:
+            return Response({'detail': str(exc), 'status': 'DATA_UNAVAILABLE'}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+
+        summary = analysis.get('summary') or {}
+        events = {
+            'order_blocks': [
+                {key: zone.get(key) for key in ('side', 'low', 'high', 'status', 'index', 'break_index')}
+                for zone in (analysis.get('order_blocks') or [])[-5:]
+            ],
+            'structure_breaks': [
+                {key: event.get(key) for key in ('type', 'side', 'level', 'index')}
+                for event in (analysis.get('structure_breaks') or [])[-5:]
+            ],
+            'fair_value_gaps': [
+                {key: gap.get(key) for key in ('side', 'low', 'high', 'status', 'index')}
+                for gap in (analysis.get('fair_value_gaps') or [])[-5:]
+            ],
+            'liquidity_sweeps': [
+                {key: event.get(key) for key in ('side', 'level', 'index')}
+                for event in (analysis.get('liquidity_sweeps') or [])[-5:]
+            ],
+            'liquidity_pools': [
+                {key: pool.get(key) for key in ('type', 'side', 'level', 'touches', 'status')}
+                for pool in (analysis.get('liquidity_pools') or [])[-5:]
+            ],
+        }
+
+        score = summary.get('setup_score')
+        try:
+            score = Decimal(str(score)) if score is not None else None
+            if score is not None and (not score.is_finite() or score < 0 or score > 100):
+                score = None
+        except (InvalidOperation, TypeError, ValueError):
+            score = None
+
+        def decimal_or_none(value):
+            try:
+                number = Decimal(str(value))
+                return number if number.is_finite() else None
+            except (InvalidOperation, TypeError, ValueError):
+                return None
+
+        item = SMCReview.objects.create(
+            user=request.user,
+            symbol=symbol,
+            provider=provider,
+            interval=interval,
+            bias=str(summary.get('bias') or 'unknown')[:12],
+            setup_score=score,
+            reference_price=decimal_or_none(summary.get('last_price')),
+            support=decimal_or_none(summary.get('support')),
+            resistance=decimal_or_none(summary.get('resistance')),
+            event_snapshot={
+                'captured_at': timezone.now().isoformat(),
+                'provider': provider,
+                'interval': interval,
+                'candle_count': analysis.get('candle_count'),
+                'summary': {
+                    key: summary.get(key)
+                    for key in ('trend', 'bias', 'setup_score', 'last_price', 'support', 'resistance', 'relative_volume', 'valid_candles')
+                },
+                **events,
+                'method': analysis.get('method'),
+            },
+            thesis=thesis,
+            invalidation_condition=invalidation,
+            tags=tags,
+            captured_at=timezone.now(),
+        )
+        return Response(_smc_review_payload(item), status=status.HTTP_201_CREATED)
+
+
+class SMCReviewJournalDetailView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def patch(self, request, review_id):
+        item = SMCReview.objects.filter(user=request.user, id=review_id).first()
+        if item is None:
+            return Response({'detail': 'SMC review not found.'}, status=status.HTTP_404_NOT_FOUND)
+
+        allowed = {'status', 'outcome', 'review_note', 'thesis', 'invalidation_condition', 'tags'}
+        unknown = set(request.data.keys()) - allowed
+        if unknown:
+            return Response({'detail': f'Unsupported review field(s): {", ".join(sorted(unknown))}.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        if 'status' in request.data:
+            value = str(request.data['status']).upper()
+            if value not in dict(SMCReview.STATUSES):
+                return Response({'detail': 'Unknown review status.'}, status=status.HTTP_400_BAD_REQUEST)
+            item.status = value
+        if 'outcome' in request.data:
+            value = str(request.data['outcome']).upper()
+            if value not in dict(SMCReview.OUTCOMES):
+                return Response({'detail': 'Unknown review outcome.'}, status=status.HTTP_400_BAD_REQUEST)
+            item.outcome = value
+
+        for field, maximum in (
+            ('review_note', 5000),
+            ('thesis', 5000),
+            ('invalidation_condition', 2000),
+        ):
+            if field in request.data:
+                value = str(request.data[field]).strip()
+                if len(value) > maximum:
+                    return Response({'detail': f'{field} exceeds the {maximum}-character limit.'}, status=status.HTTP_400_BAD_REQUEST)
+                setattr(item, field, value)
+
+        if 'tags' in request.data:
+            tags = request.data['tags']
+            if isinstance(tags, str):
+                tags = [value.strip() for value in tags.split(',') if value.strip()]
+            if not isinstance(tags, list) or len(tags) > 10 or any(not isinstance(tag, str) or len(tag.strip()) > 32 for tag in tags):
+                return Response({'detail': 'Provide up to ten text tags, each at most 32 characters.'}, status=status.HTTP_400_BAD_REQUEST)
+            item.tags = list(dict.fromkeys(tag.strip() for tag in tags if tag.strip()))
+
+        if item.outcome != 'PENDING' or item.status == 'REVIEWED':
+            item.reviewed_at = item.reviewed_at or timezone.now()
+        elif item.status == 'OPEN':
+            item.reviewed_at = None
+
+        item.save()
+        return Response(_smc_review_payload(item))
+
+    def delete(self, request, review_id):
+        deleted, _ = SMCReview.objects.filter(user=request.user, id=review_id).delete()
+        if not deleted:
+            return Response({'detail': 'SMC review not found.'}, status=status.HTTP_404_NOT_FOUND)
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 class SavedSMCScanListCreateView(APIView):
