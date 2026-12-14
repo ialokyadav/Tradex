@@ -1,4 +1,5 @@
 from django.db import migrations, models
+import ai_options.models
 import django.db.models.deletion
 
 
@@ -12,7 +13,7 @@ class Migration(migrations.Migration):
             name='OptionTradeEvidence',
             fields=[
                 ('id', models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name='ID')),
-                ('file', models.FileField(upload_to='option_trade_evidence/')),
+                ('file', models.FileField(upload_to=ai_options.models.option_trade_evidence_upload_path)),
                 ('original_name', models.CharField(max_length=255)),
                 ('content_type', models.CharField(max_length=32)),
                 ('size_bytes', models.PositiveIntegerField()),
