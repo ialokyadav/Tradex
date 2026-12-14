@@ -106,7 +106,8 @@ Legend:
 - [x] Net-P&L-after-user-entered-charges estimates; strategy risk profile clearly reports that max-profit/max-loss figures are before charges.
 - [x] Portfolio Greeks and spot/IV/time-decay stress testing are implemented for manually entered positions with current mark premiums; these are not broker-synced holdings, real-time valuations or a margin calculation.
 - [x] Add authenticated provider-backed daily-return correlation matrix for 2–12 user-selected symbols, with timestamp alignment, per-pair observation counts and explicit missing/insufficient-data states.
-- [~] Weight-aware portfolio concentration, actual broker holdings integration and cross-asset risk aggregation remain pending.
+- [x] Optional signed user-weighted portfolio risk: gross-normalized weights, historical volatility, concentration HHI, effective number of positions and per-symbol variance contribution using complete aligned daily returns.
+- [~] Actual broker holdings integration, automatic weights and cross-asset risk aggregation remain pending.
 - [x] Per-user risk policy supports max daily/weekly realized loss, max journal entries/day, cooldown, max exposure and manual kill switch; risk sizing is blocked when guards trip.
 - [~] Guardrails use the manual options journal and do not see unjournaled trades or open/unrealized P&L.
 - [ ] Add saved risk presets and risk budgets by strategy.
@@ -142,6 +143,7 @@ Legend:
 - [x] Backend Django tests and frontend Vite build passed on earlier commits in this branch; current chart-overlay/crosshair changes are awaiting CI.
 - [x] Streaming tests cover WebSocket auth, allowlists, subscribe/unsubscribe, tick fanout, headers and decoding real Upstox V3 Protobuf packet structures.
 - [x] Add portfolio-correlation tests for return calculation, pairwise timestamp alignment, minimum observation count, unavailable symbols and authentication.
+- [x] Add weighted portfolio tests for HHI, effective positions, volatility, variance contribution and missing-date abstention.
 - [x] Add API and evaluator tests for paper-signal capture, user scoping, abstention behavior, new-candle gating and outcome labels.
 - [x] Deterministic tests cover provider behavior, SMC analytics, options analytics/risk, journal/alerts, market internals calculations and Upstox retry policy.
 - [~] CI must be green on the latest commit; the latest premium-SHAP and terminal UI changes are awaiting the active run before merge.
