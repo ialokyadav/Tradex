@@ -867,7 +867,10 @@ class StructuredRequestLoggingTests(SimpleTestCase):
         self.assertEqual(event['request_id'], 'safe-id')
 
 
-class ReadinessProbeTests(SimpleTestCase):
+from django.test import TestCase
+
+
+class ReadinessProbeTests(TestCase):
     def test_readiness_checks_database_and_cache_without_calling_market_provider(self):
         with patch('market.views.get_provider') as provider:
             response = APIClient().get('/api/health/ready/')
