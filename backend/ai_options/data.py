@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta, timezone
+import os
 import math
 from market.services import MarketDataError, get_provider
 
@@ -195,7 +196,7 @@ def enrich_option_chain_quotes(chain_payload, max_age_seconds=None):
     try:
         limit = float(
             max_age_seconds if max_age_seconds is not None
-            else __import__('os').getenv('TRADEX_OPTIONS_MAX_QUOTE_AGE_SECONDS', '60')
+            else os.getenv('TRADEX_OPTIONS_MAX_QUOTE_AGE_SECONDS', '60')
         )
     except (TypeError, ValueError):
         limit = 60.0
