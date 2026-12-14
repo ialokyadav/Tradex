@@ -289,6 +289,8 @@ class AlertOperationsTests(TestCase):
 
     @override_settings(EMAIL_BACKEND='django.core.mail.backends.locmem.EmailBackend')
     def test_failed_email_delivery_is_recorded_for_bounded_retry(self):
+        self.user.email = 'alerts@example.com'
+        self.user.save(update_fields=['email'])
         event = SmartAlertEvent.objects.create(
             user=self.user,
             symbol='NIFTY',
