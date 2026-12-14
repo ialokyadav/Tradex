@@ -56,7 +56,8 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
   const [alerts, setAlerts] = useState([]);
   const [alertEvents, setAlertEvents] = useState([]);
   const [journalData, setJournalData] = useState(null);
-  const [journalForm, setJournalForm] = useState({ expiry: '', strike: '', option_type: 'CE', side: 'BUY', quantity: '1', entry_premium: '', charges: '0', strategy_id: '', setup: '', entry_notes: '' });
+  const [journalForm, setJournalForm] = useState({ expiry: '', strike: '', option_type: 'CE', side: 'BUY', quantity: '1', entry_premium: '', charges: '0', strategy_id: '', setup: '', entry_notes: '', tags: '', paper_signal_id: '' });
+  const [journalReviewDrafts, setJournalReviewDrafts] = useState({});
   const [exitPremiums, setExitPremiums] = useState({});
   const [portfolioPositions, setPortfolioPositions] = useState([{ spot: '', strike: '', days: '', iv: '', mark_premium: '', type: 'CE', side: 'BUY', quantity: '1', contract_multiplier: '1' }]);
   const [portfolioResult, setPortfolioResult] = useState(null);
@@ -229,11 +230,11 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
       const response = await fetch(`${API}/api/options/journal/`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Token ${token}` },
-        body: JSON.stringify({ ...journalForm, quantity: Number(journalForm.quantity), strike: Number(journalForm.strike), entry_premium: Number(journalForm.entry_premium), charges: Number(journalForm.charges) }),
+        body: JSON.stringify({ ...journalForm, tags: journalForm.tags.split(',').map(tag => tag.trim()).filter(Boolean), paper_signal_id: journalForm.paper_signal_id || null, quantity: Number(journalForm.quantity), strike: Number(journalForm.strike), entry_premium: Number(journalForm.entry_premium), charges: Number(journalForm.charges) }),
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.detail || 'Unable to save journal trade.');
-      setJournalForm({ expiry: '', strike: '', option_type: 'CE', side: 'BUY', quantity: '1', entry_premium: '', charges: '0', strategy_id: '', setup: '', entry_notes: '' });
+      setJournalForm({ expiry: '', strike: '', option_type: 'CE', side: 'BUY', quantity: '1', entry_premium: '', charges: '0', strategy_id: '', setup: '', entry_notes: '', tags: '', paper_signal_id: '' });
       await loadOptionJournal();
     } catch (err) { setError(err.message); }
   }
@@ -251,6 +252,27 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
       const data = await response.json();
       if (!response.ok) throw new Error(data.detail || 'Unable to close journal trade.');
       setExitPremiums({...exitPremiums,[id]:''});
+      await loadOptionJournal();
+    } catch (err) { setError(err.message); }
+  }
+
+
+  async function saveOptionTradeReview(id) {
+    const token = localStorage.getItem('tradex_token');
+    const draft = journalReviewDrafts[id] || {};
+    if (!token) { setError('Sign in to save your journal review.'); return; }
+    try {
+      const response = await fetch(`${API}/api/options/journal/${id}/review/`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', Authorization: `Token ${token}` },
+        body: JSON.stringify({
+          tags: String(draft.tags || '').split(',').map(tag => tag.trim()).filter(Boolean),
+          review_status: draft.review_status || 'PENDING',
+          review_notes: draft.review_notes || '',
+        }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Unable to save journal review.');
       await loadOptionJournal();
     } catch (err) { setError(err.message); }
   }
@@ -858,7 +880,7 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
     if (tab === 'risk') { loadRiskPolicy(); loadRiskPresets(); loadStrategyRiskBudgets(); loadStrategyPresets(); }
     if (tab === 'history') loadHistory();
     if (tab === 'strategy') loadStrategyPresets();
-    if (tab === 'journal') { loadOptionJournal(); loadStrategyPresets(); }
+    if (tab === 'journal') { loadOptionJournal(); loadStrategyPresets(); loadPaperSignals(); }
     if (tab === 'paper') loadPaperSignals();
     if (tab === 'contracts') loadContracts();
   }, [tab, provider]);
@@ -1232,6 +1254,8 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
         <label>Strategy budget ID <select value={journalForm.strategy_id} onChange={e=>setJournalForm({...journalForm,strategy_id:e.target.value})}><option value="">No strategy budget</option>{strategyPresets.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
         <label>Setup notes <input value={journalForm.setup} onChange={e=>setJournalForm({...journalForm,setup:e.target.value})} placeholder="e.g. 15m BOS / opening-range sweep"/></label>
         <label>Entry notes <input value={journalForm.entry_notes} onChange={e=>setJournalForm({...journalForm,entry_notes:e.target.value})}/></label>
+        <label>Tags (comma separated) <input value={journalForm.tags} onChange={e=>setJournalForm({...journalForm,tags:e.target.value})} placeholder="breakout, vwap, disciplined"/></label>
+        <label>Link paper signal <select value={journalForm.paper_signal_id} onChange={e=>setJournalForm({...journalForm,paper_signal_id:e.target.value})}><option value="">No linked signal</option>{paperSignals.map(signal=><option key={signal.id} value={signal.id}>{signal.signal} · {signal.strike ?? '—'} · {signal.outcome} · {new Date(signal.created_at).toLocaleString('en-IN')}</option>)}</select></label>
         <button type="submit">Save open trade</button>
       </form>
       {journalData && <>
