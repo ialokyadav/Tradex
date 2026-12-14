@@ -376,7 +376,7 @@ class MarketInternalsCalculationTests(SimpleTestCase):
 
         leader_prices = [100 + index for index in range(24)] + [140]
         leader_volumes = [1000] * 24 + [3000]
-        laggard_prices = [200 - index for index in range(25)]
+        laggard_prices = [200 - index for index in range(24)] + [160]
         benchmark_prices = [1000 + index for index in range(25)]
 
         result = summarize_market_internals(
