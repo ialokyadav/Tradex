@@ -34,6 +34,11 @@ def black_scholes_greeks(spot, strike, days, rate, volatility, option_type):
     call = kind == 'CE'
     discount = math.exp(-rate * t)
     delta = discount * _cdf(d1) if call else discount * (_cdf(d1) - 1)
+    theoretical_price = (
+        spot * _cdf(d1) - strike * discount * _cdf(d2)
+        if call
+        else strike * discount * _cdf(-d2) - spot * _cdf(-d1)
+    )
     gamma = discount * pdf / (spot * volatility * root_t)
     theta = (
         -(spot * pdf * volatility) / (2 * root_t)
@@ -42,6 +47,7 @@ def black_scholes_greeks(spot, strike, days, rate, volatility, option_type):
     vega = spot * pdf * root_t / 100
     rho = strike * t * discount * (_cdf(d2) if call else -_cdf(-d2)) / 100
     return {
+        'theoretical_price': max(0.0, theoretical_price),
         'delta': delta,
         'gamma': gamma,
         'theta_per_day': theta,
