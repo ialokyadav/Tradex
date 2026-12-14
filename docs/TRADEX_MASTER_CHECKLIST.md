@@ -102,7 +102,8 @@ Legend:
 - [x] Scenario payoff builder, exact strategy max-profit/max-loss analysis, unlimited-call-tail risk detection and breakeven calculations.
 - [x] Net-P&L-after-user-entered-charges estimates; strategy risk profile clearly reports that max-profit/max-loss figures are before charges.
 - [x] Portfolio Greeks and spot/IV/time-decay stress testing are implemented for manually entered positions with current mark premiums; these are not broker-synced holdings, real-time valuations or a margin calculation.
-- [ ] Add portfolio concentration/correlation analytics and risk aggregation across multiple underlyings.
+- [x] Add authenticated provider-backed daily-return correlation matrix for 2–12 user-selected symbols, with timestamp alignment, per-pair observation counts and explicit missing/insufficient-data states.
+- [~] Weight-aware portfolio concentration, actual broker holdings integration and cross-asset risk aggregation remain pending.
 - [x] Per-user risk policy supports max daily/weekly realized loss, max journal entries/day, cooldown, max exposure and manual kill switch; risk sizing is blocked when guards trip.
 - [~] Guardrails use the manual options journal and do not see unjournaled trades or open/unrealized P&L.
 - [ ] Add saved risk presets and risk budgets by strategy.
@@ -137,6 +138,7 @@ Legend:
 ## 10. Testing and release readiness
 - [x] Backend Django tests and frontend Vite build passed on earlier commits in this branch; current chart-overlay/crosshair changes are awaiting CI.
 - [x] Streaming tests cover WebSocket auth, allowlists, subscribe/unsubscribe, tick fanout, headers and decoding real Upstox V3 Protobuf packet structures.
+- [x] Add portfolio-correlation tests for return calculation, pairwise timestamp alignment, minimum observation count, unavailable symbols and authentication.
 - [x] Add API and evaluator tests for paper-signal capture, user scoping, abstention behavior, new-candle gating and outcome labels.
 - [x] Deterministic tests cover provider behavior, SMC analytics, options analytics/risk, journal/alerts, market internals calculations and Upstox retry policy.
 - [~] CI must be green on the latest commit; earlier CI failures were corrected, but the latest run must finish before merge.
@@ -150,7 +152,7 @@ Legend:
 
 1. Run live Upstox + Redis smoke tests, then add browser E2E, load/backpressure and reconnect tests for the streaming gateway.
 2. Extend calendar support when new official NSE circulars are published; add full-universe market breadth using an entitled source.
-3. Remaining strategy presets and portfolio stress / max-loss analytics.
+3. Add portfolio weights, actual holdings integration and cross-asset risk aggregation; complete remaining supported option strategy work.
 4. SMC event-alert workflows and richer backtest cost/position sizing model.
 5. Expand paper-signal review into option-premium outcome attribution; add model registry and drift monitoring.
 6. Notification channels, production infrastructure and end-to-end security/test coverage.
