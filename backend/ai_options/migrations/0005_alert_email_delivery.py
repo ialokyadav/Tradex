@@ -29,6 +29,11 @@ class Migration(migrations.Migration):
         ),
         migrations.AddField(
             model_name='smartalertevent',
+            name='email_last_attempt_at',
+            field=models.DateTimeField(blank=True, null=True),
+        ),
+        migrations.AddField(
+            model_name='smartalertevent',
             name='email_last_error',
             field=models.CharField(blank=True, max_length=500),
         ),
