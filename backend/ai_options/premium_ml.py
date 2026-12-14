@@ -326,6 +326,39 @@ def train_premium_forecaster(provider_name='upstox', expiry=None):
     return {'status': 'TRAINED', 'data': summary, 'metrics': metrics, 'model': metadata['model']}
 
 
+def format_premium_shap_values(raw_values, expected_value):
+    """Normalize a single-row SHAP regression vector into ranked local attributions."""
+    import numpy as np
+
+    values = np.asarray(raw_values, dtype=float)
+    if values.ndim == 3:
+        values = values[0, :, 0]
+    elif values.ndim == 2:
+        values = values[0]
+    else:
+        values = values.reshape(-1)
+    if len(values) != len(FEATURES) or not np.all(np.isfinite(values)):
+        raise ValueError('SHAP returned an unexpected feature-attribution shape.')
+    try:
+        base_value = float(np.asarray(expected_value).reshape(-1)[0])
+        if not math.isfinite(base_value):
+            base_value = None
+    except (TypeError, ValueError, IndexError):
+        base_value = None
+    attributions = [
+        {'feature': name, 'contribution': float(value)}
+        for name, value in zip(FEATURES, values)
+    ]
+    attributions.sort(key=lambda item: abs(item['contribution']), reverse=True)
+    return {
+        'available': True,
+        'method': 'SHAP_TREE_EXPLAINER',
+        'base_value': base_value,
+        'feature_attributions': attributions[:6],
+        'interpretation': 'Local additive contributions to this model output in percentage-return target units; associations are not causal effects.',
+    }
+
+
 def explain_premium_features(model, feature_vector):
     """Return optional local SHAP attributions for one regression estimate."""
     try:
@@ -334,32 +367,10 @@ def explain_premium_features(model, feature_vector):
         matrix = np.asarray([feature_vector], dtype=float)
         explainer = shap.TreeExplainer(model)
         raw_values = explainer.shap_values(matrix)
-        values = np.asarray(raw_values, dtype=float)
-        if values.ndim == 3:
-            values = values[0, :, 0]
-        elif values.ndim == 2:
-            values = values[0]
-        else:
-            values = values.reshape(-1)
-        if len(values) != len(FEATURES) or not np.all(np.isfinite(values)):
-            raise ValueError('SHAP returned an unexpected feature-attribution shape.')
-        base = getattr(explainer, 'expected_value', None)
-        try:
-            base_value = float(np.asarray(base).reshape(-1)[0])
-        except (TypeError, ValueError, IndexError):
-            base_value = None
-        attributions = [
-            {'feature': name, 'contribution': float(value)}
-            for name, value in zip(FEATURES, values)
-        ]
-        attributions.sort(key=lambda item: abs(item['contribution']), reverse=True)
-        return {
-            'available': True,
-            'method': 'SHAP_TREE_EXPLAINER',
-            'base_value': base_value,
-            'feature_attributions': attributions[:6],
-            'interpretation': 'Local additive contributions to this model output in log-free percentage-return target units; associations are not causal effects.',
-        }
+        return format_premium_shap_values(
+            raw_values,
+            getattr(explainer, 'expected_value', None),
+        )
     except Exception as exc:
         return {
             'available': False,
