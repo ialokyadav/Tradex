@@ -223,6 +223,10 @@ def analyze_market_structure(candles, swing_window=3, impulse_atr_multiple=1.2):
     baseline_volume = median([r["volume"] for r in rows[-21:-1]]) if len(rows) > 1 else 0
     relative_volume = latest["volume"] / baseline_volume if baseline_volume > 0 else None
     bias = "bullish" if trend_move > 0 and trend == "bullish" else "bearish" if trend_move < 0 and trend == "bearish" else "neutral"
+    resistance_candidates = [pivot["price"] for pivot in swing_highs if pivot["price"] > latest["close"]]
+    support_candidates = [pivot["price"] for pivot in swing_lows if pivot["price"] < latest["close"]]
+    nearest_resistance = min(resistance_candidates) if resistance_candidates else None
+    nearest_support = max(support_candidates) if support_candidates else None
     score_parts = {
         "structure": 35 if trend in ("bullish", "bearish") and bias == trend else 0,
         "momentum": round(min(25, efficiency * 25)),
@@ -234,6 +238,7 @@ def analyze_market_structure(candles, swing_window=3, impulse_atr_multiple=1.2):
         "trend": trend, "bias": bias, "setup_score": score,
         "score_components": score_parts, "relative_volume": round(relative_volume, 2) if relative_volume is not None else None,
         "atr": round(atrs[-1], 4), "last_price": latest["close"],
+        "support": nearest_support, "resistance": nearest_resistance,
         "valid_candles": len(rows), "rejected_candles": rejected,
     }
     return {
