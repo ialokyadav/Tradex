@@ -1,7 +1,7 @@
 const API = import.meta.env.VITE_API_BASE || '';
 
-async function request(path, signal) {
-  const response = await fetch(API + path, { signal });
+async function request(path, signal, options = {}) {
+  const response = await fetch(API + path, { ...options, signal });
   const payload = await response.json();
   if (!response.ok) throw new Error(payload.detail || payload.error || 'SMC service request failed.');
   return payload;
@@ -48,4 +48,31 @@ export function backtestSMC(symbol, { provider, interval = '15min', outputsize =
 
 export function getSMCMultiTimeframe(symbol, { provider, intervals = ['5min', '15min', '1h', '4h'], outputsize = 180, signal } = {}) {
   return request('/api/smc/multi-timeframe/' + encodeURIComponent(symbol) + '/?' + query({ provider, intervals: intervals.join(','), outputsize }), signal);
+}
+
+
+export async function getSavedSMCScans(token) {
+  return request('/api/smc/saved-scans/', undefined, {
+    headers: { Authorization: `Token ${token}` },
+  });
+}
+
+export async function saveSMCScan(payload, token) {
+  return request('/api/smc/saved-scans/', undefined, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Token ${token}` },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function deleteSavedSMCScan(id, token) {
+  const response = await fetch(API + '/api/smc/saved-scans/' + encodeURIComponent(id) + '/', {
+    method: 'DELETE',
+    headers: { Authorization: `Token ${token}` },
+  });
+  if (!response.ok && response.status !== 204) {
+    const payload = await response.json().catch(() => ({}));
+    throw new Error(payload.detail || 'Unable to delete saved SMC scan.');
+  }
+  return true;
 }
