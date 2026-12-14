@@ -17,6 +17,12 @@ const premiumAttributionLabel = item => {
 
 export default function OptionsTerminal({ provider = 'upstox' }) {
   const [chain, setChain] = useState(null);
+  const [scannerData, setScannerData] = useState(null);
+  const [scannerLoading, setScannerLoading] = useState(false);
+  const [scannerType, setScannerType] = useState('all');
+  const [scannerMinOi, setScannerMinOi] = useState('0');
+  const [scannerMinVolume, setScannerMinVolume] = useState('0');
+  const [scannerMaxSpread, setScannerMaxSpread] = useState('5');
   const [contracts, setContracts] = useState(null);
   const [contractsLoading, setContractsLoading] = useState(false);
   const [chainWindow, setChainWindow] = useState('all');
@@ -93,6 +99,23 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
       setChain(data);
     } catch (err) { setError(err.message); }
     finally { setLoading(false); }
+  }
+
+  async function loadScanner() {
+    setScannerLoading(true); setScannerData(null); setError('');
+    try {
+      const query = new URLSearchParams({
+        provider, scan_type: scannerType, min_oi: scannerMinOi,
+        min_volume: scannerMinVolume, max_spread_percent: scannerMaxSpread,
+        max_quote_age_seconds: '60', limit: '50',
+      });
+      if (expiry) query.set('expiry', expiry);
+      const response = await fetch(`${API}/api/options/scanner/?${query}`);
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Live options scanner unavailable.');
+      setScannerData(data);
+    } catch (err) { setError(err.message); }
+    finally { setScannerLoading(false); }
   }
 
   async function loadContracts() {
@@ -813,11 +836,48 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
     </div>
 
     <div className="options-tabs">
-      {['chain','contracts','history','greeks','strategy','charges','expiry','risk','portfolio','correlation','journal','paper','alerts','ai'].map(item => <button key={item} className={tab === item ? 'active' : ''} onClick={() => setTab(item)}>{item === 'ai' ? 'AI Assistant' : item === 'chain' ? 'Option Chain' : item === 'contracts' ? 'Contracts' : item === 'history' ? 'Chain History' : item === 'greeks' ? 'Greeks' : item === 'strategy' ? 'Strategy Builder' : item === 'charges' ? 'Charges' : item === 'expiry' ? 'Expiry & Volatility' : item === 'risk' ? 'Risk Manager' : item === 'portfolio' ? 'Portfolio Greeks' : item === 'correlation' ? 'Correlation' : item === 'journal' ? 'Trade Journal' : item === 'paper' ? 'Paper Tracker' : item === 'alerts' ? 'Smart Alerts' : 'Risk Manager'}</button>)}
+      {['chain','scanner','contracts','history','greeks','strategy','charges','expiry','risk','portfolio','correlation','journal','paper','alerts','ai'].map(item => <button key={item} className={tab === item ? 'active' : ''} onClick={() => setTab(item)}>{item === 'ai' ? 'AI Assistant' : item === 'chain' ? 'Option Chain' : item === 'scanner' ? 'Options Scanner' : item === 'contracts' ? 'Contracts' : item === 'history' ? 'Chain History' : item === 'greeks' ? 'Greeks' : item === 'strategy' ? 'Strategy Builder' : item === 'charges' ? 'Charges' : item === 'expiry' ? 'Expiry & Volatility' : item === 'risk' ? 'Risk Manager' : item === 'portfolio' ? 'Portfolio Greeks' : item === 'correlation' ? 'Correlation' : item === 'journal' ? 'Trade Journal' : item === 'paper' ? 'Paper Tracker' : item === 'alerts' ? 'Smart Alerts' : 'Risk Manager'}</button>)}
     </div>
 
     {error && <div className="options-error">{error}</div>}
     {loading && <div className="options-empty">Loading data from {provider === 'upstox' ? 'Upstox' : 'Yahoo Finance'}…</div>}
+
+    {tab === 'scanner' && <>
+      <div className="options-toolbar">
+        <label>Scan type <select value={scannerType} onChange={e => setScannerType(e.target.value)}>
+          <option value="all">All liquid contracts</option>
+          <option value="call_momentum">CE momentum</option>
+          <option value="put_momentum">PE momentum</option>
+          <option value="high_activity">High activity</option>
+          <option value="oi_build_up">Positive OI build-up</option>
+          <option value="volatility">IV available</option>
+        </select></label>
+        <label>Minimum OI <input type="number" min="0" value={scannerMinOi} onChange={e => setScannerMinOi(e.target.value)} /></label>
+        <label>Minimum volume <input type="number" min="0" value={scannerMinVolume} onChange={e => setScannerMinVolume(e.target.value)} /></label>
+        <label>Max spread % <input type="number" min="0.01" step="0.1" value={scannerMaxSpread} onChange={e => setScannerMaxSpread(e.target.value)} /></label>
+        <button onClick={loadScanner} disabled={scannerLoading || provider !== 'upstox'}>{scannerLoading ? 'Scanning…' : 'Run live scan'}</button>
+      </div>
+      {provider !== 'upstox' && <div className="options-empty">Yahoo Finance does not provide this NSE option-chain scanner. Switch to Upstox; no substitute data is shown.</div>}
+      {scannerData && <>
+        <div className="options-kpis">
+          <div><small>LIVE CONTRACTS</small><b>{scannerData.count}</b></div>
+          <div><small>EXPIRY</small><b>{scannerData.expiry || '—'}</b></div>
+          <div><small>NIFTY SPOT</small><b>{fmt(scannerData.spot)}</b></div>
+          <div><small>STALE REJECTED</small><b>{fmt(scannerData.rejected_contracts?.stale_quote)}</b></div>
+          <div><small>SPREAD REJECTED</small><b>{fmt(scannerData.rejected_contracts?.spread)}</b></div>
+        </div>
+        <div className="options-table-wrap"><table className="options-table">
+          <thead><tr><th>RANK</th><th>TYPE</th><th>STRIKE</th><th>BID</th><th>ASK</th><th>SPREAD %</th><th>VOLUME</th><th>OI</th><th>OI CHANGE %</th><th>IV</th><th>DELTA</th><th>SCORE</th><th>QUOTE AGE</th></tr></thead>
+          <tbody>{scannerData.results.map((item,index) => <tr key={item.instrument_key}>
+            <td>{index+1}</td><td>{item.option_type}</td><td>{fmt(item.strike)}</td>
+            <td>{money(item.bid)}</td><td>{money(item.ask)}</td><td>{fmt(item.spread_percent)}</td>
+            <td>{fmt(item.volume)}</td><td>{fmt(item.open_interest)}</td><td>{fmt(item.oi_change_percent)}</td>
+            <td>{fmt(item.iv)}</td><td>{fmt(item.delta)}</td><td>{fmt(item.score)}</td><td>{fmt(item.quote_age_seconds)}s</td>
+          </tr>)}</tbody>
+        </table></div>
+        <p className="options-disclaimer">{scannerData.method} {scannerData.disclaimer}</p>
+      </>}
+    </>}
 
     {tab === 'chain' && <>
       <div className="options-toolbar">
