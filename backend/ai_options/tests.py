@@ -2445,3 +2445,62 @@ class BrokerPortfolioGreeksAPITests(TestCase):
         self.client.force_authenticate(None)
         response = self.client.get('/api/options/portfolio/broker/greeks/')
         self.assertEqual(response.status_code, 401)
+
+
+
+class BrokerPortfolioHoldingsRiskAPITests(TestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(username='holdings-risk', password='test-password-123', is_staff=True)
+        self.client = APIClient()
+        self.client.force_authenticate(user=self.user)
+
+    @patch('ai_options.views.get_provider')
+    def test_returns_actual_equity_and_etf_exposure_and_concentration(self, get_provider_mock):
+        get_provider_mock.return_value.portfolio_snapshot.return_value = {
+            'source': 'upstox',
+            'captured_at': '2026-12-15T10:00:00+00:00',
+            'holdings': [
+                {'instrument_token': 'NSE_EQ|INE001A01036', 'trading_symbol': 'HDFC', 'quantity': 10, 'quantity_t1': 2, 'last_price': 100},
+                {'instrument_token': 'NSE_EQ|INF123', 'trading_symbol': 'ETF1', 'quantity': 5, 'last_price': 200, 'instrument_type': 'ETF'},
+            ],
+            'positions': [
+                {'instrument_token': 'NSE_EQ|INE001A01036', 'trading_symbol': 'HDFC', 'quantity': -2, 'last_price': 100},
+                {'instrument_token': 'NFO|NIFTY', 'trading_symbol': 'NIFTY', 'quantity': 50, 'last_price': 200, 'segment': 'NFO'},
+            ],
+        }
+        response = self.client.get('/api/options/portfolio/broker/holdings-risk/')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['summary']['instrument_count'], 2)
+        self.assertEqual(response.data['summary']['gross_market_value'], 2200)
+        self.assertEqual(response.data['summary']['net_market_value'], 2200)
+        self.assertEqual(response.data['positions'][0]['quantity_units'], 10)
+        self.assertEqual(response.data['positions'][0]['market_value'], 1000)
+        self.assertEqual(response.data['positions'][0]['sources'], ['holdings', 'positions'])
+        self.assertEqual(response.data['summary']['effective_number_of_positions'], 1.9231)
+        self.assertEqual(len(response.data['skipped_positions']), 1)
+
+    @patch('ai_options.views.get_provider')
+    def test_invalid_or_missing_marks_are_excluded_without_fallback(self, get_provider_mock):
+        get_provider_mock.return_value.portfolio_snapshot.return_value = {
+            'holdings': [
+                {'instrument_token': 'NSE_EQ|ONE', 'trading_symbol': 'ONE', 'quantity': 3, 'last_price': None},
+                {'instrument_token': 'NSE_EQ|TWO', 'trading_symbol': 'TWO', 'quantity': 2, 'last_price': 0},
+            ],
+            'positions': [],
+        }
+        response = self.client.get('/api/options/portfolio/broker/holdings-risk/')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['status'], 'NO_ELIGIBLE_EQUITY_HOLDINGS')
+        self.assertEqual(response.data['positions'], [])
+        self.assertEqual(len(response.data['skipped_positions']), 2)
+
+    @patch('ai_options.views.get_provider')
+    def test_yahoo_mode_is_not_used_as_broker_portfolio_fallback(self, get_provider_mock):
+        response = self.client.get('/api/options/portfolio/broker/holdings-risk/?provider=yahoo')
+        self.assertEqual(response.status_code, 400)
+        get_provider_mock.assert_not_called()
+
+    def test_requires_authentication(self):
+        self.client.force_authenticate(user=None)
+        response = self.client.get('/api/options/portfolio/broker/holdings-risk/')
+        self.assertEqual(response.status_code, 401)
