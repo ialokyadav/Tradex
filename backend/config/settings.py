@@ -24,7 +24,7 @@ if not DEBUG and not ALLOWED_HOSTS:
     raise RuntimeError('Set DJANGO_ALLOWED_HOSTS explicitly when DJANGO_DEBUG=false.')
 
 INSTALLED_APPS = [
-    'django.contrib.admin', 'django.contrib.auth', 'django.contrib.contenttypes',
+    'daphne', 'django.contrib.admin', 'django.contrib.auth', 'django.contrib.contenttypes',
     'django.contrib.sessions', 'django.contrib.messages', 'django.contrib.staticfiles',
     'corsheaders', 'rest_framework', 'rest_framework.authtoken', 'market', 'smc', 'ai_options',
 ]
@@ -84,6 +84,30 @@ else:
             'TIMEOUT': 60,
         }
     }
+
+# Real-time feed distribution must use Redis so the upstream worker and ASGI
+# server (separate processes) share channel groups. In-memory is for tests/local
+# non-streaming use only; the worker refuses to start without REDIS_URL.
+if REDIS_URL:
+    CHANNEL_LAYERS = {
+        'default': {
+            'BACKEND': 'channels_redis.core.RedisChannelLayer',
+            'CONFIG': {'hosts': [REDIS_URL]},
+        }
+    }
+else:
+    CHANNEL_LAYERS = {
+        'default': {'BACKEND': 'channels.layers.InMemoryChannelLayer'}
+    }
+
+TRADEX_STREAM_INSTRUMENT_KEYS = [
+    key.strip()
+    for key in os.getenv(
+        'TRADEX_STREAM_INSTRUMENT_KEYS',
+        'NSE_INDEX|Nifty 50,NSE_INDEX|Nifty Bank,NSE_INDEX|India VIX',
+    ).split(',')
+    if key.strip()
+]
 
 AUTH_PASSWORD_VALIDATORS = [
     {'NAME': 'django.contrib.auth.password_validation.UserAttributeSimilarityValidator'},
