@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Activity, ArrowUpRight, BrainCircuit, RefreshCw } from 'lucide-react';
-import { backtestSMC, deleteSavedSMCScan, getSavedSMCScans, getSMCAnalysis, getSMCMultiTimeframe, saveSMCScan, scanSMC } from './api';
+import { backtestSMC, createSMCReview, deleteSavedSMCScan, deleteSMCReview, getSavedSMCScans, getSMCAnalysis, getSMCMultiTimeframe, getSMCReviewJournal, saveSMCScan, scanSMC, updateSMCReview } from './api';
 import './smc.css';
 
 const INTERVALS = [
@@ -57,6 +57,16 @@ export default function SmartMoneyScanner({ provider, stocks = [], onOpenChart }
   const [loadingBacktest, setLoadingBacktest] = useState(false);
   const [error, setError] = useState('');
   const [analysisError, setAnalysisError] = useState('');
+  const [reviewRows, setReviewRows] = useState([]);
+  const [reviewSummary, setReviewSummary] = useState({});
+  const [reviewLoading, setReviewLoading] = useState(false);
+  const [reviewSaving, setReviewSaving] = useState(false);
+  const [reviewError, setReviewError] = useState('');
+  const [reviewThesis, setReviewThesis] = useState('');
+  const [reviewInvalidation, setReviewInvalidation] = useState('');
+  const [reviewTags, setReviewTags] = useState('');
+  const [reviewDrafts, setReviewDrafts] = useState({});
+
 
   const symbols = useMemo(() => stocks.map(item => item.symbol).filter(Boolean), [stocks]);
   const scanUniverse = useMemo(() => scanSymbolsInput.trim() ? scanSymbolsInput.split(',').map(item => item.trim().toUpperCase()).filter(Boolean) : symbols, [scanSymbolsInput, symbols]);
@@ -132,6 +142,92 @@ export default function SmartMoneyScanner({ provider, stocks = [], onOpenChart }
     } catch (err) { setError(err.message); }
   }
 
+  async function loadReviewJournal() {
+    const token = localStorage.getItem('tradex_token');
+    if (!token) {
+      setReviewRows([]);
+      setReviewSummary({});
+      setReviewError('Sign in to access your personal SMC review journal.');
+      return;
+    }
+    setReviewLoading(true);
+    setReviewError('');
+    try {
+      const data = await getSMCReviewJournal(token, { limit: 100 });
+      const rows = data.results || [];
+      setReviewRows(rows);
+      setReviewSummary(data.summary || {});
+      setReviewDrafts(Object.fromEntries(rows.map(item => [item.id, {
+        status: item.status,
+        outcome: item.outcome,
+        review_note: item.review_note || '',
+      }])));
+    } catch (err) {
+      setReviewError(err.message);
+    } finally {
+      setReviewLoading(false);
+    }
+  }
+
+  async function saveCurrentReview() {
+    const token = localStorage.getItem('tradex_token');
+    if (!token) { setReviewError('Sign in to save a personal SMC review.'); return; }
+    if (!analysis || !symbol) { setReviewError('Load a provider-backed symbol analysis first.'); return; }
+    setReviewSaving(true);
+    setReviewError('');
+    try {
+      await createSMCReview({
+        symbol,
+        provider,
+        interval,
+        thesis: reviewThesis,
+        invalidation_condition: reviewInvalidation,
+        tags: reviewTags.split(',').map(value => value.trim()).filter(Boolean),
+      }, token);
+      setReviewThesis('');
+      setReviewInvalidation('');
+      setReviewTags('');
+      await loadReviewJournal();
+    } catch (err) {
+      setReviewError(err.message);
+    } finally {
+      setReviewSaving(false);
+    }
+  }
+
+  async function saveReviewUpdate(id) {
+    const token = localStorage.getItem('tradex_token');
+    if (!token) { setReviewError('Sign in to update your personal SMC review.'); return; }
+    const draft = reviewDrafts[id];
+    if (!draft) return;
+    setReviewSaving(true);
+    setReviewError('');
+    try {
+      await updateSMCReview(id, {
+        status: draft.status,
+        outcome: draft.outcome,
+        review_note: draft.review_note,
+      }, token);
+      await loadReviewJournal();
+    } catch (err) {
+      setReviewError(err.message);
+    } finally {
+      setReviewSaving(false);
+    }
+  }
+
+  async function removeReview(id) {
+    const token = localStorage.getItem('tradex_token');
+    if (!token) { setReviewError('Sign in to delete your personal SMC review.'); return; }
+    setReviewError('');
+    try {
+      await deleteSMCReview(id, token);
+      await loadReviewJournal();
+    } catch (err) {
+      setReviewError(err.message);
+    }
+  }
+
   async function loadScan() {
     setLoadingScan(true);
     setError('');
@@ -193,6 +289,7 @@ export default function SmartMoneyScanner({ provider, stocks = [], onOpenChart }
 
   useEffect(() => { loadScan(); }, [provider, interval, symbols.join(',')]);
   useEffect(() => { loadSavedScans(); }, []);
+  useEffect(() => { loadReviewJournal(); }, []);
   useEffect(() => {
     if (pendingSavedRun) {
       setPendingSavedRun(false);
@@ -370,6 +467,58 @@ export default function SmartMoneyScanner({ provider, stocks = [], onOpenChart }
         {backtest?.settings && <p className="local-note">Applied assumptions: {backtest.settings.spread_bps_round_trip} bps spread round trip · {backtest.settings.slippage_bps_per_side} bps slippage per side · {money(backtest.settings.fee_per_unit_round_trip)} per unit fee · risk budget {money(backtest.settings.risk_budget)} · point value {backtest.settings.point_value} · quantity step {backtest.settings.quantity_step}.</p>}
         <p className="smart-money-disclaimer">{analysis.disclaimer} Costs are user-entered assumptions, not historical bid/ask or guaranteed fills. Entry remains an order-block midpoint, and the simulation excludes actual liquidity, queue position and partial execution. Historical results do not predict future performance.</p>
       </>}
+    </section>
+
+    <section className="panel smart-money-panel smc-review-panel">
+      <div className="panel-heading">
+        <div><h3>SMC signal review journal</h3><p>Capture the current provider-backed structure snapshot, thesis and invalidation level. Review outcomes later; no trades are placed.</p></div>
+        <button className="refresh-btn" onClick={loadReviewJournal} disabled={reviewLoading}>{reviewLoading ? 'Loading…' : 'Refresh journal'}</button>
+      </div>
+      <div className="smc-review-summary">
+        <Metric label="TOTAL REVIEWS" value={reviewSummary.total ?? 0}/>
+        <Metric label="OPEN" value={reviewSummary.open ?? 0}/>
+        <Metric label="REVIEWED" value={reviewSummary.reviewed ?? 0}/>
+        <Metric label="PENDING OUTCOME" value={reviewSummary.pending_outcome ?? 0}/>
+      </div>
+      <div className="smc-review-create">
+        <div><b>Save current analysis · {symbol || 'No symbol selected'}</b><small>{analysis ? provider.toUpperCase() + ' · ' + interval + ' · ' + (summary.bias || 'unknown').toUpperCase() + ' · score ' + (summary.setup_score ?? '—') : 'Load a symbol analysis before saving.'}</small></div>
+        <label>Trade thesis / context<textarea rows="3" maxLength="5000" value={reviewThesis} onChange={event=>setReviewThesis(event.target.value)} placeholder="Why does this setup matter? What confluence supports it?"/></label>
+        <label>Invalidation condition<textarea rows="2" maxLength="2000" value={reviewInvalidation} onChange={event=>setReviewInvalidation(event.target.value)} placeholder="What price action or structure would invalidate the idea?"/></label>
+        <label>Tags (comma-separated)<input value={reviewTags} onChange={event=>setReviewTags(event.target.value)} placeholder="BOS, demand, opening-range"/></label>
+        <button className="refresh-btn" onClick={saveCurrentReview} disabled={reviewSaving || !analysis}>{reviewSaving ? 'Saving…' : 'Save analysis to review journal'}</button>
+      </div>
+      {reviewError && <div className="data-notice sample"><span>REVIEW JOURNAL</span>{reviewError}</div>}
+      {reviewRows.length ? <div className="smc-review-list">
+        {reviewRows.map(item => {
+          const draft = reviewDrafts[item.id] || { status: item.status, outcome: item.outcome, review_note: item.review_note || '' };
+          const snapshot = item.event_snapshot || {};
+          return <article className="smc-review-card" key={item.id}>
+            <div className="smc-review-card-head">
+              <div><b>{item.symbol}</b><span>{item.provider.toUpperCase()} · {item.interval} · captured {new Date(item.captured_at).toLocaleString('en-IN')}</span></div>
+              <div className="smc-review-badges"><span className={'side-pill ' + (item.bias === 'bullish' ? 'bullish' : item.bias === 'bearish' ? 'bearish' : 'neutral')}>{item.bias}</span><span>Score {item.setup_score ?? '—'}/100</span></div>
+            </div>
+            <div className="smc-review-levels">
+              <span>Reference {money(item.reference_price)}</span><span>Support {money(item.support)}</span><span>Resistance {money(item.resistance)}</span>
+            </div>
+            {item.thesis && <p><b>Thesis:</b> {item.thesis}</p>}
+            {item.invalidation_condition && <p><b>Invalidation:</b> {item.invalidation_condition}</p>}
+            <div className="smc-review-events">
+              <span>OB {snapshot.order_blocks?.length || 0}</span>
+              <span>BOS/CHoCH {snapshot.structure_breaks?.length || 0}</span>
+              <span>FVG {snapshot.fair_value_gaps?.length || 0}</span>
+              <span>Sweeps {snapshot.liquidity_sweeps?.length || 0}</span>
+            </div>
+            {item.tags?.length > 0 && <div className="smc-review-tags">{item.tags.map(tag=><span key={tag}>{tag}</span>)}</div>}
+            <div className="smc-review-edit">
+              <label>Status<select className="select-dark" value={draft.status} onChange={event=>setReviewDrafts(current=>({...current,[item.id]:{...draft,status:event.target.value}}))}><option value="OPEN">Open</option><option value="REVIEWED">Reviewed</option><option value="ARCHIVED">Archived</option></select></label>
+              <label>Outcome<select className="select-dark" value={draft.outcome} onChange={event=>setReviewDrafts(current=>({...current,[item.id]:{...draft,outcome:event.target.value}}))}><option value="PENDING">Not reviewed</option><option value="WORKED">Worked as expected</option><option value="FAILED">Invalidated / failed</option><option value="UNCLEAR">Unclear</option><option value="NOT_TAKEN">Not traded</option></select></label>
+              <label className="smc-review-note">Review note<textarea rows="2" maxLength="5000" value={draft.review_note} onChange={event=>setReviewDrafts(current=>({...current,[item.id]:{...draft,review_note:event.target.value}}))} placeholder="What happened after the setup was captured?"/></label>
+              <div><button className="refresh-btn" onClick={()=>saveReviewUpdate(item.id)} disabled={reviewSaving}>{reviewSaving ? 'Saving…' : 'Save review'}</button><button className="control-btn" onClick={()=>removeReview(item.id)}>Delete</button></div>
+            </div>
+          </article>;
+        })}
+      </div> : <div className="empty-state">{reviewLoading ? 'Loading personal SMC reviews…' : 'No SMC reviews saved yet. Capture the selected symbol analysis to start a private review history.'}</div>}
+      <p className="local-note">The event snapshot is a point-in-time provider-derived analytical view. It does not prove institutional order ownership, actual execution, or realized trade performance. Screenshot evidence and post-trade chart annotations are not included in this journal yet.</p>
     </section>
   </div>;
 }
