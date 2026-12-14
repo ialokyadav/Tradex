@@ -1,5 +1,6 @@
 import math
 import os
+from datetime import datetime, timezone
 
 from .analytics import option_analytics
 from .ml import predict, shap_explanation
@@ -16,9 +17,10 @@ def _limit(name, default, minimum=0.0):
 
 
 def _contract_quality(leg):
-    """Fail closed unless the selected option has a valid two-sided quote and liquidity."""
+    """Fail closed unless quote age, Greeks, spread, displayed depth and OI are usable."""
     limits = {
         'max_spread_percent': _limit('TRADEX_OPTIONS_MAX_SPREAD_PERCENT', 5.0, 0.1),
+        'max_quote_age_seconds': _limit('TRADEX_OPTIONS_MAX_QUOTE_AGE_SECONDS', 60.0, 1.0),
         'minimum_open_interest': _limit('TRADEX_OPTIONS_MIN_OPEN_INTEREST', 1000, 0),
         'minimum_volume': _limit('TRADEX_OPTIONS_MIN_VOLUME', 100, 0),
         'minimum_bid_quantity': _limit('TRADEX_OPTIONS_MIN_BID_QUANTITY', 1, 0),
@@ -35,14 +37,45 @@ def _contract_quality(leg):
     bid, ask = number('bid'), number('ask')
     bid_qty, ask_qty = number('bid_qty'), number('ask_qty')
     volume, open_interest = number('volume'), number('oi')
+    iv, delta = number('iv'), number('delta')
+    gamma, theta, vega = number('gamma'), number('theta'), number('vega')
     reasons = []
 
     if bid is None or ask is None:
-        reasons.append('Two-sided bid and ask prices are not both available.')
+        reasons.append('Timestamped two-sided bid and ask prices are not both available.')
     elif bid <= 0 or ask <= 0:
         reasons.append('Bid and ask prices must both be positive.')
     elif ask < bid:
         reasons.append('The option quote is crossed (ask below bid).')
+
+    timestamp_text = leg.get('quote_timestamp')
+    quote_timestamp = None
+    if timestamp_text:
+        try:
+            quote_timestamp = datetime.fromisoformat(str(timestamp_text).replace('Z', '+00:00'))
+            if quote_timestamp.tzinfo is None:
+                quote_timestamp = quote_timestamp.replace(tzinfo=timezone.utc)
+            quote_timestamp = quote_timestamp.astimezone(timezone.utc)
+        except (TypeError, ValueError, OverflowError):
+            quote_timestamp = None
+
+    quote_age_seconds = None
+    quote_timestamp_status = 'UNVERIFIABLE'
+    if quote_timestamp is None:
+        reasons.append('A timestamped exchange quote snapshot is unavailable; untimestamped option-chain prices are not eligible.')
+    else:
+        quote_age_seconds = (datetime.now(timezone.utc) - quote_timestamp).total_seconds()
+        if quote_age_seconds < -5:
+            quote_timestamp_status = 'FUTURE_TIMESTAMP'
+            reasons.append('Quote timestamp is more than five seconds in the future; check server clock synchronization.')
+        elif quote_age_seconds > limits['max_quote_age_seconds']:
+            quote_timestamp_status = 'STALE'
+            reasons.append(
+                f'Quote snapshot is {quote_age_seconds:.1f}s old; the configured maximum is '
+                f'{limits["max_quote_age_seconds"]:.1f}s.'
+            )
+        else:
+            quote_timestamp_status = 'FRESH'
 
     spread_percent = None
     if bid is not None and ask is not None and bid > 0 and ask >= bid:
@@ -63,6 +96,17 @@ def _contract_quality(leg):
     if open_interest is None or open_interest < limits['minimum_open_interest']:
         reasons.append('Open interest is missing or below the configured minimum.')
 
+    if iv is None or iv <= 0 or iv > 1000:
+        reasons.append('Implied volatility is missing or outside the supported positive range.')
+    if delta is None or not -1.0 <= delta <= 1.0:
+        reasons.append('Delta is missing or outside the valid option sensitivity range [-1, 1].')
+    if gamma is None or gamma < 0:
+        reasons.append('Gamma is missing or negative.')
+    if theta is None:
+        reasons.append('Theta is unavailable.')
+    if vega is None or vega < 0:
+        reasons.append('Vega is missing or negative.')
+
     return {
         'eligible': not reasons,
         'bid': bid,
@@ -71,10 +115,17 @@ def _contract_quality(leg):
         'ask_quantity': ask_qty,
         'volume': volume,
         'open_interest': open_interest,
+        'iv': iv,
+        'delta': delta,
+        'gamma': gamma,
+        'theta': theta,
+        'vega': vega,
+        'quote_timestamp': quote_timestamp.isoformat() if quote_timestamp else None,
+        'quote_age_seconds': round(quote_age_seconds, 3) if quote_age_seconds is not None else None,
+        'quote_timestamp_status': quote_timestamp_status,
         'spread_percent': round(spread_percent, 4) if spread_percent is not None else None,
         'limits': limits,
         'rejection_reasons': reasons,
-        'quote_timestamp_status': 'NOT_SUPPLIED_BY_OPTION_CHAIN_ENDPOINT',
     }
 
 
@@ -171,7 +222,8 @@ def build_recommendation(candles, chain, provider_name='upstox', interval='15min
         f'PCR {analytics.get("pcr")} and max-pain strike {analytics.get("max_pain")} are context only, not standalone triggers.',
         f'Nearest ATM {side} selected at strike {strike}; entry uses the provider-returned ask, not LTP.',
         f'Bid/ask spread is {quality["spread_percent"]:.2f}% with displayed bid/ask depth {quality["bid_quantity"]:g}/{quality["ask_quantity"]:g}; volume {quality["volume"]:g}, OI {quality["open_interest"]:g}.',
-        'The option-chain endpoint does not document a per-contract quote timestamp. Freshness cannot be verified from this snapshot; confirm a current quote manually before any decision.',
+        f'Quote snapshot age is {quality["quote_age_seconds"]:.1f}s from Upstox V3 Full Market Quotes; configured maximum age is {quality["limits"]["max_quote_age_seconds"]:.1f}s.',
+        'All five option Greeks (IV, delta, gamma, theta and vega) must be present and valid; incomplete Greeks force NO TRADE.',
         'Stop is a mechanical 25% premium-risk level; targets are 1R, 2R and 3R, not model-predicted prices.',
     ]
     shap = shap_explanation(candles)
@@ -184,7 +236,7 @@ def build_recommendation(candles, chain, provider_name='upstox', interval='15min
     return {
         'signal': side,
         'status': 'RECOMMENDATION_ONLY',
-        'reason': 'Directional and contract-liquidity gates passed. Verify quote freshness, expiry, charges and risk manually.',
+        'reason': 'Directional, timestamp freshness, complete-Greeks and contract-liquidity gates passed. Verify expiry, charges and risk manually.',
         'option': {
             'type': side,
             'strike': strike,
@@ -198,6 +250,13 @@ def build_recommendation(candles, chain, provider_name='upstox', interval='15min
             'volume': quality['volume'],
             'oi': quality['open_interest'],
             'spread_percent': quality['spread_percent'],
+            'iv': quality['iv'],
+            'delta': quality['delta'],
+            'gamma': quality['gamma'],
+            'theta': quality['theta'],
+            'vega': quality['vega'],
+            'quote_timestamp': quality['quote_timestamp'],
+            'quote_age_seconds': quality['quote_age_seconds'],
             'quote_timestamp_status': quality['quote_timestamp_status'],
             'chain_retrieved_at': chain.get('retrieved_at'),
         },
