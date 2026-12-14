@@ -152,4 +152,4 @@ class MarketStructureAnalyticsTests(SimpleTestCase):
         self.assertTrue(any(item['type'] == 'BOS' for item in result['structure_breaks']))
         self.assertTrue(any(item['side'] == 'bullish' for item in result['order_blocks']))
         self.assertTrue(any('buy-side' in item['side'] for item in result['liquidity_sweeps']))
-        self.assertIn('do not identify', result['disclaimer'])
+        self.assertIn('cannot identify', result['disclaimer'])
