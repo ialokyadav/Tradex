@@ -90,6 +90,45 @@ class UpstoxMarketDataProvider:
             raise MarketDataError('Upstox did not return market data. Check your access token and API permissions.')
         return payload.get('data', {})
 
+    def margin_estimate(self, instruments):
+        """Fetch a hypothetical basket margin estimate from the official Upstox API.
+
+        This is a read-only calculator request; it never submits or modifies orders.
+        """
+        self._require_token()
+        try:
+            response = self.session.post(
+                f'{self.base_url}/v2/charges/margin',
+                json={'instruments': instruments},
+                headers={
+                    'Accept': 'application/json',
+                    'Content-Type': 'application/json',
+                    'Authorization': f'Bearer {self.access_token}',
+                },
+                timeout=self.timeout,
+            )
+            response.raise_for_status()
+            payload = response.json()
+        except requests.HTTPError as exc:
+            status_code = exc.response.status_code if exc.response is not None else None
+            if status_code == 401:
+                raise MarketDataError('Upstox rejected the access token for margin estimates.') from exc
+            if status_code == 403:
+                raise MarketDataError('Upstox denied the margin request. Check account/API permissions.') from exc
+            if status_code == 429:
+                raise MarketDataError('Upstox margin API rate limit reached. Wait before retrying.') from exc
+            raise MarketDataError(f'Upstox margin API request failed ({status_code or "unknown status"}).') from exc
+        except requests.Timeout as exc:
+            raise MarketDataError('Upstox margin API request timed out.') from exc
+        except requests.RequestException as exc:
+            raise MarketDataError('Upstox margin API network request failed.') from exc
+        except ValueError as exc:
+            raise MarketDataError('Upstox returned an invalid margin response.') from exc
+
+        if payload.get('status') != 'success' or not isinstance(payload.get('data'), dict):
+            raise MarketDataError('Upstox did not return a valid margin estimate.')
+        return payload['data']
+
     def _instruments(self):
         from django.core.cache import cache
 
