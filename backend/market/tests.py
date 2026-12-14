@@ -288,6 +288,7 @@ class MarketBreadthAndDiagnosticsTests(SimpleTestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.data['status'], 'CONNECTED')
         self.assertEqual(response.data['last_candle_at'], '2026-12-14T10:15:00+05:30')
+        self.assertGreaterEqual(response.data['request_latency_ms'], 0)
         self.assertFalse(response.data['capabilities']['order_execution'])
 
     @patch('market.views.get_provider')
