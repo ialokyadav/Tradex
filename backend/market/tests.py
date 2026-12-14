@@ -530,3 +530,102 @@ class NSECalendarTests(SimpleTestCase):
         self.assertEqual(unknown.data['status'], 'NOT_PUBLISHED_IN_THIS_DATASET')
         invalid = client.get('/api/market/calendar/?year=not-a-year')
         self.assertEqual(invalid.status_code, 400)
+
+
+from asgiref.sync import async_to_sync
+from channels.layers import get_channel_layer
+from channels.testing import WebsocketCommunicator
+from django.contrib.auth import get_user_model
+from django.test import TransactionTestCase, override_settings
+from rest_framework.authtoken.models import Token
+
+from config.asgi import application
+from .streaming import market_tick_group_name, subscription_message
+
+
+class MarketStreamingProtocolTests(SimpleTestCase):
+    def test_subscription_payload_is_binary_json_with_requested_mode(self):
+        import json
+        payload = json.loads(subscription_message(['NSE_INDEX|Nifty 50'], 'ltpc').decode('utf-8'))
+        self.assertEqual(payload['method'], 'sub')
+        self.assertEqual(payload['data']['mode'], 'ltpc')
+        self.assertEqual(payload['data']['instrumentKeys'], ['NSE_INDEX|Nifty 50'])
+        self.assertTrue(payload['guid'])
+
+    def test_subscription_payload_rejects_unknown_mode(self):
+        with self.assertRaises(ValueError):
+            subscription_message(['NSE_INDEX|Nifty 50'], 'unknown')
+
+    def test_group_names_are_stable_and_safe_for_channels(self):
+        first = market_tick_group_name('NSE_INDEX|Nifty 50')
+        second = market_tick_group_name('NSE_INDEX|Nifty 50')
+        self.assertEqual(first, second)
+        self.assertRegex(first, r'^tradex_market_tick_[a-f0-9]{32}$')
+
+
+@override_settings(TRADEX_STREAM_INSTRUMENT_KEYS=['NSE_INDEX|Nifty 50'])
+class MarketTickConsumerTests(TransactionTestCase):
+    reset_sequences = True
+
+    def setUp(self):
+        user = get_user_model().objects.create_user(username='stream-user', password='safe-password-123')
+        self.token = Token.objects.create(user=user)
+
+    def test_stream_requires_valid_token_before_subscribe(self):
+        async def scenario():
+            communicator = WebsocketCommunicator(application, '/ws/market/')
+            connected, _ = await communicator.connect()
+            self.assertTrue(connected)
+            greeting = await communicator.receive_json_from()
+            self.assertEqual(greeting['status'], 'AUTH_REQUIRED')
+            await communicator.send_json_to({'action': 'subscribe', 'instruments': ['NSE_INDEX|Nifty 50']})
+            error = await communicator.receive_json_from()
+            self.assertEqual(error['type'], 'error')
+            self.assertEqual(await communicator.wait(), 4401)
+
+        async_to_sync(scenario)()
+
+    def test_authenticated_client_can_subscribe_receive_tick_and_unsubscribe(self):
+        async def scenario():
+            communicator = WebsocketCommunicator(application, '/ws/market/')
+            connected, _ = await communicator.connect()
+            self.assertTrue(connected)
+            await communicator.receive_json_from()
+            await communicator.send_json_to({'action': 'authenticate', 'token': self.token.key})
+            auth = await communicator.receive_json_from()
+            self.assertEqual(auth['status'], 'AUTHENTICATED')
+
+            instrument = 'NSE_INDEX|Nifty 50'
+            await communicator.send_json_to({'action': 'subscribe', 'instruments': [instrument]})
+            subscribed = await communicator.receive_json_from()
+            self.assertEqual(subscribed['status'], 'OK')
+
+            await get_channel_layer().group_send(
+                market_tick_group_name(instrument),
+                {'type': 'market.tick', 'payload': {'type': 'tick', 'instrument_key': instrument, 'ltp': 25000}},
+            )
+            tick = await communicator.receive_json_from()
+            self.assertEqual(tick['instrument_key'], instrument)
+            self.assertEqual(tick['ltp'], 25000)
+
+            await communicator.send_json_to({'action': 'unsubscribe', 'instruments': [instrument]})
+            unsubscribed = await communicator.receive_json_from()
+            self.assertEqual(unsubscribed['action'], 'unsubscribe')
+            await communicator.disconnect()
+
+        async_to_sync(scenario)()
+
+    def test_client_cannot_subscribe_outside_server_allowlist(self):
+        async def scenario():
+            communicator = WebsocketCommunicator(application, '/ws/market/')
+            await communicator.connect()
+            await communicator.receive_json_from()
+            await communicator.send_json_to({'action': 'authenticate', 'token': self.token.key})
+            await communicator.receive_json_from()
+            await communicator.send_json_to({'action': 'subscribe', 'instruments': ['NSE_EQ|NOT-ALLOWED']})
+            result = await communicator.receive_json_from()
+            self.assertEqual(result['type'], 'error')
+            self.assertIn('not enabled', result['detail'])
+            await communicator.disconnect()
+
+        async_to_sync(scenario)()
