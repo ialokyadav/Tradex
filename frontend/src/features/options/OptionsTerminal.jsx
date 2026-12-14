@@ -70,12 +70,12 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
 
   const rows = chain?.chain || [];
   const selected = useMemo(() => rows.find(row => row.strike === chain?.atm_strike) || rows[0], [rows, chain]);
-  const active = provider === 'upstox' ? 'UPSTOX OPTION CHAIN' : 'YAHOO FINANCE · OPTIONS UNAVAILABLE';
+  const active = provider === 'upstox' ? 'UPSTOX BROKER SNAPSHOT' : 'YAHOO FINANCE · OPTIONS UNAVAILABLE';
 
   return <div className="options-terminal">
     <div className="options-hero">
       <div><span className="options-eyebrow">TRADEX / DERIVATIVES</span><h2>NIFTY Options Terminal</h2><p>Broker-sourced option chain, Greeks, payoff analysis and explainable AI recommendations.</p></div>
-      <div className="options-source"><i className={chain ? 'source-dot' : 'source-dot offline'}/><span>{active}</span><small>{chain ? `As of ${new Date(chain.as_of).toLocaleTimeString('en-IN')}` : provider === 'yahoo' ? 'Unavailable on Yahoo' : 'Waiting for provider'}</small></div>
+      <div className="options-source"><i className={chain ? 'source-dot' : 'source-dot offline'}/><span>{active}</span><small>{chain ? `As of ${new Date(chain.retrieved_at).toLocaleTimeString('en-IN')}` : provider === 'yahoo' ? 'Unavailable on Yahoo' : 'Waiting for provider'}</small></div>
     </div>
 
     <div className="options-tabs">
@@ -99,7 +99,7 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
           <div><small>MAX PAIN</small><b>{fmt(chain.analytics?.max_pain)}</b></div>
           <div><small>EXPIRY</small><b>{chain.expiry}</b></div>
         </div>
-        <div className="options-table-wrap"><table className="options-table"><thead><tr><th colSpan="6">CALL OPTIONS</th><th className="strike-col">STRIKE</th><th colSpan="6">PUT OPTIONS</th></tr><tr><th>LTP</th><th>BID</th><th>ASK</th><th>VOL</th><th>OI</th><th>IV</th><th className="strike-col">PRICE</th><th>IV</th><th>OI</th><th>VOL</th><th>BID</th><th>ASK</th><th>LTP</th></tr></thead><tbody>{rows.map(row => <tr key={row.strike} className={row.strike === chain.atm_strike ? 'atm' : ''}><td>{fmt(row.call.ltp)}</td><td>{fmt(row.call.bid)}</td><td>{fmt(row.call.ask)}</td><td>{fmt(row.call.volume)}</td><td>{fmt(row.call.oi)}</td><td>{fmt(row.call.iv)}</td><td className="strike-col">{fmt(row.strike)}</td><td>{fmt(row.put.iv)}</td><td>{fmt(row.put.oi)}</td><td>{fmt(row.put.volume)}</td><td>{fmt(row.put.bid)}</td><td>{fmt(row.put.ask)}</td><td>{fmt(row.put.ltp)}</td></tr>)}</tbody></table></div>
+        <div className="options-table-wrap"><table className="options-table"><thead><tr><th colSpan="10">CALL OPTIONS</th><th className="strike-col">STRIKE</th><th colSpan="10">PUT OPTIONS</th></tr><tr><th>LTP</th><th>BID</th><th>ASK</th><th>VOL</th><th>OI</th><th>IV</th><th>DELTA</th><th>GAMMA</th><th>THETA</th><th>VEGA</th><th className="strike-col">PRICE</th><th>VEGA</th><th>THETA</th><th>GAMMA</th><th>DELTA</th><th>IV</th><th>OI</th><th>VOL</th><th>BID</th><th>ASK</th><th>LTP</th></tr></thead><tbody>{rows.map(row => <tr key={row.strike} className={row.strike === chain.atm_strike ? 'atm' : ''}><td>{fmt(row.call.ltp)}</td><td>{fmt(row.call.bid)}</td><td>{fmt(row.call.ask)}</td><td>{fmt(row.call.volume)}</td><td>{fmt(row.call.oi)}</td><td>{fmt(row.call.iv)}</td><td>{fmt(row.call.delta)}</td><td>{fmt(row.call.gamma)}</td><td>{fmt(row.call.theta)}</td><td>{fmt(row.call.vega)}</td><td className="strike-col">{fmt(row.strike)}</td><td>{fmt(row.put.vega)}</td><td>{fmt(row.put.theta)}</td><td>{fmt(row.put.gamma)}</td><td>{fmt(row.put.delta)}</td><td>{fmt(row.put.iv)}</td><td>{fmt(row.put.oi)}</td><td>{fmt(row.put.volume)}</td><td>{fmt(row.put.bid)}</td><td>{fmt(row.put.ask)}</td><td>{fmt(row.put.ltp)}</td></tr>)}</tbody></table></div>
         <p className="options-footnote">Highest call OI: {fmt(chain.analytics?.highest_call_oi_strike)} · Highest put OI: {fmt(chain.analytics?.highest_put_oi_strike)}. Data is shown only when the selected provider returns it.</p>
       </>}
       {!chain && !loading && <div className="options-empty">No option-chain data is available from this provider. Yahoo Finance does not provide this supported NIFTY chain integration.</div>}
