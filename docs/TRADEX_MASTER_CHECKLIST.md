@@ -67,7 +67,7 @@ Legend:
 - [x] Add private owner-scoped SMC screenshot evidence: PNG/JPEG/WebP validation, 5 MB size and image-dimension limits, up to five attachments per review, authenticated download/delete and file cleanup on review deletion.
 - [x] Add authenticated inline screenshot previews using temporary browser object URLs (no public media URL or unauthenticated image path).
 - [~] Production object storage/private persistent `MEDIA_ROOT`, backups, retention policy and screenshot OCR/annotation assistance remain pending; follow-through is candle-close context, not fill-level execution or realized P&L.
-- [~] Live NIFTY CE/PE scanner API and Options Terminal workspace support momentum, high-activity, OI build-up and IV screens plus authenticated user-scoped saved scan configurations; additional strategy-specific scans, richer ranking controls and scanner E2E coverage remain.
+- [~] Live NIFTY CE/PE scanner API and Options Terminal workspace support momentum, high-activity, OI build-up, IV, near-ATM, high/low-IV, OI-unwinding and volume/OI-surge screens; authenticated saved configurations and configurable ranking weights/thresholds are implemented. Scanner browser E2E coverage remains pending.
 
 ## 5. NIFTY options terminal
 - [x] Upstox NIFTY option chain; Yahoo mode explicitly reports unsupported chain data.
@@ -158,7 +158,7 @@ Legend:
 - [x] Add API and evaluator tests for paper-signal capture, user scoping, abstention behavior, new-candle gating and outcome labels.
 - [x] Add SMC review-journal API tests for provider snapshot capture, user scoping, manual outcome updates, and bullish/bearish/neutral candle follow-through.
 - [x] Deterministic tests cover provider behavior, SMC analytics, options analytics/risk, journal/alerts, market internals calculations and Upstox retry policy.
-- [~] Backend/frontend CI and security workflows are being rerun after scanner, Yahoo resilience, structured logging and journal review changes; latest-head results must pass before merge.
+- [~] Backend/frontend CI and security workflows are being rerun after advanced scanner, Yahoo resilience, structured logging and journal review changes; latest-head results must pass before merge.
 - [ ] Add frontend component/integration tests and browser-based end-to-end workflows.
 - [ ] Add opt-in live Upstox smoke tests that never store credentials in CI.
 - [ ] Add load, timeout, retry, concurrency, reconnect and stale-data tests.
