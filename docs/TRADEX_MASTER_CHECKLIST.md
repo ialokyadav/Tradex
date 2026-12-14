@@ -66,11 +66,13 @@ Legend:
 - [x] Broker-returned Greeks where present and Black–Scholes–Merton Greek calculator.
 - [x] Bounded spot/volatility Greeks sensitivity surface.
 - [x] Strategy presets including long call/put, vertical spreads, straddle, strangle, iron condor and butterfly; preset legs use actual loaded chain prices in the UI.
+- [x] Expanded presets with short call/put, short straddle/strangle, put butterfly, iron butterfly and call/put ratio backspreads.
 - [x] Multi-leg payoff scenarios for up to eight option legs.
 - [x] User-rate-driven brokerage, exchange, STT, GST, SEBI and stamp-duty estimate; rates are not guessed.
 - [x] ATM IV, expected move, historical volatility and observed archived IV Rank/Percentile when the minimum history threshold is met.
 - [x] Strike-window selection and CSV export for displayed chain rows.
-- [~] Complete strategy catalogue still needs covered calls, protective puts, calendar/diagonal spreads and side-by-side strategy comparisons.
+- [x] Side-by-side expiry payoff/risk comparison API and UI for current strategy versus a selected preset, including unlimited-risk and breakeven reporting.
+- [~] Complete strategy catalogue still needs covered calls/protective puts (equity legs) and calendar/diagonal spreads (multi-expiry time-value repricing); those are intentionally excluded from the single-expiry option-only calculator.
 - [~] Official broker margin, liquidation and auto-updated statutory/broker charge schedules are not available in this branch.
 - [~] Live chain timestamp and actual Upstox entitlement behavior must be checked with the user's connected account.
 
