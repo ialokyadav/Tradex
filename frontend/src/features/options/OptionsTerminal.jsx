@@ -72,7 +72,6 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
   async function calculatePayoff() {
     setPayoff(null); setError('');
     try {
-      const strike = Number(leg.strike);
       const center = Number(scenario);
       const response = await fetch(`${API}/api/options/strategy/payoff/`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ legs: legs.map(item => ({ ...item, strike: Number(item.strike), premium: Number(item.premium), quantity: Number(item.quantity) })), expiry_spots: [center * .95, center * .975, center, center * 1.025, center * 1.05] }) });
       const data = await response.json();
