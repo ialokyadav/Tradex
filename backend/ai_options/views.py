@@ -1058,6 +1058,35 @@ def _option_journal_performance(trades):
     }
 
 
+def _option_journal_signal_attribution(trades):
+    linked = [trade for trade in trades if trade.paper_signal_id]
+    underlying_outcomes = {}
+    premium_statuses = {}
+    associated_net_pnl = {}
+    for trade in linked:
+        signal = trade.paper_signal
+        outcome = signal.outcome
+        premium_status = signal.premium_status
+        underlying_outcomes[outcome] = underlying_outcomes.get(outcome, 0) + 1
+        premium_statuses[premium_status] = premium_statuses.get(premium_status, 0) + 1
+        if trade.exit_premium is not None:
+            direction = 1 if trade.side == 'BUY' else -1
+            net = (trade.exit_premium - trade.entry_premium) * trade.quantity * direction - trade.charges
+            associated_net_pnl[outcome] = associated_net_pnl.get(outcome, Decimal('0')) + net
+    return {
+        'linked_trade_count': len(linked),
+        'underlying_signal_outcomes': underlying_outcomes,
+        'signal_premium_statuses': premium_statuses,
+        'closed_trade_net_pnl_by_signal_outcome': {
+            key: round(float(value), 2) for key, value in associated_net_pnl.items()
+        },
+        'method': (
+            'Associational grouping only. Paper-signal underlying outcomes and option premium marks are not proof '
+            'that a journal trade was filled because of the signal; closed P&L uses manual journal fills and charges.'
+        ),
+    }
+
+
 class OptionTradeJournalView(APIView):
     permission_classes = [IsAuthenticated]
 
@@ -1066,6 +1095,7 @@ class OptionTradeJournalView(APIView):
         return Response({
             'trades': [_serialize_option_trade(trade) for trade in trades],
             'performance': _option_journal_performance(trades),
+            'paper_signal_attribution': _option_journal_signal_attribution(trades),
             'disclaimer': 'Manual journal analytics, not broker-synced positions or verified fills. Enter actual quantities, fills and charges.',
         })
 
