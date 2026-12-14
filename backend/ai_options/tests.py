@@ -2265,3 +2265,39 @@ class OfficialMarginQuantityValidationTests(TestCase):
         }, format='json')
         self.assertEqual(response.status_code, 400)
         get_provider_mock.assert_not_called()
+
+
+class BrokerPortfolioSnapshotAPITests(TestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(username='broker-portfolio-user', password='test-password-123')
+        self.client = APIClient()
+        self.client.force_authenticate(user=self.user)
+
+    @patch('ai_options.views.get_provider')
+    def test_returns_read_only_upstox_positions_and_holdings(self, get_provider_mock):
+        provider = Mock()
+        provider.portfolio_snapshot.return_value = {
+            'source': 'upstox',
+            'positions': [{'instrument_token': 'NSE_FO|NIFTYCE', 'quantity': 50}],
+            'holdings': [{'instrument_token': 'NSE_EQ|SBIN', 'quantity': 10}],
+            'captured_at': '2026-12-15T10:00:00+00:00',
+            'disclaimer': 'Read-only broker snapshot.',
+        }
+        get_provider_mock.return_value = provider
+        response = self.client.get('/api/options/portfolio/broker/')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['source'], 'upstox')
+        self.assertEqual(len(response.data['positions']), 1)
+        self.assertEqual(len(response.data['holdings']), 1)
+        provider.portfolio_snapshot.assert_called_once()
+
+    @patch('ai_options.views.get_provider')
+    def test_yahoo_cannot_be_used_for_broker_portfolio(self, get_provider_mock):
+        response = self.client.get('/api/options/portfolio/broker/?provider=yahoo')
+        self.assertEqual(response.status_code, 400)
+        get_provider_mock.assert_not_called()
+
+    def test_broker_portfolio_requires_authentication(self):
+        self.client.force_authenticate(None)
+        response = self.client.get('/api/options/portfolio/broker/')
+        self.assertEqual(response.status_code, 401)
