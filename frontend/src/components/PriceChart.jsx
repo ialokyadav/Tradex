@@ -68,6 +68,12 @@ export default function PriceChart({ stock, provider }) {
       return { ema20: false, ema50: false, vwap: false, bollinger: false };
     }
   });
+  const [manualLevels, setManualLevels] = useState(() => {
+    try { return JSON.parse(localStorage.getItem('tradex_chart_levels_' + stock.symbol) || '[]'); }
+    catch { return []; }
+  });
+  const [drawingMode, setDrawingMode] = useState(false);
+  const [crosshair, setCrosshair] = useState(null);
   const API = import.meta.env.VITE_API_BASE || '';
 
   useEffect(() => {
@@ -125,6 +131,21 @@ export default function PriceChart({ stock, provider }) {
   useEffect(() => {
     try { localStorage.setItem('tradex_chart_indicators', JSON.stringify(indicators)); } catch { /* Browser storage may be disabled. */ }
   }, [indicators]);
+  
+  useEffect(() => {
+    try {
+      setManualLevels(JSON.parse(localStorage.getItem('tradex_chart_levels_' + stock.symbol) || '[]'));
+    } catch {
+      setManualLevels([]);
+    }
+    setCrosshair(null);
+    setDrawingMode(false);
+  }, [stock.symbol]);
+
+  useEffect(() => {
+    try { localStorage.setItem('tradex_chart_levels_' + stock.symbol, JSON.stringify(manualLevels)); }
+    catch { /* Browser storage may be disabled. */ }
+  }, [manualLevels, stock.symbol]);
 
   const indicatorButtons = [
     ['ema20', 'EMA 20'],
@@ -175,16 +196,53 @@ export default function PriceChart({ stock, provider }) {
   const priceLineY = y(last);
   const labels = Array.from({ length: 5 }, (_, index) => max - (max - min) * index / 4);
 
+  function updateCrosshair(event) {
+    const rect = event.currentTarget.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const localX = (event.clientX - rect.left) / rect.width * w;
+    const localY = (event.clientY - rect.top) / rect.height * h;
+    if (localX < left || localX > w - right || localY < top || localY > h - bottom) {
+      setCrosshair(null);
+      return;
+    }
+    const step = (w - left - right) / candles.length;
+    const index = Math.max(0, Math.min(candles.length - 1, Math.round((localX - left - 3) / step)));
+    const price = max - (localY - top) / (h - top - bottom) * (max - min);
+    setCrosshair({ x: localX, y: localY, index, price });
+  }
+
+  function addHorizontalLevel(event) {
+    if (!drawingMode) return;
+    const rect = event.currentTarget.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const localY = (event.clientY - rect.top) / rect.height * h;
+    if (localY < top || localY > h - bottom) return;
+    const price = max - (localY - top) / (h - top - bottom) * (max - min);
+    setManualLevels(current => [
+      ...current,
+      { id: Date.now(), price: Number(price.toFixed(2)) },
+    ].slice(-20));
+    setDrawingMode(false);
+  }
+
+  const crosshairCandle = crosshair ? candles[crosshair.index] : null;
+
+
   return <div className="chart-wrap">
     <div className="chart-toolbar">
       <div className="symbol-meta"><span className="symbol-mark">{stock.symbol.slice(0, 1)}</span><div><strong>{stock.symbol}</strong><small>{stock.name}</small></div></div>
       <div className="chart-tools">
         {['5m', '15m', '1H', '4H', '1D'].map(value => <button key={value} onClick={() => setRange(value)} className={'time-btn ' + (range === value ? 'active' : '')}>{value}</button>)}{indicatorButtons}
         <button className={'icon-tool ' + (showZones ? 'active' : '')} onClick={() => setShowZones(value => !value)} title="Toggle smart money overlays">OB</button>
+        <button className={'icon-tool ' + (drawingMode ? 'active' : '')} onClick={() => setDrawingMode(value => !value)} title="Click the chart to add a horizontal price level">+ Level</button>
+        <button className="icon-tool" onClick={() => setManualLevels([])} disabled={!manualLevels.length} title="Clear saved horizontal levels">Clear</button>
       </div>
     </div>
     <div className="chart-legend"><span><i className="dot green"/> Bullish candle</span><span><i className="dot red"/> Bearish candle</span><span><i className="legend-zone"/> Order block</span><span><i className="legend-fvg"/> FVG</span><span><i className="legend-break"/> BOS / CHoCH</span>{indicators.ema20 && <span>EMA 20</span>}{indicators.ema50 && <span>EMA 50</span>}{indicators.vwap && <span>Session VWAP</span>}{indicators.bollinger && <span>BB (20,2)</span>}</div>
-    <svg className="price-svg" viewBox={'0 0 ' + w + ' ' + h} role="img" aria-label={stock.symbol + ' candlestick chart'}>
+    {drawingMode && <div className="chart-foot"><span>DRAWING MODE · Click inside the price area to add a horizontal level.</span></div>}
+    {crosshairCandle && <div className="chart-foot"><span>{crosshairCandle.time || 'Selected candle'} · O {Number(crosshairCandle.open).toFixed(2)} H {Number(crosshairCandle.high).toFixed(2)} L {Number(crosshairCandle.low).toFixed(2)} C {Number(crosshairCandle.close).toFixed(2)} · Cursor ₹{crosshair.price.toFixed(2)}</span></div>}
+    <svg className="price-svg" viewBox={'0 0 ' + w + ' ' + h} role="img" aria-label={stock.symbol + ' candlestick chart'}
+      onMouseMove={updateCrosshair} onMouseLeave={() => setCrosshair(null)} onClick={addHorizontalLevel}>
       {labels.map((value, index) => <g key={index}><line x1={left} x2={w - right + 4} y1={y(value)} y2={y(value)} stroke="#243040" strokeDasharray="3 5"/><text x={w - right + 9} y={y(value) + 4} fill="#718096" fontSize="10" fontFamily="DM Mono">{value.toFixed(2)}</text></g>)}
       {showZones && <>
         <line x1={left} x2={w - right} y1={y(stock.high)} y2={y(stock.high)} stroke="#d8a44e" strokeDasharray="5 4" opacity=".7"/>
@@ -248,6 +306,15 @@ export default function PriceChart({ stock, provider }) {
       <rect x={w - right + 4} y={priceLineY - 10} width="53" height="20" rx="4" fill="#537ee7"/>
       <text x={w - right + 30} y={priceLineY + 4} textAnchor="middle" fill="white" fontSize="10" fontFamily="DM Mono">{last.toFixed(2)}</text>
       {['09:15', '10:00', '11:00', '12:00', '13:00', '14:00', '15:30'].map((time, index) => <text key={time} x={left + index * ((w - left - right) / 6)} y={h - 5} fill="#64748b" fontSize="10" fontFamily="DM Mono">{time}</text>)}
+      {manualLevels.map(level => <g key={level.id}>
+        <line x1={left} x2={w - right} y1={y(level.price)} y2={y(level.price)} stroke="#e5a85f" strokeWidth="1.2" strokeDasharray="5 4"/>
+        <text x={left + 8} y={y(level.price) - 5} fill="#e5a85f" fontSize="9">USER LEVEL {Number(level.price).toFixed(2)}</text>
+      </g>)}
+      {crosshair && <>
+        <line x1={crosshair.x} x2={crosshair.x} y1={top} y2={h - bottom} stroke="#d5deeb" strokeDasharray="3 4" opacity=".65"/>
+        <line x1={left} x2={w - right} y1={crosshair.y} y2={crosshair.y} stroke="#d5deeb" strokeDasharray="3 4" opacity=".65"/>
+        <circle cx={x(crosshair.index) + candleW / 2} cy={y(crosshairCandle.close)} r="3" fill="#d5deeb" stroke="#172033" strokeWidth="1"/>
+      </>}
     </svg>
     <div className="chart-foot"><span>{chartSource.toUpperCase()} OHLC DATA · {range} view · {structure?.summary?.trend || 'structure pending'}</span><span>Last close <b>₹{Number(last).toLocaleString('en-IN', { maximumFractionDigits: 2 })}</b></span></div>
   </div>;
