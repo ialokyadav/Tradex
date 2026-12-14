@@ -48,27 +48,70 @@ def backtest_symbol(symbol, provider_name=None, interval="15min", outputsize=300
     }
 
 
-def scan_market(provider_name=None, interval="15min", symbols=None, limit=40):
+def scan_market(provider_name=None, interval="15min", symbols=None, limit=40, filters=None, weights=None):
     provider = _provider(provider_name)
+    if interval not in ALLOWED_INTERVALS:
+        interval = "15min"
     if symbols:
         universe = [item.strip().upper() for item in symbols.split(",") if item.strip()]
     else:
         overview = provider.overview()
         universe = [item.get("symbol", "").upper() for item in overview.get("stocks", []) if item.get("symbol")]
     universe = list(dict.fromkeys(universe))[:min(max(int(limit), 1), 50)]
+
+    filters = filters or {}
+    bias_filter = str(filters.get("bias", "any")).lower()
+    if bias_filter not in {"any", "bullish", "bearish", "neutral"}:
+        raise ValueError("bias must be any, bullish, bearish or neutral.")
+    min_score = float(filters.get("min_score", 0))
+    min_relative_volume = filters.get("min_relative_volume")
+    min_relative_volume = float(min_relative_volume) if min_relative_volume not in (None, "") else None
+    require_fresh_ob = bool(filters.get("require_fresh_ob", False))
+    if not 0 <= min_score <= 100 or (min_relative_volume is not None and min_relative_volume < 0):
+        raise ValueError("min_score must be 0-100 and min_relative_volume cannot be negative.")
+
+    defaults = {"structure": 35, "momentum": 25, "volume": 20, "indicator_alignment": 20}
+    weights = weights or defaults
+    active_weights = {}
+    for key, fallback in defaults.items():
+        value = float(weights.get(key, fallback))
+        if value < 0:
+            raise ValueError("Scanner weights cannot be negative.")
+        active_weights[key] = value
+    total_weight = sum(active_weights.values())
+    if total_weight <= 0:
+        raise ValueError("At least one scanner score weight must be greater than zero.")
+
+    component_max = {"structure": 35, "momentum": 25, "volume": 20, "indicator_alignment": 20}
     results, errors = [], []
 
     def scan_one(symbol):
         analysis = analyze_symbol(symbol, provider.name, interval, 180)
         summary = analysis["summary"]
-        return {
-            "symbol": symbol, "provider": provider.name, "interval": analysis["interval"],
-            "bias": summary["bias"], "trend": summary["trend"],
-            "score": summary["setup_score"], "last_price": summary["last_price"],
-            "relative_volume": summary["relative_volume"],
-            "active_order_blocks": sum(1 for zone in analysis["order_blocks"] if zone["status"] == "fresh"),
+        components = summary.get("score_components", {})
+        weighted = sum(
+            (float(components.get(key, 0)) / component_max[key]) * active_weights[key]
+            for key in active_weights
+        ) / total_weight * 100
+        active_order_blocks = sum(
+            1 for zone in analysis["order_blocks"] if zone["status"] == "fresh"
+        )
+        relative_volume = summary.get("relative_volume")
+        item_bias = summary["bias"]
+        item = {
+            "symbol": symbol,
+            "provider": provider.name,
+            "interval": analysis["interval"],
+            "bias": item_bias,
+            "trend": summary["trend"],
+            "score": round(weighted, 2),
+            "default_score": summary["setup_score"],
+            "last_price": summary["last_price"],
+            "relative_volume": relative_volume,
+            "active_order_blocks": active_order_blocks,
             "latest_structure_event": analysis["structure_breaks"][-1] if analysis["structure_breaks"] else None,
         }
+        return item
 
     with ThreadPoolExecutor(max_workers=3) as executor:
         futures = {executor.submit(scan_one, symbol): symbol for symbol in universe}
@@ -78,8 +121,35 @@ def scan_market(provider_name=None, interval="15min", symbols=None, limit=40):
                 results.append(future.result())
             except (MarketDataError, ValueError, TypeError, KeyError) as exc:
                 errors.append({"symbol": symbol, "detail": str(exc)})
+
+    if bias_filter != "any":
+        results = [item for item in results if item["bias"] == bias_filter]
+    results = [item for item in results if item["score"] >= min_score]
+    if min_relative_volume is not None:
+        results = [
+            item for item in results
+            if item["relative_volume"] is not None and item["relative_volume"] >= min_relative_volume
+        ]
+    if require_fresh_ob:
+        results = [item for item in results if item["active_order_blocks"] > 0]
+
     results.sort(key=lambda item: item["score"], reverse=True)
-    return {"provider": provider.name, "interval": interval, "count": len(results), "results": results, "errors": errors, "disclaimer": "Scanner ranks rule-based confluence only; it does not provide guaranteed trade signals."}
+    return {
+        "provider": provider.name,
+        "interval": interval,
+        "count": len(results),
+        "results": results,
+        "errors": errors,
+        "filters": {
+            "bias": bias_filter,
+            "min_score": min_score,
+            "min_relative_volume": min_relative_volume,
+            "require_fresh_ob": require_fresh_ob,
+        },
+        "weights": active_weights,
+        "universe_count": len(universe),
+        "disclaimer": "Scanner ranks rule-based confluence only; custom weights change ranking, not the underlying evidence or probability of profit.",
+    }
 
 
 def analyze_multi_timeframe(symbol, provider_name=None, intervals=None, outputsize=180):
