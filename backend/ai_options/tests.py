@@ -1444,7 +1444,7 @@ class PremiumModelExplainabilityTests(SimpleTestCase):
 
     def test_shap_formatter_handles_single_output_three_dimensional_shape(self):
         contributions = [0.001 * (index + 1) for index in range(len(PREMIUM_FEATURES))]
-        result = format_premium_shap_values([[contributions]], [0.01])
+        result = format_premium_shap_values([[[value] for value in contributions]], [0.01])
         self.assertTrue(result['available'])
         self.assertEqual(result['base_value'], 0.01)
         self.assertEqual(result['feature_attributions'][0]['feature'], PREMIUM_FEATURES[-1])
