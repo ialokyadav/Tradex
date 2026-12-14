@@ -2211,7 +2211,7 @@ class OfficialOptionsMarginEstimateAPITests(TestCase):
         self.assertEqual(response.data['margin']['required_margin'], 25000)
         self.assertEqual(response.data['instrument_count'], 1)
         provider.margin_estimate.assert_called_once()
-        self.assertIn('never', response.data['disclaimer'].lower()) if 'never' in response.data['disclaimer'].lower() else self.assertIn('Read-only', response.data['disclaimer'])
+        self.assertIn('Read-only estimate', response.data['disclaimer'])
 
     @patch('ai_options.views.get_option_contracts')
     @patch('ai_options.views.get_provider')
