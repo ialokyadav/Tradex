@@ -1,5 +1,6 @@
 from datetime import date, timedelta
 import math
+import re
 from decimal import Decimal, InvalidOperation
 
 from django.shortcuts import get_object_or_404
@@ -27,6 +28,7 @@ from .premium_ml import forecast_chain_premiums, train_premium_forecaster
 from .risk import calculate_position_risk
 from .signals import build_recommendation
 from .paper import evaluate_paper_signal
+from .portfolio import build_correlation_matrix, daily_returns
 
 
 class OptionsChainView(APIView):
@@ -999,6 +1001,94 @@ class OptionTradeDeleteView(APIView):
         trade = get_object_or_404(OptionTrade, user=request.user, id=trade_id)
         trade.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class PortfolioCorrelationView(APIView):
+    """Measure historical diversification context from provider-returned daily candles."""
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        raw_symbols = request.data.get('symbols')
+        provider_name = str(request.data.get('provider', 'upstox')).lower()
+        try:
+            outputsize = int(request.data.get('outputsize', 120))
+        except (TypeError, ValueError):
+            return Response({'detail': 'outputsize must be a whole number.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        if not isinstance(raw_symbols, list) or not 2 <= len(raw_symbols) <= 12:
+            return Response({'detail': 'Provide between two and twelve symbols for correlation analysis.'}, status=status.HTTP_400_BAD_REQUEST)
+        if provider_name not in ('upstox', 'yahoo'):
+            return Response({'detail': 'Choose Upstox or Yahoo Finance.'}, status=status.HTTP_400_BAD_REQUEST)
+        if not 21 <= outputsize <= 500:
+            return Response({'detail': 'outputsize must be between 21 and 500 daily candles.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        symbols = []
+        for value in raw_symbols:
+            symbol = str(value or '').strip().upper()
+            if not symbol or not re.fullmatch(r'[A-Z0-9&._ -]{1,32}', symbol):
+                return Response({'detail': f'Invalid market symbol: {value!r}.'}, status=status.HTTP_400_BAD_REQUEST)
+            symbol = ' '.join(symbol.split())
+            if symbol not in symbols:
+                symbols.append(symbol)
+        if len(symbols) < 2:
+            return Response({'detail': 'Provide at least two distinct symbols.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            provider = get_provider(provider_name)
+        except (MarketDataError, ValueError) as exc:
+            return Response({'status': 'DATA_UNAVAILABLE', 'detail': str(exc)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+
+        return_series = {}
+        coverage = []
+        for symbol in symbols:
+            try:
+                candles = provider.candles(symbol, interval='1day', outputsize=outputsize)
+                series = daily_returns(candles)
+                return_series[symbol] = series
+                coverage.append({
+                    'symbol': symbol,
+                    'status': 'AVAILABLE' if series else 'NO_RETURN_DATA',
+                    'candles_returned': len(candles),
+                    'daily_returns': len(series),
+                    'first_return_date': min(series) if series else None,
+                    'last_return_date': max(series) if series else None,
+                })
+            except (MarketDataError, ValueError, TypeError) as exc:
+                return_series[symbol] = {}
+                coverage.append({
+                    'symbol': symbol,
+                    'status': 'UNAVAILABLE',
+                    'candles_returned': 0,
+                    'daily_returns': 0,
+                    'first_return_date': None,
+                    'last_return_date': None,
+                    'detail': str(exc),
+                })
+
+        available_symbols = [symbol for symbol in symbols if return_series[symbol]]
+        if not available_symbols:
+            return Response({
+                'status': 'DATA_UNAVAILABLE',
+                'provider': provider_name,
+                'coverage': coverage,
+                'detail': 'The selected provider returned no daily return series for the requested symbols.',
+            }, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+
+        matrix_result = build_correlation_matrix(return_series, min_observations=20)
+        insufficient_pairs = sum(1 for pair in matrix_result['pairs'] if pair['correlation'] is None)
+        return Response({
+            'status': 'PARTIAL' if any(item['status'] != 'AVAILABLE' for item in coverage) or insufficient_pairs else 'AVAILABLE',
+            'provider': provider_name,
+            'interval': '1day',
+            'coverage': coverage,
+            **matrix_result,
+            'insufficient_pairs': insufficient_pairs,
+            'scope_note': (
+                'Correlation is historical diversification context, not a forecast or a guarantee that assets will remain correlated. '
+                'Only provider-returned daily closes are used; pairs need at least 20 aligned daily returns. '
+                'This endpoint does not read broker holdings or infer portfolio weights.'
+            ),
+        })
 
 
 class PortfolioGreeksView(APIView):
