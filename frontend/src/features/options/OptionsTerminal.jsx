@@ -42,6 +42,7 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
   const [portfolioResult, setPortfolioResult] = useState(null);
   const [portfolioStress, setPortfolioStress] = useState(null);
   const [correlationSymbols, setCorrelationSymbols] = useState('NIFTY 50, RELIANCE, TCS, HDFCBANK, ICICIBANK');
+  const [correlationWeights, setCorrelationWeights] = useState('40, 25, 15, 10, 10');
   const [portfolioCorrelation, setPortfolioCorrelation] = useState(null);
   const [correlationLoading, setCorrelationLoading] = useState(false);
   const [alertResults, setAlertResults] = useState([]);
@@ -216,12 +217,22 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
       setError('Enter between two and twelve comma-separated symbols.');
       return;
     }
+    const weightValues = correlationWeights.split(',').map(value => value.trim()).filter(Boolean);
+    if (weightValues.length !== symbols.length || weightValues.some(value => !Number.isFinite(Number(value)))) {
+      setError('Enter one finite signed weight percentage for each symbol, in the same order.');
+      return;
+    }
+    const weights = Object.fromEntries(symbols.map((symbol, index) => [symbol, Number(weightValues[index])]));
+    if (Object.values(weights).every(value => value === 0)) {
+      setError('At least one portfolio weight must be non-zero.');
+      return;
+    }
     setCorrelationLoading(true); setPortfolioCorrelation(null); setError('');
     try {
       const response = await fetch(API + '/api/options/portfolio/correlation/', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: 'Token ' + token },
-        body: JSON.stringify({ provider, symbols, outputsize: 120 }),
+        body: JSON.stringify({ provider, symbols, weights, outputsize: 120 }),
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.detail || 'Portfolio correlation is unavailable.');
@@ -795,9 +806,12 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
         <label className="correlation-symbols-field">Symbols (comma-separated, max 12)
           <input value={correlationSymbols} onChange={e=>setCorrelationSymbols(e.target.value)} placeholder="NIFTY 50, RELIANCE, TCS, HDFCBANK"/>
         </label>
+        <label className="correlation-symbols-field">Signed portfolio weights (%) in the same order
+          <input value={correlationWeights} onChange={e=>setCorrelationWeights(e.target.value)} placeholder="40, 30, 20, 10"/>
+        </label>
         <button onClick={calculatePortfolioCorrelation} disabled={correlationLoading}>{correlationLoading ? 'Calculating…' : 'Calculate correlation matrix'}</button>
       </div>
-      <div className="options-empty">Uses up to 120 daily candles from {provider === 'upstox' ? 'Upstox' : 'Yahoo Finance'}. A pair needs at least 20 aligned daily returns. Symbols that the selected provider cannot resolve are marked unavailable; no missing data is filled. Correlation is historical context, not a forecast or a guarantee of diversification.</div>
+      <div className="options-empty">Uses up to 120 daily candles from {provider === 'upstox' ? 'Upstox' : 'Yahoo Finance'}. A pair needs at least 20 aligned daily returns. Weighted risk needs 20 dates shared by every symbol. Signed weights are normalized by gross exposure; symbols that the provider cannot resolve are not filled. Correlation is historical context, not a forecast or a guarantee of diversification.</div>
       {portfolioCorrelation && <>
         <div className="options-kpis">
           <div><small>PROVIDER</small><b>{portfolioCorrelation.provider?.toUpperCase()}</b></div>
@@ -823,6 +837,26 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
             <tbody>{portfolioCorrelation.coverage.map(item=><tr key={item.symbol}><td>{item.symbol}</td><td>{item.status}</td><td>{item.candles_returned}</td><td>{item.daily_returns}</td><td>{item.first_return_date || '—'} → {item.last_return_date || '—'}</td></tr>)}</tbody>
           </table>
         </div>
+        {portfolioCorrelation.weighted_portfolio && <section className="panel institution-panel">
+          <div className="panel-heading"><div><h3>Weighted portfolio risk</h3><p>Historical realized return series using the supplied signed weights, normalized by gross exposure</p></div><b>{portfolioCorrelation.weighted_portfolio.status}</b></div>
+          {portfolioCorrelation.weighted_portfolio.status === 'AVAILABLE' ? <>
+            <div className="options-kpis">
+              <div><small>ANNUALIZED VOLATILITY</small><b>{fmt(portfolioCorrelation.weighted_portfolio.annualized_volatility_percent)}%</b></div>
+              <div><small>ANNUALIZED MEAN RETURN</small><b>{fmt(portfolioCorrelation.weighted_portfolio.annualized_mean_return_percent)}%</b></div>
+              <div><small>CONCENTRATION HHI</small><b>{fmt(portfolioCorrelation.weighted_portfolio.concentration_hhi, 4)}</b></div>
+              <div><small>EFFECTIVE POSITIONS</small><b>{fmt(portfolioCorrelation.weighted_portfolio.effective_number_of_positions)}</b></div>
+              <div><small>WORST DAILY RETURN</small><b className="negative">{fmt(portfolioCorrelation.weighted_portfolio.worst_daily_return_percent)}%</b></div>
+              <div><small>BEST DAILY RETURN</small><b className="positive">{fmt(portfolioCorrelation.weighted_portfolio.best_daily_return_percent)}%</b></div>
+              <div><small>COMPLETE OBSERVATIONS</small><b>{portfolioCorrelation.weighted_portfolio.observations}</b></div>
+            </div>
+            <div className="options-table-wrap"><table className="options-table"><thead><tr><th>SYMBOL</th><th>INPUT WEIGHT</th><th>GROSS-NORMALIZED WEIGHT</th><th>STANDALONE ANNUAL VOL</th><th>PORTFOLIO VARIANCE CONTRIBUTION</th></tr></thead><tbody>
+              {portfolioCorrelation.weighted_portfolio.risk_contributions.map(item=><tr key={item.symbol}>
+                <td>{item.symbol}</td><td>{fmt(item.input_weight_percent)}%</td><td>{fmt(item.gross_normalized_weight_percent)}%</td><td>{fmt(item.standalone_annualized_volatility_percent)}%</td><td>{item.variance_contribution_percent == null ? '—' : fmt(item.variance_contribution_percent)+'%'}</td>
+              </tr>)}
+            </tbody></table></div>
+            <p className="options-footnote">{portfolioCorrelation.weighted_portfolio.method} {portfolioCorrelation.weighted_portfolio.scope_note}</p>
+          </> : <div className="options-empty">{portfolioCorrelation.weighted_portfolio.detail || 'Not enough shared daily history to compute weighted portfolio risk.'} Shared dates: {portfolioCorrelation.weighted_portfolio.observations}.</div>}
+        </section>}
         <p className="options-footnote">{portfolioCorrelation.method} {portfolioCorrelation.scope_note}</p>
       </>}
     </>}
