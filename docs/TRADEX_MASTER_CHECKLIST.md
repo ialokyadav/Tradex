@@ -89,12 +89,13 @@ Legend:
 - [x] Premium forecast endpoint and Options Terminal controls; it abstains until enough real Upstox archive history and an artifact exist.
 - [~] Premium forecast horizon is the next retained snapshot for the same instrument key, not a fixed-time or expiry-price forecast. It is not a probability or trade instruction.
 - [~] Model metadata includes provider, expiry filter, feature list, training time, sample span and holdout metrics; full artifact version registry and drift dashboard remain.
-- [ ] Add separate volatility forecasting, confidence intervals, calibration, regime detection and model-drift monitoring.
+- [x] Add optional local SHAP feature attribution to the top ten options-premium forecasts; missing SHAP or explanation errors do not block forecasts.
+- [~] Separate volatility forecasting, confidence intervals, calibration, regime detection and model-drift monitoring remain pending.
 - [x] User-scoped paper-signal ledger stores CE/PE recommendation snapshots and tracks subsequent NIFTY underlying direction over a configurable candle horizon.
 - [~] Paper outcomes currently measure underlying-direction agreement only; option-premium realized performance and prediction attribution to journal fills are not claimed.
 - [x] Recommendation now requires two-sided positive/non-crossed quotes, configurable spread ceiling, displayed depth, traded volume and OI; it abstains when any required market-quality field is missing or below threshold.
 - [x] Surface the selected contract's spread/depth/volume/OI and explicitly report that the option-chain endpoint does not supply a per-contract quote timestamp; chain fetch time is not treated as quote freshness.
-- [~] Thresholds are configurable defaults, not exchange-mandated liquidity rules; stronger time-based stale-quote gates need a timestamped quote source. Model explainability for the premium regressor remains pending.
+- [~] Thresholds are configurable defaults, not exchange-mandated liquidity rules; stronger time-based stale-quote gates need a timestamped quote source. SHAP is attribution, not causal proof or probability.
 - [ ] Do not enable automatic order placement; AI remains recommendation-only.
 
 ## 7. Risk management and trade planning
@@ -143,7 +144,7 @@ Legend:
 - [x] Add portfolio-correlation tests for return calculation, pairwise timestamp alignment, minimum observation count, unavailable symbols and authentication.
 - [x] Add API and evaluator tests for paper-signal capture, user scoping, abstention behavior, new-candle gating and outcome labels.
 - [x] Deterministic tests cover provider behavior, SMC analytics, options analytics/risk, journal/alerts, market internals calculations and Upstox retry policy.
-- [~] CI must be green on the latest commit; the latest liquidity-gate tests and frontend UI build are awaiting the active run before merge.
+- [~] CI must be green on the latest commit; the latest premium-SHAP and terminal UI changes are awaiting the active run before merge.
 - [ ] Add frontend component/integration tests and browser-based end-to-end workflows.
 - [ ] Add opt-in live Upstox smoke tests that never store credentials in CI.
 - [ ] Add load, timeout, retry, concurrency, reconnect and stale-data tests.
