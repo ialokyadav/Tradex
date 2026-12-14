@@ -176,6 +176,8 @@ class AlertOperationsTests(TestCase):
         self.client.force_authenticate(user=self.user)
 
     def test_triggered_alert_is_retained_in_user_event_history(self):
+        self.user.email = 'alerts@example.com'
+        self.user.save(update_fields=['email'])
         SmartAlert.objects.create(
             user=self.user,
             symbol='NIFTY',
@@ -183,6 +185,7 @@ class AlertOperationsTests(TestCase):
             operator='ABOVE',
             threshold='25000',
             provider='upstox',
+            email_on_trigger=True,
         )
         provider = Mock()
         provider.name = 'upstox'
@@ -195,6 +198,8 @@ class AlertOperationsTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertTrue(response.data['results'][0]['triggered'])
         self.assertEqual(SmartAlertEvent.objects.filter(user=self.user).count(), 1)
+        queued_event = SmartAlertEvent.objects.get(user=self.user)
+        self.assertEqual(queued_event.email_status, 'PENDING')
         events = self.client.get('/api/options/alerts/events/')
         self.assertEqual(events.status_code, 200)
         self.assertEqual(events.data[0]['symbol'], 'NIFTY')
