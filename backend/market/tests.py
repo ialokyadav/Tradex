@@ -200,6 +200,12 @@ class ProviderSelectionTests(SimpleTestCase):
         with self.assertRaisesMessage(MarketDataError, 'Choose upstox or yahoo'):
             get_provider('demo')
 
+    def test_demo_provider_is_rejected_by_market_overview_endpoint(self):
+        response = APIClient().get('/api/market/overview/?provider=demo')
+
+        self.assertEqual(response.status_code, 503)
+        self.assertIn('Choose upstox or yahoo', response.data['detail'])
+
     def test_yahoo_provider_has_no_order_book_endpoint(self):
         provider = get_provider('yahoo')
         self.assertFalse(hasattr(provider, 'order_flow'))
