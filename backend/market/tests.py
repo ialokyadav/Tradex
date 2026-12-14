@@ -450,3 +450,37 @@ class MarketInternalsAPITests(SimpleTestCase):
             response = APIClient().get('/api/market/market-internals/?provider=yahoo&symbols=UNKNOWN')
         self.assertEqual(response.status_code, 400)
         self.assertEqual(response.data['unsupported_symbols'], ['UNKNOWN'])
+
+
+class UpstoxRetryPolicyTests(SimpleTestCase):
+    def test_session_retries_only_gets_and_has_a_bounded_attempt_budget(self):
+        provider = UpstoxMarketDataProvider()
+        retry = provider.session.get_adapter('https://').max_retries
+        self.assertEqual(retry.total, 2)
+        self.assertEqual(retry.backoff_factor, 0.35)
+        self.assertIn(429, retry.status_forcelist)
+        self.assertEqual(retry.allowed_methods, frozenset({'GET'}))
+
+    def test_unauthorized_response_has_a_safe_actionable_error(self):
+        import requests
+
+        provider = UpstoxMarketDataProvider()
+        provider.access_token = 'not-logged'
+        response = requests.Response()
+        response.status_code = 401
+        response.url = 'https://api.upstox.com/test'
+        with patch.object(provider.session, 'get', return_value=response):
+            with self.assertRaisesMessage(MarketDataError, 'rejected the access token'):
+                provider._request('https://api.upstox.com/test')
+
+    def test_rate_limit_response_explains_retry_exhaustion(self):
+        import requests
+
+        provider = UpstoxMarketDataProvider()
+        provider.access_token = 'not-logged'
+        response = requests.Response()
+        response.status_code = 429
+        response.url = 'https://api.upstox.com/test'
+        with patch.object(provider.session, 'get', return_value=response):
+            with self.assertRaisesMessage(MarketDataError, 'rate limit reached after bounded retries'):
+                provider._request('https://api.upstox.com/test')
