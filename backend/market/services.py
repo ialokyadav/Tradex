@@ -129,6 +129,24 @@ class UpstoxMarketDataProvider:
             raise MarketDataError('Upstox did not return a valid margin estimate.')
         return payload['data']
 
+    def portfolio_snapshot(self):
+        """Read current Upstox positions and long-term holdings; never changes broker state."""
+        self._require_token()
+        positions = self._request(f'{self.base_url}/v2/portfolio/short-term-positions')
+        holdings = self._request(f'{self.base_url}/v2/portfolio/long-term-holdings')
+        if not isinstance(positions, list) or not isinstance(holdings, list):
+            raise MarketDataError('Upstox returned an invalid portfolio snapshot.')
+        return {
+            'source': self.name,
+            'positions': positions,
+            'holdings': holdings,
+            'captured_at': datetime.now(timezone.utc).isoformat(),
+            'disclaimer': (
+                'Read-only broker snapshot. Positions and holdings are not orders; values may update asynchronously. '
+                'This endpoint does not place, modify or close any trade.'
+            ),
+        }
+
     def _instruments(self):
         from django.core.cache import cache
 
