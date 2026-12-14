@@ -59,6 +59,7 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
   const [alertResults, setAlertResults] = useState([]);
   const [paperSignals, setPaperSignals] = useState([]);
   const [paperStats, setPaperStats] = useState({});
+  const [paperPremiumStats, setPaperPremiumStats] = useState({});
   const [paperHorizon, setPaperHorizon] = useState('8');
   const [paperSaving, setPaperSaving] = useState(false);
   const [paperEvaluating, setPaperEvaluating] = useState(false);
@@ -450,6 +451,7 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
       if (!response.ok) throw new Error(data.detail || 'Unable to load paper signals.');
       setPaperSignals(data.results || []);
       setPaperStats(data.outcome_counts || {});
+      setPaperPremiumStats(data.premium_counts || {});
     } catch (err) { setError(err.message); }
   }
 
@@ -954,15 +956,23 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
 
     {tab === 'paper' && <>
       <div className="options-panel-heading"><div><h3>Paper Signal Tracker</h3><p>Track CE/PE recommendations against subsequent NIFTY spot movement. No orders are placed.</p></div><div><button onClick={loadPaperSignals}>Refresh</button><button onClick={evaluatePaperSignals} disabled={paperEvaluating}>{paperEvaluating ? 'Evaluating…' : 'Evaluate pending signals'}</button></div></div>
+      <div className="options-panel-heading"><h4>Underlying direction</h4></div>
       <div className="options-kpis">
         <div><small>PENDING</small><b>{paperStats.PENDING ?? 0}</b></div>
         <div><small>DIRECTION CORRECT</small><b>{paperStats.CORRECT ?? 0}</b></div>
         <div><small>DIRECTION INCORRECT</small><b>{paperStats.INCORRECT ?? 0}</b></div>
         <div><small>FLAT</small><b>{paperStats.FLAT ?? 0}</b></div>
       </div>
-      <div className="options-empty">Outcomes are based on the NIFTY underlying return after the configured number of new candles. They are not option-premium returns, trade fills, realized P&amp;L or proof of profitability. Configure the evaluate_paper_signals Django command in cron for scheduled observations while the browser is closed.</div>
+      <div className="options-panel-heading"><h4>Option premium mark change</h4></div>
+      <div className="options-kpis">
+        <div><small>PREMIUM PENDING</small><b>{paperPremiumStats.PENDING ?? 0}</b></div>
+        <div><small>PREMIUM POSITIVE</small><b>{paperPremiumStats.POSITIVE ?? 0}</b></div>
+        <div><small>PREMIUM NEGATIVE</small><b>{paperPremiumStats.NEGATIVE ?? 0}</b></div>
+        <div><small>PREMIUM FLAT / UNAVAILABLE</small><b>{(paperPremiumStats.FLAT ?? 0) + (paperPremiumStats.UNAVAILABLE ?? 0)}</b></div>
+      </div>
+      <div className="options-empty">Underlying direction is scored after the configured number of new NIFTY candles. Premium change compares the saved entry ask with later distinct, fresh Upstox exchange bid snapshots for the exact same contract. It is an indicative mark-to-market percentage only—not a fill, net P&amp;L, or realized trade return. Configure evaluate_paper_signals in cron for scheduled observations while the browser is closed.</div>
       {paperEvaluationResults.length > 0 && <div className="options-empty">{paperEvaluationResults.filter(item=>item.updated).length} signal(s) updated · {paperEvaluationResults.filter(item=>item.status==='UNAVAILABLE').length} unavailable.</div>}
-      {paperSignals.length ? <div className="options-table-wrap"><table className="options-table"><thead><tr><th>CREATED</th><th>SIGNAL</th><th>CONTRACT</th><th>ENTRY PREMIUM</th><th>REFERENCE SPOT</th><th>LATEST SPOT</th><th>SPOT CHANGE</th><th>HORIZON</th><th>OUTCOME</th></tr></thead><tbody>{paperSignals.map(item=><tr key={item.id}><td>{new Date(item.created_at).toLocaleString('en-IN')}</td><td className={item.signal==='CE'?'positive':'negative'}>{item.signal}</td><td>{item.strike == null ? '—' : fmt(item.strike)+' '+item.signal}<small>{item.expiry}</small></td><td>{item.entry_premium == null ? '—' : money(item.entry_premium)}</td><td>{fmt(item.reference_spot)}</td><td>{fmt(item.latest_spot)}</td><td className={(item.underlying_change_percent || 0)>=0?'positive':'negative'}>{item.underlying_change_percent == null ? '—' : fmt(item.underlying_change_percent)+'%'}</td><td>{item.observed_bars}/{item.horizon_bars}</td><td>{item.outcome}</td></tr>)}</tbody></table></div> : <div className="options-empty">No paper signals saved yet. Generate a CE/PE recommendation in AI Assistant and save it to start tracking.</div>}
+      {paperSignals.length ? <div className="options-table-wrap"><table className="options-table"><thead><tr><th>CREATED</th><th>SIGNAL</th><th>CONTRACT</th><th>ENTRY PREMIUM</th><th>REFERENCE SPOT</th><th>LATEST SPOT</th><th>SPOT CHANGE</th><th>HORIZON</th><th>UNDERLYING OUTCOME</th><th>LATEST OPTION BID</th><th>PREMIUM CHANGE</th><th>PREMIUM OBS.</th><th>PREMIUM STATUS</th></tr></thead><tbody>{paperSignals.map(item=><tr key={item.id}><td>{new Date(item.created_at).toLocaleString('en-IN')}</td><td className={item.signal==='CE'?'positive':'negative'}>{item.signal}</td><td>{item.strike == null ? '—' : fmt(item.strike)+' '+item.signal}<small>{item.expiry}</small></td><td>{item.entry_premium == null ? '—' : money(item.entry_premium)}</td><td>{fmt(item.reference_spot)}</td><td>{fmt(item.latest_spot)}</td><td className={(item.underlying_change_percent || 0)>=0?'positive':'negative'}>{item.underlying_change_percent == null ? '—' : fmt(item.underlying_change_percent)+'%'}</td><td>{item.observed_bars}/{item.horizon_bars}</td><td>{item.outcome}</td><td>{item.latest_option_bid == null ? '—' : money(item.latest_option_bid)}</td><td className={(item.premium_return_percent || 0)>=0?'positive':'negative'}>{item.premium_return_percent == null ? '—' : fmt(item.premium_return_percent)+'%'}</td><td>{item.premium_observations}/{item.premium_horizon_observations}</td><td>{item.premium_status}{item.premium_last_error ? <small title={item.premium_last_error}> · details</small> : null}</td></tr>)}</tbody></table></div> : <div className="options-empty">No paper signals saved yet. Generate a CE/PE recommendation in AI Assistant and save it to start tracking.</div>}
     </>}
 
     {tab === 'ai' && <>
