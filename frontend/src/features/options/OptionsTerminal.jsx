@@ -77,6 +77,8 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
   const [brokerPortfolioLoading, setBrokerPortfolioLoading] = useState(false);
   const [brokerPortfolioGreeks, setBrokerPortfolioGreeks] = useState(null);
   const [brokerPortfolioGreeksLoading, setBrokerPortfolioGreeksLoading] = useState(false);
+  const [brokerPortfolioStress, setBrokerPortfolioStress] = useState(null);
+  const [brokerPortfolioStressLoading, setBrokerPortfolioStressLoading] = useState(false);
   const [portfolioPositions, setPortfolioPositions] = useState([{ spot: '', strike: '', days: '', iv: '', mark_premium: '', type: 'CE', side: 'BUY', quantity: '1', contract_multiplier: '1' }]);
   const [portfolioResult, setPortfolioResult] = useState(null);
   const [portfolioStress, setPortfolioStress] = useState(null);
@@ -444,6 +446,36 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
       setBrokerPortfolioGreeks(data);
     } catch (err) { setError(err.message); }
     finally { setBrokerPortfolioGreeksLoading(false); }
+  }
+
+  async function stressTestBrokerPortfolio() {
+    const token = localStorage.getItem('tradex_token');
+    const livePositions = brokerPortfolioGreeks?.positions || [];
+    if (!token) { setError('Sign in to stress-test your Upstox positions.'); return; }
+    if (!livePositions.length) { setError('Calculate fresh broker Greeks before running a broker-synced stress test.'); return; }
+    setBrokerPortfolioStressLoading(true); setBrokerPortfolioStress(null); setError('');
+    try {
+      const positions = livePositions.map(item => ({
+        spot: item.spot,
+        strike: item.strike,
+        days: item.days_to_expiry,
+        iv: item.iv_decimal,
+        mark_premium: item.last_price,
+        type: item.type,
+        side: item.side,
+        quantity: item.quantity_units,
+        contract_multiplier: 1,
+      }));
+      const response = await fetch(`${API}/api/options/portfolio/stress/`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Token ${token}` },
+        body: JSON.stringify({ positions }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Broker-synced portfolio stress test failed.');
+      setBrokerPortfolioStress(data);
+    } catch (err) { setError(err.message); }
+    finally { setBrokerPortfolioStressLoading(false); }
   }
 
   async function calculatePortfolioGreeks() {
@@ -1274,6 +1306,18 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
           {brokerPortfolioGreeks.positions.map((item,index)=><tr key={item.instrument_key || index}><td>{item.trading_symbol}</td><td>{item.expiry}</td><td>{item.type} / {item.side}</td><td>{fmt(item.quantity_units)}</td><td>{money(item.spot)}</td><td>{fmt(item.strike)}</td><td>{fmt(item.iv_decimal*100)}%</td><td>{item.quote_timestamp ? new Date(item.quote_timestamp).toLocaleTimeString('en-IN') : '—'}</td><td>{fmt(item.greeks.delta)}</td><td>{fmt(item.greeks.gamma)}</td><td>{fmt(item.greeks.theta_per_day)}</td><td>{fmt(item.greeks.vega_per_1pct_iv)}</td></tr>)}
         </tbody></table></div>}
         {brokerPortfolioGreeks.skipped_positions?.length > 0 && <div className="options-empty"><b>Excluded positions</b>{brokerPortfolioGreeks.skipped_positions.map((item,index)=><p key={index}>{item.instrument}: {item.reason}</p>)}</div>}
+        <div className="options-toolbar"><button type="button" onClick={stressTestBrokerPortfolio} disabled={brokerPortfolioStressLoading || !brokerPortfolioGreeks.positions?.length}>{brokerPortfolioStressLoading ? 'Running stress scenarios…' : 'Stress-test these live positions'}</button></div>
+        {brokerPortfolioStress && <>
+          <div className="options-kpis">
+            <div><small>WORST TESTED P&L</small><b className={brokerPortfolioStress.worst_tested_scenario.portfolio_pnl>=0?'positive':'negative'}>{money(brokerPortfolioStress.worst_tested_scenario.portfolio_pnl)}</b></div>
+            <div><small>BEST TESTED P&L</small><b className={brokerPortfolioStress.best_tested_scenario.portfolio_pnl>=0?'positive':'negative'}>{money(brokerPortfolioStress.best_tested_scenario.portfolio_pnl)}</b></div>
+            <div><small>SCENARIOS</small><b>{brokerPortfolioStress.scenario_count}</b></div>
+          </div>
+          <div className="options-table-wrap options-stress-table"><table className="options-table"><thead><tr><th>SPOT MOVE</th><th>IV MOVE</th><th>TIME DECAY</th><th>PORTFOLIO P&L</th></tr></thead><tbody>
+            {brokerPortfolioStress.scenarios.map((item,index)=><tr key={index}><td>{item.spot_shock_percent>0?'+':''}{fmt(item.spot_shock_percent)}%</td><td>{item.iv_shock_points>0?'+':''}{fmt(item.iv_shock_points)} pts</td><td>{fmt(item.time_decay_days)} days</td><td className={item.portfolio_pnl>=0?'positive':'negative'}>{money(item.portfolio_pnl)}</td></tr>)}
+          </tbody></table></div>
+          <p className="options-footnote">Stress scenarios use only the fresh, eligible NIFTY CE/PE positions shown above. {brokerPortfolioStress.method} {brokerPortfolioStress.assumptions} {brokerPortfolioStress.disclaimer}</p>
+        </>}
         <p className="options-footnote">{brokerPortfolioGreeks.assumptions} {brokerPortfolioGreeks.disclaimer}</p>
       </section>}
       <div className="options-empty">Enter actual open positions and the contract multiplier from your instrument master. This is manual model-based risk aggregation, not a broker position sync or margin calculation.</div>
