@@ -1119,3 +1119,69 @@ class PaperSignalTests(TestCase):
         response = client.get('/api/options/paper-signals/')
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.data['count'], 0)
+
+
+class StrategyComparisonTests(SimpleTestCase):
+    def test_comparison_returns_scenarios_and_exact_risk_profiles(self):
+        response = APIClient().post('/api/options/strategy/compare/', {
+            'expiry_spots': [24000, 24500, 25000, 25500, 26000],
+            'strategies': [
+                {
+                    'name': 'Long Call',
+                    'legs': [{'type': 'CE', 'side': 'BUY', 'strike': 25000, 'premium': 100, 'quantity': 1}],
+                },
+                {
+                    'name': 'Short Call',
+                    'legs': [{'type': 'CE', 'side': 'SELL', 'strike': 25000, 'premium': 100, 'quantity': 1}],
+                },
+            ],
+        }, format='json')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(len(response.data['strategies']), 2)
+        self.assertEqual(len(response.data['strategies'][0]['gross_scenarios']), 5)
+        self.assertFalse(response.data['strategies'][0]['risk_profile']['max_loss_unlimited'])
+        self.assertTrue(response.data['strategies'][1]['risk_profile']['max_loss_unlimited'])
+        self.assertTrue(response.data['strategies'][1]['same_expiry_only'])
+
+    def test_comparison_applies_only_user_supplied_charge_schedule(self):
+        response = APIClient().post('/api/options/strategy/compare/', {
+            'expiry_spots': [24000, 25000, 26000],
+            'schedule': {
+                'brokerage_per_order': 20,
+                'exchange_transaction_percent': 0,
+                'stt_percent': 0,
+                'gst_percent': 0,
+                'sebi_per_crore': 0,
+                'stamp_duty_percent': 0,
+            },
+            'strategies': [
+                {'name': 'A', 'legs': [{'type': 'CE', 'side': 'BUY', 'strike': 25000, 'premium': 100, 'quantity': 1}]},
+                {'name': 'B', 'legs': [{'type': 'PE', 'side': 'BUY', 'strike': 25000, 'premium': 100, 'quantity': 1}]},
+            ],
+        }, format='json')
+        self.assertEqual(response.status_code, 200)
+        item = response.data['strategies'][0]
+        self.assertEqual(item['charges']['total_estimated_charges'], 20)
+        self.assertEqual(item['net_scenarios'][0]['pnl'], item['gross_scenarios'][0]['pnl'] - 20)
+
+    def test_comparison_rejects_single_strategy_and_invalid_option_type(self):
+        client = APIClient()
+        one = client.post('/api/options/strategy/compare/', {
+            'expiry_spots': [24000, 25000, 26000],
+            'strategies': [{'name': 'Only one', 'legs': [{'type': 'CE', 'side': 'BUY', 'strike': 25000, 'premium': 100, 'quantity': 1}]}],
+        }, format='json')
+        self.assertEqual(one.status_code, 400)
+        invalid = client.post('/api/options/strategy/compare/', {
+            'expiry_spots': [24000, 25000, 26000],
+            'strategies': [
+                {'name': 'A', 'legs': [{'type': 'EQ', 'side': 'BUY', 'strike': 25000, 'premium': 0, 'quantity': 1}]},
+                {'name': 'B', 'legs': [{'type': 'CE', 'side': 'BUY', 'strike': 25000, 'premium': 100, 'quantity': 1}]},
+            ],
+        }, format='json')
+        self.assertEqual(invalid.status_code, 400)
+
+    def test_preset_api_includes_defined_single_expiry_structures(self):
+        response = APIClient().get('/api/options/strategy/presets/')
+        self.assertEqual(response.status_code, 200)
+        ids = {item['id'] for item in response.data['presets']}
+        self.assertTrue({'short_straddle', 'short_strangle', 'put_butterfly', 'iron_butterfly'}.issubset(ids))
