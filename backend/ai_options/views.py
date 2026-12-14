@@ -15,7 +15,7 @@ from .analytics import (
     option_analytics,
     strategy_payoff,
 )
-from .data import archive_option_chain, get_option_chain
+from .data import archive_option_chain, get_option_chain, get_option_contracts
 from .expiry import expiry_analytics
 from .greeks import black_scholes_greeks
 from .ml import train
@@ -688,3 +688,23 @@ class PortfolioGreeksView(APIView):
             'assumptions': 'Manual positions scaled by quantity × user-entered contract multiplier. Black–Scholes–Merton; European exercise, constant volatility, dividends ignored.',
             'disclaimer': 'This is a model-based sensitivity aggregation, not broker margin, liquidation value or a verified portfolio sync.',
         })
+
+
+class OptionContractMasterView(APIView):
+    permission_classes = [AllowAny]
+    authentication_classes = []
+
+    def get(self, request):
+        provider = request.query_params.get('provider', 'upstox')
+        expiry = request.query_params.get('expiry')
+        try:
+            if expiry:
+                date.fromisoformat(expiry)
+            return Response(get_option_contracts(provider, expiry))
+        except (MarketDataError, ValueError) as exc:
+            return Response({
+                'detail': str(exc),
+                'source': provider,
+                'status': 'UNAVAILABLE',
+                'contracts': [],
+            }, status=status.HTTP_503_SERVICE_UNAVAILABLE)
