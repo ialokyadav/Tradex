@@ -461,9 +461,11 @@ class RiskCalculatorView(APIView):
         try:
             daily_pnl = context['daily_realized_pnl']
             lot_size = request.data.get('lot_size', profile.default_lot_size)
+            requested_risk_percent = float(request.data.get('risk_percent', profile.risk_percent))
+            effective_risk_percent = min(requested_risk_percent, float(profile.risk_percent))
             result = calculate_position_risk(
                 float(request.data['capital']),
-                float(request.data.get('risk_percent', profile.risk_percent)),
+                effective_risk_percent,
                 float(request.data['entry']),
                 float(request.data['stop_loss']),
                 int(lot_size),
@@ -473,6 +475,12 @@ class RiskCalculatorView(APIView):
                 float(profile.max_exposure) if profile.max_exposure is not None else None,
                 str(request.data.get('side', 'BUY')).upper(),
             )
+            if requested_risk_percent > float(profile.risk_percent):
+                result['warnings'].append(
+                    f'Requested risk of {requested_risk_percent:g}% was capped at your saved per-trade policy of {float(profile.risk_percent):g}%.'
+                )
+            result['requested_risk_percent'] = requested_risk_percent
+            result['effective_risk_percent'] = effective_risk_percent
             if context['trading_blocked']:
                 result['quantity_units'] = 0
                 result['lots'] = 0
