@@ -80,7 +80,7 @@ class StructuredRequestLoggingTests(SimpleTestCase):
         request = RequestFactory().get('/api/market/overview/?access_token=do-not-log')
         with self.assertLogs('tradex.request', level='INFO') as captured:
             response = middleware(request)
-        event = json.loads(captured.output[0].split(': ', 1)[1])
+        event = json.loads(captured.output[0].split(':', 2)[2])
         self.assertEqual(event['message'], 'request_completed')
         self.assertEqual(event['path'], '/api/market/overview/')
         self.assertEqual(response['X-Request-ID'], event['request_id'])
