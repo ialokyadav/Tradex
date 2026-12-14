@@ -53,7 +53,7 @@ class AIRecommendationView(APIView):
             provider=get_provider(provider_name)
             candles=provider.candles('NIFTY 50',interval=request.query_params.get('interval','15min'),outputsize=300)
             chain=get_option_chain(provider_name,request.query_params.get('expiry'))
-            return Response(build_recommendation(candles,chain))
+            return Response(build_recommendation(candles,chain,provider_name,request.query_params.get('interval','15min')))
         except (MarketDataError,ValueError) as exc:
             return Response({'signal':'NO TRADE','status':'DATA_UNAVAILABLE','reason':str(exc),'option':None,'entry':None,'stop_loss':None,'targets':[],'execution':'DISABLED_RECOMMENDATION_ONLY'},status=status.HTTP_503_SERVICE_UNAVAILABLE)
 
@@ -65,7 +65,7 @@ class ModelTrainView(APIView):
         try:
             provider=get_provider(provider_name)
             candles=provider.candles('NIFTY 50',interval=request.data.get('interval','15min'),outputsize=500)
-            return Response({'metrics':train(candles),'source':provider_name,'instrument':'NIFTY 50'})
+            return Response({'metrics':train(candles,provider_name,request.data.get('interval','15min')),'source':provider_name,'instrument':'NIFTY 50'})
         except (MarketDataError,ValueError,RuntimeError) as exc:
             return Response({'detail':str(exc)},status=status.HTTP_400_BAD_REQUEST)
 
