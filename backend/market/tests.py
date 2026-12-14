@@ -887,3 +887,36 @@ class ReadinessProbeTests(TestCase):
         self.assertEqual(response.data['status'], 'NOT_READY')
         self.assertFalse(response.data['components']['cache'])
         self.assertTrue(response.data['components']['database'])
+
+
+class UpstoxMarginEstimateAdapterTests(SimpleTestCase):
+    def test_margin_estimate_calls_official_read_only_margin_endpoint(self):
+        provider = UpstoxMarketDataProvider()
+        provider.access_token = 'test-token'
+        response = Mock()
+        response.json.return_value = {
+            'status': 'success',
+            'data': {'required_margin': 12345.0, 'final_margin': 12000.0, 'margins': []},
+        }
+        provider.session.post = Mock(return_value=response)
+        instruments = [{
+            'instrument_key': 'NSE_FO|NIFTYCE',
+            'quantity': 50,
+            'transaction_type': 'SELL',
+            'product': 'I',
+        }]
+
+        result = provider.margin_estimate(instruments)
+
+        self.assertEqual(result['required_margin'], 12345.0)
+        provider.session.post.assert_called_once()
+        args, kwargs = provider.session.post.call_args
+        self.assertEqual(args[0], 'https://api.upstox.com/v2/charges/margin')
+        self.assertEqual(kwargs['json'], {'instruments': instruments})
+        self.assertEqual(kwargs['headers']['Authorization'], 'Bearer test-token')
+
+    def test_margin_estimate_requires_token(self):
+        provider = UpstoxMarketDataProvider()
+        provider.access_token = ''
+        with self.assertRaisesMessage(MarketDataError, 'UPSTOX_ACCESS_TOKEN is not configured'):
+            provider.margin_estimate([])
