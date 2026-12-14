@@ -528,7 +528,7 @@ class YahooFinanceProvider:
 
         if isinstance(last_error, MarketDataError):
             raise last_error
-        message = 'Yahoo Finance rate limit or temporary service failure.' if last_error and any(
+        message = 'Yahoo Finance rate limit or temporary service failure after bounded retries.' if last_error and any(
             marker in str(last_error).lower()
             for marker in ('rate limit', 'too many requests', 'temporarily unavailable', 'timeout', '503', '502', '504')
         ) else 'Yahoo Finance request failed after bounded retries.'
