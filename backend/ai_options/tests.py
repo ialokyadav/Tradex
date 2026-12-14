@@ -2234,3 +2234,34 @@ class OfficialOptionsMarginEstimateAPITests(TestCase):
         self.client.force_authenticate(None)
         response = self.client.post('/api/options/risk/margin-estimate/', self.payload(), format='json')
         self.assertEqual(response.status_code, 401)
+
+
+class OfficialMarginQuantityValidationTests(TestCase):
+    @patch('ai_options.views.get_option_contracts')
+    @patch('ai_options.views.get_provider')
+    def test_fractional_quantity_is_rejected_before_broker_margin_call(self, get_provider_mock, contracts_mock):
+        user = get_user_model().objects.create_user(username='fractional-margin', password='test-password-123')
+        client = APIClient()
+        client.force_authenticate(user=user)
+        expiry = (date.today() + timedelta(days=14)).isoformat()
+        contracts_mock.return_value = {
+            'contracts': [{
+                'instrument_key': 'NSE_FO|NIFTY_CE',
+                'expiry': expiry,
+                'instrument_type': 'CE',
+                'lot_size': 25,
+                'freeze_quantity': 100,
+            }],
+        }
+        response = client.post('/api/options/risk/margin-estimate/', {
+            'provider': 'upstox',
+            'expiry': expiry,
+            'product': 'I',
+            'instruments': [{
+                'instrument_key': 'NSE_FO|NIFTY_CE',
+                'quantity': 30.5,
+                'transaction_type': 'SELL',
+            }],
+        }, format='json')
+        self.assertEqual(response.status_code, 400)
+        get_provider_mock.assert_not_called()
