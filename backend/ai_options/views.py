@@ -4,6 +4,7 @@ from decimal import Decimal, InvalidOperation
 
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 from rest_framework import status
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
@@ -505,6 +506,9 @@ class SmartAlertListCreateView(APIView):
             'operator': alert.operator,
             'threshold': str(alert.threshold),
             'provider': alert.provider,
+            'interval': alert.interval,
+            'smc_event': alert.smc_event,
+            'smc_bias': alert.smc_bias,
             'option_type': alert.option_type,
             'strike': str(alert.strike) if alert.strike is not None else None,
             'is_active': alert.is_active,
@@ -520,8 +524,22 @@ class SmartAlertListCreateView(APIView):
         provider = str(data.get('provider', 'upstox')).lower()
         if alert_type not in dict(SmartAlert.ALERT_TYPES) or operator not in dict(SmartAlert.OPERATORS) or provider not in ('upstox', 'yahoo'):
             return Response({'detail': 'Choose a supported alert type, operator and provider.'}, status=status.HTTP_400_BAD_REQUEST)
+        smc_event = str(data.get('smc_event', '')).upper()
+        smc_bias = str(data.get('smc_bias', 'ANY')).upper()
+        interval = str(data.get('interval', '15min'))
+        if alert_type == SmartAlert.SMC_EVENT:
+            from smc.services import ALLOWED_INTERVALS
+            if smc_event not in dict(SmartAlert.SMC_EVENTS):
+                return Response({'detail': 'Choose a supported SMC event.'}, status=status.HTTP_400_BAD_REQUEST)
+            if smc_bias not in dict(SmartAlert.SMC_BIASES) or interval not in ALLOWED_INTERVALS:
+                return Response({'detail': 'Choose a supported SMC direction and timeframe.'}, status=status.HTTP_400_BAD_REQUEST)
+            threshold = Decimal('0')
+        else:
+            smc_event = ''
+            smc_bias = 'ANY'
+            interval = '15min'
         try:
-            threshold = Decimal(str(data.get('threshold')))
+            threshold = Decimal(str(data.get('threshold', 0 if alert_type == SmartAlert.SMC_EVENT else None)))
             strike = Decimal(str(data['strike'])) if data.get('strike') not in (None, '') else None
             if not threshold.is_finite() or (strike is not None and not strike.is_finite()):
                 raise InvalidOperation
@@ -548,6 +566,9 @@ class SmartAlertListCreateView(APIView):
             strike=strike,
             instrument_key=str(data.get('instrument_key', '')),
             email_on_trigger=email_on_trigger,
+            interval=interval,
+            smc_event=smc_event,
+            smc_bias=smc_bias,
         )
         return Response({'id': alert.id, 'is_active': alert.is_active, 'detail': 'Alert saved.'}, status=status.HTTP_201_CREATED)
 
