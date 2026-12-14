@@ -114,7 +114,14 @@ class MarketOrderFlowView(APIView):
         try:
             provider = get_provider(request.query_params.get('provider'))
             if not hasattr(provider, 'order_flow'):
-                raise MarketDataError('Order-book depth snapshots are currently supported by the Upstox provider.')
+                return Response(
+                    {
+                        'source': provider.name,
+                        'supported': False,
+                        'detail': 'Yahoo Finance does not provide exchange order-book depth. Select Upstox for bid/ask levels.',
+                    },
+                    status=status.HTTP_501_NOT_IMPLEMENTED,
+                )
             return Response(provider.order_flow(symbol))
         except (MarketDataError, ValueError) as exc:
             return Response(
