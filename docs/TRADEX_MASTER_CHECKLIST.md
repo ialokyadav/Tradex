@@ -67,7 +67,7 @@ Legend:
 - [x] Add private owner-scoped SMC screenshot evidence: PNG/JPEG/WebP validation, 5 MB size and image-dimension limits, up to five attachments per review, authenticated download/delete and file cleanup on review deletion.
 - [x] Add authenticated inline screenshot previews using temporary browser object URLs (no public media URL or unauthenticated image path).
 - [~] Production object storage/private persistent `MEDIA_ROOT`, backups, retention policy and screenshot OCR/annotation assistance remain pending; follow-through is candle-close context, not fill-level execution or realized P&L.
-- [~] Add live NIFTY CE/PE scanner API and Options Terminal workspace for momentum, high-activity, OI build-up and IV screens; remaining work includes saved scan configurations, additional strategy-specific scans, richer ranking controls and scanner E2E coverage.
+- [~] Live NIFTY CE/PE scanner API and Options Terminal workspace support momentum, high-activity, OI build-up and IV screens; saved scan configurations, additional strategy-specific scans, richer ranking controls and scanner E2E coverage remain.
 
 ## 5. NIFTY options terminal
 - [x] Upstox NIFTY option chain; Yahoo mode explicitly reports unsupported chain data.
@@ -105,7 +105,7 @@ Legend:
 - [x] Recommendation requires all five option Greeks (IV, delta, gamma, theta, vega) to be present and within valid ranges; missing or invalid fields force NO TRADE.
 - [x] UI displays exchange snapshot timestamp/age, spread, depth, volume/OI and all five Greeks; option-chain retrieval time is not substituted for quote freshness.
 - [~] Thresholds are configurable defaults, not exchange-mandated liquidity rules. SHAP is attribution, not causal proof or probability.
-- [ ] Do not enable automatic order placement; AI remains recommendation-only.
+- [x] Keep automatic order placement disabled; AI remains recommendation-only.
 
 ## 7. Risk management and trade planning
 - [x] Risk-budget position sizing, lot rounding and daily-loss / exposure guardrails.
@@ -158,7 +158,7 @@ Legend:
 - [x] Add API and evaluator tests for paper-signal capture, user scoping, abstention behavior, new-candle gating and outcome labels.
 - [x] Add SMC review-journal API tests for provider snapshot capture, user scoping, manual outcome updates, and bullish/bearish/neutral candle follow-through.
 - [x] Deterministic tests cover provider behavior, SMC analytics, options analytics/risk, journal/alerts, market internals calculations and Upstox retry policy.
-- [~] CI must be green on the latest commit; the latest premium-SHAP and terminal UI changes are awaiting the active run before merge.
+- [~] CI is being rerun after scanner API validation fix; latest-head backend and frontend results must both pass before merge.
 - [ ] Add frontend component/integration tests and browser-based end-to-end workflows.
 - [ ] Add opt-in live Upstox smoke tests that never store credentials in CI.
 - [ ] Add load, timeout, retry, concurrency, reconnect and stale-data tests.
