@@ -1,6 +1,7 @@
 from django.urls import path
 
 from .scanner_views import OptionsScannerView
+from .scanner_config_views import SavedOptionsScanListCreateView, SavedOptionsScanDetailView
 from .views import (
     AIRecommendationView,
     ExpiryAnalyticsView,
@@ -39,6 +40,8 @@ from .views import (
 
 urlpatterns = [
     path('scanner/', OptionsScannerView.as_view(), name='options-scanner'),
+    path('scanner/saved/', SavedOptionsScanListCreateView.as_view(), name='options-saved-scans'),
+    path('scanner/saved/<int:scan_id>/', SavedOptionsScanDetailView.as_view(), name='options-saved-scan-detail'),
     path('chain/', OptionsChainView.as_view(), name='options-chain'),
     path('contracts/', OptionContractMasterView.as_view(), name='options-contracts'),
     path('history/', OptionChainHistoryView.as_view(), name='options-chain-history'),
