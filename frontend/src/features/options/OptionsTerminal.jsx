@@ -74,6 +74,11 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
   const [editingRiskPreset, setEditingRiskPreset] = useState(null);
   const [riskPresetsLoading, setRiskPresetsLoading] = useState(false);
   const [riskPresetSaving, setRiskPresetSaving] = useState(false);
+  const [strategyRiskBudgets, setStrategyRiskBudgets] = useState([]);
+  const [strategyBudgetForm, setStrategyBudgetForm] = useState({ strategy_id: 'long_call', risk_percent: '1', max_daily_loss: '', max_open_trades: '', enabled: true });
+  const [editingStrategyBudget, setEditingStrategyBudget] = useState(null);
+  const [strategyBudgetSaving, setStrategyBudgetSaving] = useState(false);
+  const [riskStrategyId, setRiskStrategyId] = useState('');
   const [legs, setLegs] = useState([{ type: 'CE', side: 'BUY', strike: '', premium: '', quantity: '1' }]);
   const [scenario, setScenario] = useState('');
 
@@ -647,6 +652,67 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
     } catch (err) { setError(err.message); }
   }
 
+
+  async function loadStrategyRiskBudgets() {
+    const token = localStorage.getItem('tradex_token');
+    if (!token) { setStrategyRiskBudgets([]); return; }
+    try {
+      const response = await fetch(API + '/api/options/risk/strategy-budgets/', { headers: { Authorization: 'Token ' + token } });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Unable to load strategy risk budgets.');
+      setStrategyRiskBudgets(data.results || []);
+    } catch (err) { setError(err.message); }
+  }
+
+  async function saveStrategyRiskBudget(event) {
+    event.preventDefault();
+    const token = localStorage.getItem('tradex_token');
+    if (!token) { setError('Sign in to manage strategy risk budgets.'); return; }
+    setStrategyBudgetSaving(true); setError('');
+    try {
+      const editing = editingStrategyBudget !== null;
+      const payload = {
+        strategy_id: strategyBudgetForm.strategy_id,
+        risk_percent: Number(strategyBudgetForm.risk_percent),
+        max_daily_loss: strategyBudgetForm.max_daily_loss === '' ? null : Number(strategyBudgetForm.max_daily_loss),
+        max_open_trades: strategyBudgetForm.max_open_trades === '' ? null : Number(strategyBudgetForm.max_open_trades),
+        enabled: strategyBudgetForm.enabled,
+      };
+      const response = await fetch(API + (editing ? '/api/options/risk/strategy-budgets/' + editingStrategyBudget + '/' : '/api/options/risk/strategy-budgets/'), {
+        method: editing ? 'PATCH' : 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Token ' + token },
+        body: JSON.stringify(editing ? { risk_percent: payload.risk_percent, max_daily_loss: payload.max_daily_loss, max_open_trades: payload.max_open_trades, enabled: payload.enabled } : payload),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Unable to save strategy risk budget.');
+      setEditingStrategyBudget(null);
+      setStrategyBudgetForm({ strategy_id: 'long_call', risk_percent: '1', max_daily_loss: '', max_open_trades: '', enabled: true });
+      await loadStrategyRiskBudgets();
+    } catch (err) { setError(err.message); }
+    finally { setStrategyBudgetSaving(false); }
+  }
+
+  function editStrategyRiskBudget(item) {
+    setEditingStrategyBudget(item.id);
+    setStrategyBudgetForm({
+      strategy_id: item.strategy_id, risk_percent: String(item.risk_percent),
+      max_daily_loss: item.max_daily_loss == null ? '' : String(item.max_daily_loss),
+      max_open_trades: item.max_open_trades == null ? '' : String(item.max_open_trades),
+      enabled: item.enabled,
+    });
+  }
+
+  async function deleteStrategyRiskBudget(item) {
+    const token = localStorage.getItem('tradex_token');
+    if (!token || !window.confirm('Delete risk budget for "' + item.strategy_id + '"?')) return;
+    try {
+      const response = await fetch(API + '/api/options/risk/strategy-budgets/' + item.id + '/', { method: 'DELETE', headers: { Authorization: 'Token ' + token } });
+      if (!response.ok && response.status !== 204) throw new Error('Unable to delete strategy risk budget.');
+      if (editingStrategyBudget === item.id) setEditingStrategyBudget(null);
+      await loadStrategyRiskBudgets();
+    } catch (err) { setError(err.message); }
+  }
+
   async function saveRiskPolicy(event) {
     event?.preventDefault();
     const token = localStorage.getItem('tradex_token');
@@ -686,6 +752,7 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
         entry: Number(riskForm.entry),
         stop_loss: Number(riskForm.stop_loss),
         lot_size: Number(riskForm.lot_size),
+        ...(riskStrategyId ? { strategy_id: riskStrategyId } : {}),
       };
       const response = await fetch(API + '/api/options/risk/calculate/', {
         method: 'POST',
@@ -712,7 +779,7 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
   }
 
   useEffect(() => {
-    if (tab === 'risk') { loadRiskPolicy(); loadRiskPresets(); }
+    if (tab === 'risk') { loadRiskPolicy(); loadRiskPresets(); loadStrategyRiskBudgets(); loadStrategyPresets(); }
     if (tab === 'history') loadHistory();
     if (tab === 'strategy') loadStrategyPresets();
     if (tab === 'journal') loadOptionJournal();
@@ -1008,8 +1075,27 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
         </div> : <div className="options-empty">{riskPresetsLoading ? 'Loading saved presets…' : 'No saved risk presets yet. Configure your policy above and save it with a name.'}</div>}
       </section>
 
+      
+      <section className="options-risk-presets">
+        <div className="options-panel-heading"><div><h3>Strategy-specific risk budgets</h3><p>Optional limits cap position sizing for a selected strategy. Daily loss and open-trade checks use manual journal entries whose Setup matches the strategy ID.</p></div><button type="button" onClick={loadStrategyRiskBudgets}>Refresh budgets</button></div>
+        <form className="options-toolbar strategy-inputs risk-budget-form" onSubmit={saveStrategyRiskBudget}>
+          <label>Strategy <select value={strategyBudgetForm.strategy_id} disabled={editingStrategyBudget !== null} onChange={e=>setStrategyBudgetForm({...strategyBudgetForm,strategy_id:e.target.value})}>{strategyPresets.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+          <label>Max risk % <input type="number" min="0.01" max="100" step="0.01" required value={strategyBudgetForm.risk_percent} onChange={e=>setStrategyBudgetForm({...strategyBudgetForm,risk_percent:e.target.value})}/></label>
+          <label>Daily loss cap ₹ <input type="number" min="0" step="0.01" value={strategyBudgetForm.max_daily_loss} onChange={e=>setStrategyBudgetForm({...strategyBudgetForm,max_daily_loss:e.target.value})} placeholder="Optional"/></label>
+          <label>Max open trades <input type="number" min="1" max="1000" step="1" value={strategyBudgetForm.max_open_trades} onChange={e=>setStrategyBudgetForm({...strategyBudgetForm,max_open_trades:e.target.value})} placeholder="Optional"/></label>
+          <label className="risk-kill-toggle">Enabled <input type="checkbox" checked={strategyBudgetForm.enabled} onChange={e=>setStrategyBudgetForm({...strategyBudgetForm,enabled:e.target.checked})}/></label>
+          <button type="submit" disabled={strategyBudgetSaving}>{strategyBudgetSaving ? 'Saving…' : editingStrategyBudget ? 'Update budget' : 'Add strategy budget'}</button>
+          {editingStrategyBudget && <button type="button" onClick={()=>{setEditingStrategyBudget(null);setStrategyBudgetForm({strategy_id:'long_call',risk_percent:'1',max_daily_loss:'',max_open_trades:'',enabled:true});}}>Cancel</button>}
+        </form>
+        {strategyRiskBudgets.length ? <div className="risk-preset-list">{strategyRiskBudgets.map(item=><article className="risk-preset-card" key={item.id}>
+          <div className="risk-preset-summary"><b>{strategyPresets.find(preset=>preset.id===item.strategy_id)?.name || item.strategy_id}</b><small>{item.risk_percent}% max risk · Daily cap {item.max_daily_loss == null ? 'off' : money(item.max_daily_loss)} · Open trades {item.max_open_trades ?? 'unlimited'} · {item.enabled ? 'ENABLED' : 'DISABLED'}</small></div>
+          <div className="risk-preset-actions"><button type="button" onClick={()=>editStrategyRiskBudget(item)}>Edit</button><button type="button" className="danger" onClick={()=>deleteStrategyRiskBudget(item)}>Delete</button></div>
+        </article>)}</div> : <div className="options-empty">No strategy-specific budgets configured. Global risk policy remains active.</div>}
+      </section>
+
             <div className="options-panel-heading"><h3>Position sizing calculator</h3></div>
       <div className="options-toolbar strategy-inputs">
+        <label>Strategy budget <select value={riskStrategyId} onChange={e=>setRiskStrategyId(e.target.value)}><option value="">Global policy only</option>{strategyPresets.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
         {Object.entries(riskForm).map(([key,value]) => <label key={key}>{key.replaceAll('_',' ')}{key === 'side' ? <select value={value} onChange={e=>setRiskForm({...riskForm,side:e.target.value})}><option value="BUY">BUY / LONG</option><option value="SELL">SELL / SHORT</option></select> : <input type="number" value={value} onChange={e => setRiskForm({...riskForm,[key]:e.target.value})}/>}</label>)}
         <button onClick={calculateRisk}>Calculate position risk</button>
       </div>
