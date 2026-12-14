@@ -70,7 +70,11 @@ def scan_option_chain(payload, scan_type='all', min_oi=0, min_volume=0,
                 rejected['spread'] += 1
                 continue
 
-            oi_change = _number(leg.get('change_oi'))\n            if oi_change is None and oi is not None:\n                previous_oi = _number(leg.get('prev_oi'))\n                if previous_oi is not None:\n                    oi_change = oi - previous_oi
+            oi_change = _number(leg.get('change_oi'))
+            if oi_change is None and oi is not None:
+                previous_oi = _number(leg.get('prev_oi'))
+                if previous_oi is not None:
+                    oi_change = oi - previous_oi
             iv = _number(leg.get('iv'))
             delta = _number(leg.get('delta'))
             score = 0.0
