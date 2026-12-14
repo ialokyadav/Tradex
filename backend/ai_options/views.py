@@ -334,6 +334,7 @@ class RiskCalculatorView(APIView):
                 request.data.get('max_daily_loss'),
                 float(request.data.get('exposure', 0)),
                 request.data.get('max_exposure'),
+                str(request.data.get('side', 'BUY')).upper(),
             )
             return Response(result)
         except (KeyError, TypeError, ValueError) as exc:
