@@ -64,7 +64,7 @@ function SmartMoneyPanel({ stock, provider }) {
     async function loadStructure() {
       setLoading(true);
       try {
-        const response = await fetch(API + "/api/market/structure/" + encodeURIComponent(stock.symbol) + "/?interval=15min&provider=" + encodeURIComponent(provider));
+        const response = await fetch(API + "/api/smc/analyze/" + encodeURIComponent(stock.symbol) + "/?interval=15min&provider=" + encodeURIComponent(provider) + "&outputsize=180");
         const payload = await response.json();
         if (!response.ok) throw new Error(payload.detail || 'Market structure feed unavailable.');
         if (active) { setAnalysis(payload); setError(''); }
