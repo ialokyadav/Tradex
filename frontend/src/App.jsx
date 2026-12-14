@@ -262,7 +262,7 @@ function App() {
   const [indices, setIndices] = useState([]);
   const [sectors, setSectors] = useState([]);
   const [selected, setSelected] = useState(null);
-  const [watchlist, setWatchlist] = useState(() => JSON.parse(localStorage.getItem('tradex_watchlist') || '["SBIN","RELIANCE","INFY"]'));
+  const [watchlist, setWatchlist] = useState(() => JSON.parse(localStorage.getItem('tradex_watchlist') || '[]'));
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState('all');
   const [marketSource, setMarketSource] = useState('loading');
@@ -397,7 +397,7 @@ function App() {
     if (token) fetch(`${API}/api/auth/logout/`, { method: 'POST', headers: { Authorization: `Token ${token}` } }).catch(() => {});
     localStorage.removeItem('tradex_token'); localStorage.removeItem('tradex_user');
     localStorage.removeItem('tradex_watchlist'); localStorage.removeItem('tradex_journal');
-    setWatchlist(['SBIN', 'RELIANCE', 'INFY']); setJournal([]); setUser('');
+    setWatchlist([]); setJournal([]); setUser('');
   }
   function removeJournalEntry(entry) {
     const token = localStorage.getItem('tradex_token');
