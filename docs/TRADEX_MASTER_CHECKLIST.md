@@ -110,13 +110,14 @@ Legend:
 ## 7. Risk management and trade planning
 - [x] Risk-budget position sizing, lot rounding and daily-loss / exposure guardrails.
 - [x] Manual portfolio Greeks aggregation for up to 50 positions using user-entered contract multipliers.
+- [x] Read-only Upstox NIFTY CE/PE position-to-Greeks pipeline: matches actual net broker quantities to the current contract master, uses per-expiry option chains and timestamp-validated V3 quotes, and excludes stale/unmatched positions explicitly.
 - [x] Option recommendation entry, stop-loss and three targets.
 - [x] Scenario payoff builder, exact strategy max-profit/max-loss analysis, unlimited-call-tail risk detection and breakeven calculations.
 - [x] Net-P&L-after-user-entered-charges estimates; strategy risk profile clearly reports that max-profit/max-loss figures are before charges.
-- [x] Portfolio Greeks and spot/IV/time-decay stress testing are implemented for manually entered positions with current mark premiums; these are not broker-synced holdings, real-time valuations or a margin calculation.
+- [x] Portfolio Greeks and spot/IV/time-decay stress testing are implemented for manually entered positions with current mark premiums; the new live broker Greeks endpoint handles only eligible NIFTY CE/PE positions and is not broker margin, liquidation value or a full portfolio stress model.
 - [x] Add authenticated provider-backed daily-return correlation matrix for 2–12 user-selected symbols, with timestamp alignment, per-pair observation counts and explicit missing/insufficient-data states.
 - [x] Optional signed user-weighted portfolio risk: gross-normalized weights, historical volatility, concentration HHI, effective number of positions and per-symbol variance contribution using complete aligned daily returns.
-- [~] Read-only Upstox positions/long-term holdings API and portfolio UI are implemented behind a staff/username allowlist; live account/static-IP permission validation, syncing broker quantities into risk calculations, automatic weights and cross-asset risk aggregation remain pending.
+- [~] Read-only Upstox positions/long-term holdings API and portfolio UI are implemented behind a staff/username allowlist; NIFTY CE/PE broker quantities now feed model-based Greeks. Live account/static-IP permission validation, equity/ETF holdings risk, non-NIFTY derivatives, broker-synced stress testing and cross-asset risk aggregation remain pending.
 - [x] Per-user risk policy supports max daily/weekly realized loss, max journal entries/day, cooldown, max exposure and manual kill switch; risk sizing is blocked when guards trip.
 - [~] Guardrails use the manual options journal and do not see unjournaled trades or open/unrealized P&L.
 - [x] Add authenticated, user-scoped named risk presets with validation, duplicate-name protection, edit/delete and explicit apply to the active risk policy.
@@ -138,7 +139,7 @@ Legend:
 - [x] NIFTY options journal supports user-scoped tags, review status/notes, linking trades to owned paper signals, and an attribution summary grouping manual closed-trade P&L with underlying outcomes and premium-mark statuses.
 - [x] Add private owner-scoped options trade screenshot evidence: PNG/JPEG/WebP validation, 5 MB and 32 MP limits, up to five attachments per trade, authenticated preview/download/delete endpoints, safe response headers and file cleanup when evidence or parent trade is deleted.
 - [~] Deeper statistical attribution remains pending. Local private media storage is implemented; optional retention controls and documented encrypted backups are personal-data safeguards.
-- [~] Live read-only Upstox holdings/positions snapshot is implemented alongside the manual portfolio workspace; account entitlement/static-IP verification and feeding broker positions into risk sizing/Greeks remain pending.
+- [~] Live read-only Upstox holdings/positions snapshot and NIFTY CE/PE Greeks integration are implemented alongside manual risk tools; account entitlement/static-IP verification, equity/ETF and other derivatives risk, and broker-synced stress scenarios remain pending.
 
 ## 9. Security, compliance and reliability
 - [x] Token-authenticated personal endpoints and per-user ownership filters for alerts, journal records and saved SMC/options scans.
@@ -172,7 +173,7 @@ Legend:
 
 1. Run live Upstox + Redis smoke tests, then add browser E2E, load/backpressure and reconnect tests for the streaming gateway.
 2. Extend calendar support when new official NSE circulars are published; add full-universe market breadth using an entitled source.
-3. Add portfolio weights, actual holdings integration and cross-asset risk aggregation; complete remaining supported option strategy work.
+3. Extend broker-synced risk from NIFTY CE/PE into supported holdings and cross-asset exposures; add broker-synced stress scenarios and complete remaining supported option strategy work.
 4. SMC screenshot evidence, chart annotations and automated post-event review outcomes; extend execution realism only when historical quote data is available.
 5. Expand paper-signal review into option-premium outcome attribution; add model registry and drift monitoring.
 6. Local notifications, local backup/restore, security review and focused end-to-end workflows.
