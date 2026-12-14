@@ -1,0 +1,41 @@
+from datetime import datetime, timezone
+from market.services import MarketDataError, get_provider
+
+NIFTY_INSTRUMENT_KEY = 'NSE_INDEX|Nifty 50'
+
+def _leg(value):
+    value = value or {}
+    market = value.get('market_data') or {}
+    greeks = value.get('option_greeks') or {}
+    def number(source, key):
+        raw = source.get(key)
+        return float(raw) if isinstance(raw, (int, float)) else None
+    return {'instrument_key': value.get('instrument_key'), 'ltp': number(market, 'ltp'), 'change': number(market, 'close_price'), 'bid': number(market, 'bid_price'), 'ask': number(market, 'ask_price'), 'volume': number(market, 'volume'), 'oi': number(market, 'oi'), 'iv': number(greeks, 'iv'), 'delta': number(greeks, 'delta'), 'gamma': number(greeks, 'gamma'), 'theta': number(greeks, 'theta'), 'vega': number(greeks, 'vega')}
+
+def get_option_chain(provider_name='upstox', expiry=None):
+    provider = get_provider(provider_name)
+    if provider.name != 'upstox':
+        raise MarketDataError('Yahoo Finance does not provide a supported NSE index option-chain feed. Select Upstox; no option data has been substituted.')
+    instrument_key = provider._instruments().get('NIFTY 50') or NIFTY_INSTRUMENT_KEY
+    if not expiry:
+        contracts = provider._request(f'{provider.base_url}/v2/option/contract', {'instrument_key': instrument_key})
+        dates = sorted({row.get('expiry') for row in contracts if row.get('expiry')})
+        if not dates:
+            raise MarketDataError('Upstox returned no NIFTY option expiries.')
+        expiry = dates[0]
+    rows = provider._request(f'{provider.base_url}/v2/option/chain', {'instrument_key': instrument_key, 'expiry_date': expiry})
+    if not isinstance(rows, list) or not rows:
+        raise MarketDataError('Upstox returned an empty NIFTY option chain for the selected expiry.')
+    normalized, spot = [], None
+    for row in rows:
+        spot = row.get('underlying_spot_price', spot)
+        normalized.append({'strike': row.get('strike_price'), 'call': _leg(row.get('call_options')), 'put': _leg(row.get('put_options'))})
+    normalized = [row for row in normalized if isinstance(row['strike'], (int, float))]
+    if not normalized or not isinstance(spot, (int, float)) or spot <= 0:
+        raise MarketDataError('Upstox option-chain response failed validation.')
+    atm = min(normalized, key=lambda row: abs(row['strike'] - spot))['strike']
+    call_oi = sum(row['call'].get('oi') or 0 for row in normalized)
+    put_oi = sum(row['put'].get('oi') or 0 for row in normalized)
+    max_call = max(normalized, key=lambda row: row['call'].get('oi') or 0)
+    max_put = max(normalized, key=lambda row: row['put'].get('oi') or 0)
+    return {'underlying': 'NIFTY', 'spot': float(spot), 'expiry': expiry, 'source': 'upstox', 'status': 'BROKER_FEED', 'as_of': datetime.now(timezone.utc).isoformat(), 'atm_strike': atm, 'pcr': round(put_oi / call_oi, 4) if call_oi else None, 'max_call_oi_strike': max_call['strike'], 'max_put_oi_strike': max_put['strike'], 'total_call_oi': call_oi, 'total_put_oi': put_oi, 'chain': normalized, 'disclaimer': 'Values are returned by the selected Upstox option-chain endpoint. Confirm exchange entitlements and quote freshness before acting.'}
