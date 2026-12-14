@@ -353,3 +353,102 @@ class SectorHeatmapView(APIView):
             'sectors': sectors,
             'scope_note': 'Sector returns are equally weighted averages of tracked stocks with available provider quotes, not official index returns.',
         })
+
+
+class MarketInternalsView(APIView):
+    """Compute 20-session highs/lows, relative strength and volume breadth."""
+
+    permission_classes = [AllowAny]
+    authentication_classes = []
+
+    def get(self, request):
+        from concurrent.futures import ThreadPoolExecutor, as_completed
+        from django.core.cache import cache
+        from django.utils import timezone
+
+        from .internals import summarize_market_internals
+
+        try:
+            provider = get_provider(request.query_params.get('provider'))
+            overview = provider.overview()
+        except (MarketDataError, ValueError) as exc:
+            return Response({'detail': str(exc)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+
+        available = [
+            str(item.get('symbol', '')).strip().upper()
+            for item in overview.get('stocks', [])
+            if item.get('symbol')
+        ]
+        requested = request.query_params.get('symbols')
+        if requested:
+            symbols = list(dict.fromkeys(
+                value.strip().upper()
+                for value in requested.split(',')
+                if value.strip()
+            ))
+            unknown = [symbol for symbol in symbols if symbol not in available]
+            if unknown:
+                return Response({
+                    'detail': 'Only symbols in the selected provider tracked universe are supported by this endpoint.',
+                    'unsupported_symbols': unknown,
+                    'available_symbols': available,
+                }, status=status.HTTP_400_BAD_REQUEST)
+        else:
+            symbols = available
+
+        if not symbols:
+            return Response({
+                'source': provider.name,
+                'eligible_symbols': 0,
+                'results': [],
+                'errors': [],
+                'detail': 'The selected provider returned no tracked stock symbols.',
+            })
+
+        if len(symbols) > 25:
+            return Response({'detail': 'Request at most 25 symbols per market-internals call.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        cache_key = f"tradex_market_internals_v1_{provider.name}_{','.join(sorted(symbols))}"
+        cached = cache.get(cache_key)
+        if cached is not None:
+            return Response({**cached, 'cache_hit': True})
+
+        candles_by_symbol = {}
+        errors = []
+
+        def fetch_daily(symbol):
+            return symbol, provider.candles(symbol, interval='1day', outputsize=260)
+
+        with ThreadPoolExecutor(max_workers=6) as executor:
+            futures = {executor.submit(fetch_daily, symbol): symbol for symbol in symbols}
+            for future in as_completed(futures):
+                symbol = futures[future]
+                try:
+                    returned_symbol, candles = future.result()
+                    candles_by_symbol[returned_symbol] = candles
+                except (MarketDataError, ValueError, TypeError) as exc:
+                    errors.append({'symbol': symbol, 'detail': str(exc)})
+                except Exception:
+                    errors.append({'symbol': symbol, 'detail': 'Provider candle request failed unexpectedly.'})
+
+        try:
+            benchmark = provider.candles('NIFTY 50', interval='1day', outputsize=260)
+        except (MarketDataError, ValueError, TypeError) as exc:
+            benchmark = []
+            errors.append({'symbol': 'NIFTY 50', 'detail': str(exc)})
+
+        payload = summarize_market_internals(candles_by_symbol, benchmark)
+        payload['source'] = provider.name
+        payload['captured_at'] = timezone.now().isoformat()
+        payload['requested_symbols'] = symbols
+        payload['coverage'] = {
+            'requested': len(symbols),
+            'received': len(candles_by_symbol),
+            'eligible': payload['eligible_symbols'],
+            'failed': len([item for item in errors if item['symbol'] != 'NIFTY 50']),
+            'benchmark_available': bool(benchmark),
+        }
+        payload['errors'] = sorted(errors + payload['errors'], key=lambda item: item['symbol'])
+        payload['cache_hit'] = False
+        cache.set(cache_key, payload, timeout=180)
+        return Response(payload)
