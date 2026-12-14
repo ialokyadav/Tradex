@@ -1185,3 +1185,134 @@ class StrategyComparisonTests(SimpleTestCase):
         self.assertEqual(response.status_code, 200)
         ids = {item['id'] for item in response.data['presets']}
         self.assertTrue({'short_straddle', 'short_strangle', 'put_butterfly', 'iron_butterfly'}.issubset(ids))
+
+
+from datetime import date as correlation_date, timedelta as correlation_timedelta
+from .portfolio import build_correlation_matrix, daily_returns
+
+
+class PortfolioCorrelationCalculationTests(SimpleTestCase):
+    def test_daily_returns_use_provider_timestamp_and_close_values(self):
+        candles = [
+            {'time': '2026-01-01T00:00:00+05:30', 'close': 100},
+            {'time': '2026-01-02T00:00:00+05:30', 'close': 110},
+            {'time': '2026-01-03T00:00:00+05:30', 'close': 99},
+        ]
+        result = daily_returns(candles)
+        self.assertEqual(len(result), 2)
+        self.assertAlmostEqual(result['2026-01-02'], 0.10)
+        self.assertAlmostEqual(result['2026-01-03'], -0.10)
+
+    def test_matrix_uses_pairwise_aligned_dates_and_reports_observations(self):
+        left = {f'2026-01-{day:02d}': value / 1000 for day, value in enumerate(
+            [1, -2, 3, -1, 2, -3, 1, 4, -2, 3, -1, 2, -4, 1, 3, -2, 4, -1, 2, -3, 1, 2, -1, 3], start=2
+        )}
+        right = {key: -value for key, value in left.items()}
+        right.pop('2026-01-05')
+        result = build_correlation_matrix({'AAA': left, 'BBB': right}, min_observations=20)
+        self.assertEqual(result['symbols'], ['AAA', 'BBB'])
+        self.assertEqual(result['observation_counts'][0][1], 23)
+        self.assertAlmostEqual(result['matrix'][0][1], -1.0, places=4)
+
+    def test_matrix_marks_insufficient_history_and_constant_returns_unavailable(self):
+        series = {'AAA': {'2026-01-01': 0.01, '2026-01-02': 0.01}}
+        result = build_correlation_matrix({'AAA': series, 'BBB': series}, min_observations=20)
+        self.assertIsNone(result['matrix'][0][1])
+        self.assertEqual(result['pairs'][0]['status'], 'INSUFFICIENT_OVERLAP')
+
+
+class PortfolioCorrelationAPITests(TestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(username='correlation-user', password='safe-password-123')
+        self.client = APIClient()
+        self.client.force_authenticate(user=self.user)
+
+    @staticmethod
+    def _candles(symbol):
+        rows = []
+        close_a = 100.0
+        close_b = 200.0
+        changes = [0.012, -0.008, 0.015, -0.011, 0.006, -0.014, 0.009, 0.018, -0.007, 0.011,
+                   -0.013, 0.005, 0.014, -0.009, 0.007, -0.016, 0.01, 0.013, -0.006, 0.008,
+                   -0.012, 0.016, -0.005, 0.01, -0.009, 0.014, -0.007, 0.012, -0.004, 0.009]
+        for index, change in enumerate(changes):
+            if symbol == 'AAA':
+                close_a *= 1 + change
+                close = close_a
+            else:
+                close_b *= 1 - change
+                close = close_b
+            stamp = correlation_date(2026, 1, 1) + correlation_timedelta(days=index)
+            rows.append({
+                'time': stamp.isoformat(),
+                'open': close,
+                'high': close * 1.01,
+                'low': close * 0.99,
+                'close': close,
+                'volume': 1000,
+            })
+        return rows
+
+    def test_authenticated_api_returns_real_provider_correlation_matrix(self):
+        class Provider:
+            name = 'upstox'
+            def candles(self, symbol, interval='1day', outputsize=120):
+                return PortfolioCorrelationAPITests._candles(symbol)
+
+        with patch('ai_options.views.get_provider', return_value=Provider()):
+            response = self.client.post('/api/options/portfolio/correlation/', {
+                'provider': 'upstox',
+                'symbols': ['AAA', 'BBB'],
+                'outputsize': 60,
+            }, format='json')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['status'], 'AVAILABLE')
+        self.assertEqual(response.data['provider'], 'upstox')
+        self.assertEqual(response.data['observation_counts'][0][1], 29)
+        self.assertLess(response.data['matrix'][0][1], -0.99)
+        self.assertIn('only provider-returned daily closes', response.data['scope_note'])
+
+    def test_missing_symbol_is_reported_without_synthetic_fill(self):
+        class Provider:
+            name = 'upstox'
+            def candles(self, symbol, interval='1day', outputsize=120):
+                if symbol == 'MISSING':
+                    raise MarketDataError('No instrument key found.')
+                return PortfolioCorrelationAPITests._candles(symbol)
+
+        with patch('ai_options.views.get_provider', return_value=Provider()):
+            response = self.client.post('/api/options/portfolio/correlation/', {
+                'provider': 'upstox', 'symbols': ['AAA', 'MISSING'],
+            }, format='json')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['status'], 'PARTIAL')
+        self.assertEqual(response.data['coverage'][1]['status'], 'UNAVAILABLE')
+        self.assertIsNone(response.data['matrix'][0][1])
+        self.assertEqual(response.data['observation_counts'][0][1], 0)
+
+    def test_all_symbols_unavailable_returns_service_unavailable(self):
+        class Provider:
+            def candles(self, symbol, interval='1day', outputsize=120):
+                raise MarketDataError('No provider candle data.')
+
+        with patch('ai_options.views.get_provider', return_value=Provider()):
+            response = self.client.post('/api/options/portfolio/correlation/', {
+                'provider': 'upstox', 'symbols': ['AAA', 'BBB'],
+            }, format='json')
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.data['status'], 'DATA_UNAVAILABLE')
+
+    def test_correlation_requires_authentication_and_valid_symbol_count(self):
+        self.client.force_authenticate(user=None)
+        response = self.client.post('/api/options/portfolio/correlation/', {
+            'symbols': ['AAA', 'BBB'],
+        }, format='json')
+        self.assertEqual(response.status_code, 401)
+
+        self.client.force_authenticate(user=self.user)
+        invalid = self.client.post('/api/options/portfolio/correlation/', {
+            'symbols': ['AAA'],
+        }, format='json')
+        self.assertEqual(invalid.status_code, 400)
