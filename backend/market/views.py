@@ -104,6 +104,25 @@ class MarketStructureView(APIView):
         })
 
 
+class MarketOrderFlowView(APIView):
+    """Expose current displayed bid/ask depth as a non-attributed proxy."""
+
+    permission_classes = [AllowAny]
+    authentication_classes = []
+
+    def get(self, request, symbol):
+        try:
+            provider = get_provider()
+            if not hasattr(provider, 'order_flow'):
+                raise MarketDataError('Order-book depth snapshots are currently supported by the Upstox provider.')
+            return Response(provider.order_flow(symbol))
+        except (MarketDataError, ValueError) as exc:
+            return Response(
+                {'detail': str(exc)},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+
+
 class InstitutionalActivityView(APIView):
     permission_classes = [AllowAny]
     authentication_classes = []
