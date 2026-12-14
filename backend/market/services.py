@@ -1,5 +1,4 @@
 import gzip
-import hashlib
 import json
 import os
 from datetime import datetime, timedelta, timezone
@@ -8,121 +7,11 @@ from zoneinfo import ZoneInfo
 
 import requests
 
-from .data import DEMO_STOCKS, demo_overview
+from .data import INDEX_UNIVERSE, STOCK_UNIVERSE
 
 
 class MarketDataError(RuntimeError):
     pass
-
-
-class DemoMarketDataProvider:
-    name = 'demo'
-
-    def overview(self):
-        return demo_overview()
-
-    def candles(self, symbol, interval='15min', outputsize=60):
-        stock = next((s for s in DEMO_STOCKS if s['symbol'] == symbol.upper()), None)
-        if not stock:
-            return []
-        seed = int(hashlib.sha256(symbol.encode()).hexdigest()[:8], 16)
-        rand_state = seed
-        def rand():
-            nonlocal rand_state
-            rand_state = (rand_state * 1664525 + 1013904223) % (2 ** 32)
-            return rand_state / (2 ** 32)
-        last = stock['price'] * 0.982
-        bars = []
-        for i in range(min(max(int(outputsize), 10), 200)):
-            drift = 0.001 if i > outputsize * .7 else -0.0001
-            open_price = last
-            close = open_price * (1 + (rand() - 0.48 + drift) * 0.012)
-            high = max(open_price, close) * (1 + rand() * 0.004)
-            low = min(open_price, close) * (1 - rand() * 0.004)
-            bars.append({'time': i, 'open': round(open_price, 2), 'high': round(high, 2), 'low': round(low, 2), 'close': round(close, 2), 'volume': int(10000 + rand() * 90000)})
-            last = close
-        return bars
-
-class TwelveDataProvider(DemoMarketDataProvider):
-    """Optional Twelve Data adapter. Keep the API key on the server, never in Vite env."""
-    name = 'twelvedata'
-    base_url = 'https://api.twelvedata.com'
-
-    def __init__(self):
-        self.api_key = os.getenv('TWELVEDATA_API_KEY', '')
-        self.exchange = os.getenv('TWELVEDATA_EXCHANGE', 'NSE')
-        self.symbols = [s.strip().upper() for s in os.getenv('TWELVEDATA_SYMBOLS', ','.join(s['symbol'] for s in DEMO_STOCKS)).split(',') if s.strip()]
-        self.timeout = float(os.getenv('MARKET_DATA_TIMEOUT', '8'))
-
-    def _get(self, endpoint, params):
-        try:
-            response = requests.get(f'{self.base_url}/{endpoint}', params={**params, 'apikey': self.api_key}, timeout=self.timeout)
-            response.raise_for_status()
-            data = response.json()
-        except requests.RequestException as exc:
-            raise MarketDataError('Twelve Data request failed.') from exc
-        except ValueError as exc:
-            raise MarketDataError('Twelve Data returned an invalid response.') from exc
-        if data.get('status') == 'error' or data.get('code'):
-            raise MarketDataError(data.get('message', 'Twelve Data API error'))
-        return data
-
-    def overview(self):
-        from django.core.cache import cache
-        cached = cache.get('tradex_twelvedata_overview')
-        if cached is not None:
-            return cached
-        if not self.api_key:
-            raise MarketDataError('TWELVEDATA_API_KEY is missing.')
-        payload = demo_overview()
-        quotes = []
-        for symbol in self.symbols:
-            try:
-                q = self._get('quote', {'symbol': symbol, 'exchange': self.exchange})
-                if not q.get('close'):
-                    continue
-                base = next((s for s in DEMO_STOCKS if s['symbol'] == symbol), None)
-                if not base:
-                    continue
-                item = dict(base)
-                item['price'] = float(q['close'])
-                item['change'] = float(q.get('percent_change') or 0)
-                item['high'] = float(q.get('high') or q['close'])
-                item['low'] = float(q.get('low') or q['close'])
-                item['volume'] = str(q.get('volume') or base['volume'])
-                quotes.append(item)
-            except MarketDataError:
-                continue
-        if not quotes:
-            raise MarketDataError('The provider returned no usable quotes. Check the API key, plan and symbol list.')
-        for item in quotes:
-            momentum = abs(item['change'])
-            item['strength'] = max(10, min(99, round(45 + momentum * 18)))
-            item['side'] = 'bullish' if item['change'] > 0.25 else 'bearish' if item['change'] < -0.25 else 'neutral'
-            item['signal'] = 'Provider quote · heuristic side'
-        payload['stocks'] = quotes
-        payload['source'] = 'twelvedata'
-        payload['updated_at'] = datetime.now(timezone.utc).isoformat()
-        payload['disclaimer'] = 'Provider quotes are subject to your market-data subscription, exchange permissions and provider delays. Index/sector cards remain sample values in this starter.'
-        cache.set('tradex_twelvedata_overview', payload, timeout=45)
-        return payload
-
-    def candles(self, symbol, interval='15min', outputsize=60):
-        if not self.api_key:
-            raise MarketDataError('TWELVEDATA_API_KEY is missing.')
-        from django.core.cache import cache
-        cache_key = f'tradex_twelvedata_candles_{symbol.upper()}_{interval}_{outputsize}'
-        cached = cache.get(cache_key)
-        if cached is not None:
-            return cached
-        data = self._get('time_series', {'symbol': symbol.upper(), 'exchange': self.exchange, 'interval': interval, 'outputsize': min(max(int(outputsize), 10), 500)})
-        values = data.get('values', [])
-        candles = [
-            {'time': row.get('datetime'), 'open': float(row['open']), 'high': float(row['high']), 'low': float(row['low']), 'close': float(row['close']), 'volume': int(float(row.get('volume') or 0))}
-            for row in reversed(values)
-        ]
-        cache.set(cache_key, candles, timeout=60)
-        return candles
 
 
 class UpstoxMarketDataProvider:
@@ -321,7 +210,7 @@ class UpstoxMarketDataProvider:
         instruments = self._instruments()
         stock_keys = {
             stock['symbol']: instruments.get(stock['symbol'])
-            for stock in DEMO_STOCKS
+            for stock in STOCK_UNIVERSE
         }
         index_keys = {
             label: instruments.get(label, default_key)
@@ -334,7 +223,7 @@ class UpstoxMarketDataProvider:
         quotes = self._quotes(requested_keys)
 
         stocks = []
-        for base in DEMO_STOCKS:
+        for base in STOCK_UNIVERSE:
             quote = self._quote_for(quotes, stock_keys.get(base['symbol']))
             if not quote or not quote.get('last_price'):
                 continue
@@ -358,7 +247,7 @@ class UpstoxMarketDataProvider:
             raise MarketDataError('Upstox returned no quotes for the configured stock universe.')
 
         indices = []
-        for base in demo_overview()['indices']:
+        for base in INDEX_UNIVERSE:
             quote = self._quote_for(quotes, index_keys.get(base['symbol']))
             if not quote or not quote.get('last_price'):
                 continue
@@ -429,13 +318,218 @@ class UpstoxMarketDataProvider:
         return result[-min(max(int(outputsize), 10), 500):]
 
 
-@lru_cache(maxsize=1)
-def get_provider():
-    provider = os.getenv('MARKET_DATA_PROVIDER', 'upstox').lower()
-    if provider == 'demo':
-        return DemoMarketDataProvider()
+class YahooFinanceProvider:
+    """Yahoo Finance adapter for personal research; not an exchange-authorised live feed."""
+
+    name = 'yahoo'
+
+    def __init__(self):
+        self.timeout = float(os.getenv('MARKET_DATA_TIMEOUT', '10'))
+
+    @staticmethod
+    def _ticker_symbol(symbol):
+        index = next((item for item in INDEX_UNIVERSE if item['symbol'] == symbol.upper()), None)
+        if index:
+            return index['yahoo_symbol']
+        return f'{symbol.upper()}.NS'
+
+    @staticmethod
+    def _volume_label(value):
+        value = int(value or 0)
+        if value >= 1_000_000:
+            return f'{value / 1_000_000:.1f}M'
+        if value >= 1_000:
+            return f'{value / 1_000:.0f}K'
+        return str(value)
+
+    def _yf(self):
+        try:
+            import yfinance as yf
+        except ImportError as exc:
+            raise MarketDataError('Yahoo Finance provider requires yfinance. Install backend requirements.') from exc
+        return yf
+
+    def _history(self, ticker_symbol, period='5d', interval='1d'):
+        try:
+            ticker = self._yf().Ticker(ticker_symbol)
+            frame = ticker.history(
+                period=period,
+                interval=interval,
+                auto_adjust=False,
+                actions=False,
+                timeout=self.timeout,
+            )
+        except Exception as exc:
+            raise MarketDataError(f'Yahoo Finance request failed for {ticker_symbol}.') from exc
+        if frame is None or frame.empty:
+            raise MarketDataError(f'Yahoo Finance returned no data for {ticker_symbol}.')
+        return ticker, frame
+
+    def _quote(self, symbol):
+        ticker_symbol = self._ticker_symbol(symbol)
+        ticker, frame = self._history(ticker_symbol, period='5d', interval='1d')
+        latest = frame.iloc[-1]
+        previous = frame.iloc[-2] if len(frame.index) > 1 else latest
+
+        last_price = float(latest.get('Close') or 0)
+        previous_close = float(previous.get('Close') or last_price)
+        day_high = float(latest.get('High') or last_price)
+        day_low = float(latest.get('Low') or last_price)
+        volume = int(float(latest.get('Volume') or 0))
+
+        # fast_info may expose a fresher intraday price; use it only when valid.
+        try:
+            fast_info = ticker.fast_info
+            last_price = float(fast_info.get('last_price') or last_price)
+            previous_close = float(fast_info.get('previous_close') or previous_close)
+            day_high = float(fast_info.get('day_high') or day_high)
+            day_low = float(fast_info.get('day_low') or day_low)
+            volume = int(float(fast_info.get('last_volume') or volume))
+        except Exception:
+            pass
+
+        if last_price <= 0:
+            raise MarketDataError(f'Yahoo Finance returned an invalid price for {symbol}.')
+        change = ((last_price - previous_close) / previous_close * 100) if previous_close else 0
+        return {
+            'price': last_price,
+            'change': round(change, 2),
+            'high': day_high,
+            'low': day_low,
+            'volume': self._volume_label(volume),
+        }
+
+    def overview(self):
+        from django.core.cache import cache
+
+        cache_key = 'tradex_yahoo_overview'
+        cached = cache.get(cache_key)
+        if cached is not None:
+            return cached
+
+        stocks = []
+        failures = []
+        for base in STOCK_UNIVERSE:
+            try:
+                quote = self._quote(base['symbol'])
+            except MarketDataError as exc:
+                failures.append(f"{base['symbol']}: {exc}")
+                continue
+            change = quote['change']
+            stocks.append({
+                **base,
+                **quote,
+                'strength': max(10, min(99, round(45 + abs(change) * 18))),
+                'side': 'bullish' if change > 0.25 else 'bearish' if change < -0.25 else 'neutral',
+                'signal': 'Yahoo Finance quote · price-movement heuristic',
+            })
+
+        if not stocks:
+            detail = failures[0] if failures else 'Yahoo Finance returned no equity quotes.'
+            raise MarketDataError(detail)
+
+        indices = []
+        for base in INDEX_UNIVERSE:
+            try:
+                quote = self._quote(base['symbol'])
+            except MarketDataError:
+                continue
+            indices.append({
+                'symbol': base['symbol'],
+                'label': base['label'],
+                'value': quote['price'],
+                'change': quote['change'],
+            })
+
+        groups = {}
+        for stock in stocks:
+            groups.setdefault(stock['sector'], []).append(stock)
+        sectors = [
+            {
+                'name': name,
+                'change': round(sum(item['change'] for item in members) / len(members), 2),
+                'strength': max(
+                    0,
+                    min(100, round(50 + sum(item['change'] for item in members) / len(members) * 10)),
+                ),
+                'leaders': ' · '.join(
+                    item['symbol']
+                    for item in sorted(members, key=lambda item: item['change'], reverse=True)[:2]
+                ),
+            }
+            for name, members in groups.items()
+        ]
+        payload = {
+            'source': self.name,
+            'updated_at': datetime.now(timezone.utc).isoformat(),
+            'indices': indices,
+            'stocks': stocks,
+            'sectors': sorted(sectors, key=lambda item: item['change'], reverse=True),
+            'disclaimer': (
+                'Yahoo Finance data may be delayed, rate-limited or unavailable. '
+                'Strength, market-side and sector labels are derived from provider prices and are heuristics, '
+                'not institutional activity or trading advice.'
+            ),
+        }
+        cache.set(cache_key, payload, timeout=30)
+        return payload
+
+    def candles(self, symbol, interval='15min', outputsize=60):
+        from django.core.cache import cache
+
+        interval_map = {
+            '1min': ('1m', '7d'),
+            '5min': ('5m', '60d'),
+            '15min': ('15m', '60d'),
+            '30min': ('30m', '60d'),
+            '1h': ('60m', '60d'),
+            '4h': ('60m', '60d'),
+            '1day': ('1d', '1y'),
+        }
+        yahoo_interval, period = interval_map.get(interval, ('15m', '60d'))
+        cache_key = f'tradex_yahoo_candles_{symbol.upper()}_{interval}_{outputsize}'
+        cached = cache.get(cache_key)
+        if cached is not None:
+            return cached
+
+        _, frame = self._history(
+            self._ticker_symbol(symbol),
+            period=period,
+            interval=yahoo_interval,
+        )
+
+        if interval == '4h':
+            frame = frame.resample('4h').agg({
+                'Open': 'first',
+                'High': 'max',
+                'Low': 'min',
+                'Close': 'last',
+                'Volume': 'sum',
+            }).dropna(subset=['Open', 'High', 'Low', 'Close'])
+
+        result = []
+        for timestamp, row in frame.tail(min(max(int(outputsize), 10), 500)).iterrows():
+            result.append({
+                'time': timestamp.isoformat(),
+                'open': float(row['Open']),
+                'high': float(row['High']),
+                'low': float(row['Low']),
+                'close': float(row['Close']),
+                'volume': int(float(row.get('Volume') or 0)),
+            })
+        if not result:
+            raise MarketDataError(f'Yahoo Finance returned no candles for {symbol.upper()}.')
+        cache.set(cache_key, result, timeout=60)
+        return result
+
+
+@lru_cache(maxsize=2)
+def get_provider(provider_name=None):
+    provider = (provider_name or os.getenv('MARKET_DATA_PROVIDER', 'upstox')).lower()
     if provider == 'upstox':
         return UpstoxMarketDataProvider()
-    if provider == 'twelvedata':
-        return TwelveDataProvider()
-    raise MarketDataError(f'Unsupported MARKET_DATA_PROVIDER: {provider}')
+    if provider == 'yahoo':
+        return YahooFinanceProvider()
+    raise MarketDataError(
+        f'Unsupported market-data provider: {provider}. Choose upstox or yahoo.'
+    )
