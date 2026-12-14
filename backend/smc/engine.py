@@ -25,6 +25,8 @@ def normalize_candles(candles):
                 raise ValueError("non-finite candle")
             if values["volume"] < 0:
                 raise ValueError("negative volume")
+            if min(values["open"], values["high"], values["low"], values["close"]) <= 0:
+                raise ValueError("non-positive price")
             if values["high"] < max(values["open"], values["close"], values["low"]):
                 raise ValueError("invalid high")
             if values["low"] > min(values["open"], values["close"], values["high"]):
@@ -120,7 +122,7 @@ def analyze_market_structure(candles, swing_window=3, impulse_atr_multiple=1.2):
     empty = {
         "order_blocks": [], "structure_breaks": [], "fair_value_gaps": [],
         "liquidity_sweeps": [], "liquidity_levels": [], "indicators": {},
-        "summary": {"trend": "unknown", "atr": None, "valid_candles": len(rows), "rejected_candles": rejected},
+        "summary": {"trend": "unknown", "bias": "unknown", "setup_score": 0, "score_components": {}, "relative_volume": None, "last_price": rows[-1]["close"] if rows else None, "support": None, "resistance": None, "atr": None, "valid_candles": len(rows), "rejected_candles": rejected},
         "method": "confirmed swing pivots + ATR displacement + zone lifecycle",
         "disclaimer": "Educational OHLCV heuristics only. They cannot identify institutional order ownership or predict future prices.",
     }
