@@ -6,6 +6,9 @@ const money = value => value == null ? '—' : '₹' + fmt(value);
 
 export default function OptionsTerminal({ provider = 'upstox' }) {
   const [chain, setChain] = useState(null);
+  const [contracts, setContracts] = useState(null);
+  const [contractsLoading, setContractsLoading] = useState(false);
+  const [chainWindow, setChainWindow] = useState('all');
   const [historyData, setHistoryData] = useState(null);
   const [historyFilter, setHistoryFilter] = useState({ strike: '', option_type: 'CE' });
   const [chargeResult, setChargeResult] = useState(null);
@@ -47,6 +50,46 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
       setChain(data);
     } catch (err) { setError(err.message); }
     finally { setLoading(false); }
+  }
+
+  async function loadContracts() {
+    setContractsLoading(true); setError(''); setContracts(null);
+    try {
+      const query = new URLSearchParams({ provider });
+      if (expiry) query.set('expiry', expiry);
+      const response = await fetch(`${API}/api/options/contracts/?${query}`);
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Contract master unavailable.');
+      setContracts(data);
+    } catch (err) { setError(err.message); }
+    finally { setContractsLoading(false); }
+  }
+
+  function exportChainCsv() {
+    if (!chain?.chain?.length) return;
+    const header = [
+      'expiry','spot','strike',
+      'call_instrument_key','call_ltp','call_bid','call_ask','call_volume','call_oi','call_iv','call_delta','call_gamma','call_theta','call_vega',
+      'put_instrument_key','put_ltp','put_bid','put_ask','put_volume','put_oi','put_iv','put_delta','put_gamma','put_theta','put_vega',
+    ];
+    const rows = chain.chain.map(row => [
+      chain.expiry, chain.spot, row.strike,
+      row.call?.instrument_key,row.call?.ltp,row.call?.bid,row.call?.ask,row.call?.volume,row.call?.oi,row.call?.iv,row.call?.delta,row.call?.gamma,row.call?.theta,row.call?.vega,
+      row.put?.instrument_key,row.put?.ltp,row.put?.bid,row.put?.ask,row.put?.volume,row.put?.oi,row.put?.iv,row.put?.delta,row.put?.gamma,row.put?.theta,row.put?.vega,
+    ]);
+    const encode = value => {
+      const text = value == null ? '' : String(value);
+      return /[",\\n]/.test(text) ? `"${text.replaceAll('"','""')}"` : text;
+    };
+    const csv = [header, ...rows].map(row => row.map(encode).join(',')).join('\\r\\n');
+    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = `tradex-nifty-options-${chain.expiry}.csv`;
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    URL.revokeObjectURL(url);
   }
 
   async function loadOptionJournal() {
@@ -302,6 +345,7 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
     if (tab === 'history') loadHistory();
     if (tab === 'strategy') loadStrategyPresets();
     if (tab === 'journal') loadOptionJournal();
+    if (tab === 'contracts') loadContracts();
   }, [tab, provider]);
 
   useEffect(() => {
@@ -314,6 +358,13 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
 
   const rows = chain?.chain || [];
   const selected = useMemo(() => rows.find(row => row.strike === chain?.atm_strike) || rows[0], [rows, chain]);
+  const filteredRows = useMemo(() => {
+    if (chainWindow === 'all' || !chain) return rows;
+    const atmIndex = rows.findIndex(row => row.strike === chain.atm_strike);
+    if (atmIndex < 0) return rows;
+    const radius = Number(chainWindow);
+    return rows.slice(Math.max(0, atmIndex - radius), atmIndex + radius + 1);
+  }, [rows, chain, chainWindow]);
   const active = provider === 'upstox' ? 'UPSTOX BROKER SNAPSHOT' : 'YAHOO FINANCE · OPTIONS UNAVAILABLE';
 
   return <div className="options-terminal">
@@ -323,7 +374,7 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
     </div>
 
     <div className="options-tabs">
-      {['chain','history','greeks','strategy','charges','expiry','risk','portfolio','journal','alerts','ai'].map(item => <button key={item} className={tab === item ? 'active' : ''} onClick={() => setTab(item)}>{item === 'ai' ? 'AI Assistant' : item === 'chain' ? 'Option Chain' : item === 'history' ? 'Chain History' : item === 'greeks' ? 'Greeks' : item === 'strategy' ? 'Strategy Builder' : item === 'charges' ? 'Charges' : item === 'expiry' ? 'Expiry & Volatility' : item === 'risk' ? 'Risk Manager' : item === 'portfolio' ? 'Portfolio Greeks' : item === 'journal' ? 'Trade Journal' : item === 'alerts' ? 'Smart Alerts' : 'Risk Manager'}</button>)}
+      {['chain','contracts','history','greeks','strategy','charges','expiry','risk','portfolio','journal','alerts','ai'].map(item => <button key={item} className={tab === item ? 'active' : ''} onClick={() => setTab(item)}>{item === 'ai' ? 'AI Assistant' : item === 'chain' ? 'Option Chain' : item === 'contracts' ? 'Contracts' : item === 'history' ? 'Chain History' : item === 'greeks' ? 'Greeks' : item === 'strategy' ? 'Strategy Builder' : item === 'charges' ? 'Charges' : item === 'expiry' ? 'Expiry & Volatility' : item === 'risk' ? 'Risk Manager' : item === 'portfolio' ? 'Portfolio Greeks' : item === 'journal' ? 'Trade Journal' : item === 'alerts' ? 'Smart Alerts' : 'Risk Manager'}</button>)}
     </div>
 
     {error && <div className="options-error">{error}</div>}
@@ -333,7 +384,10 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
       <div className="options-toolbar">
         <label>Underlying <b>NIFTY 50</b></label>
         <label>Expiry <input value={expiry} onChange={e => setExpiry(e.target.value)} placeholder="YYYY-MM-DD (blank = nearest)" /></label>
+        <label>Strike range <select value={chainWindow} onChange={e=>setChainWindow(e.target.value)}><option value="all">All strikes</option><option value="5">ATM ± 5</option><option value="10">ATM ± 10</option><option value="20">ATM ± 20</option></select></label>
         <button onClick={loadChain}>Refresh chain</button>
+        <button onClick={exportChainCsv} disabled={!chain?.chain?.length}>Export CSV</button>
+        <button onClick={()=>setTab('contracts')}>Contract specs</button>
       </div>
       {chain && <>
         <div className="options-kpis">
@@ -343,10 +397,25 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
           <div><small>MAX PAIN</small><b>{fmt(chain.analytics?.max_pain)}</b></div>
           <div><small>EXPIRY</small><b>{chain.expiry}</b></div>
         </div>
-        <div className="options-table-wrap"><table className="options-table"><thead><tr><th colSpan="12">CALL OPTIONS</th><th className="strike-col">STRIKE</th><th colSpan="12">PUT OPTIONS</th></tr><tr><th>LTP</th><th>CHG</th><th>BID</th><th>ASK</th><th>VOL</th><th>OI</th><th>OI Δ</th><th>IV</th><th>DELTA</th><th>GAMMA</th><th>THETA</th><th>VEGA</th><th className="strike-col">PRICE</th><th>VEGA</th><th>THETA</th><th>GAMMA</th><th>DELTA</th><th>IV</th><th>OI</th><th>OI Δ</th><th>VOL</th><th>BID</th><th>ASK</th><th>CHG</th><th>LTP</th></tr></thead><tbody>{rows.map(row => <tr key={row.strike} className={row.strike === chain.atm_strike ? 'atm' : ''}><td>{fmt(row.call.ltp)}</td><td>{fmt(row.call.change)}</td><td>{fmt(row.call.bid)}</td><td>{fmt(row.call.ask)}</td><td>{fmt(row.call.volume)}</td><td>{fmt(row.call.oi)}</td><td>{fmt(row.call.change_oi)}</td><td>{fmt(row.call.iv)}</td><td>{fmt(row.call.delta)}</td><td>{fmt(row.call.gamma)}</td><td>{fmt(row.call.theta)}</td><td>{fmt(row.call.vega)}</td><td className="strike-col">{fmt(row.strike)}</td><td>{fmt(row.put.vega)}</td><td>{fmt(row.put.theta)}</td><td>{fmt(row.put.gamma)}</td><td>{fmt(row.put.delta)}</td><td>{fmt(row.put.iv)}</td><td>{fmt(row.put.oi)}</td><td>{fmt(row.put.change_oi)}</td><td>{fmt(row.put.volume)}</td><td>{fmt(row.put.bid)}</td><td>{fmt(row.put.ask)}</td><td>{fmt(row.put.change)}</td><td>{fmt(row.put.ltp)}</td></tr>)}</tbody></table></div>
+        <div className="options-table-wrap"><table className="options-table"><thead><tr><th colSpan="12">CALL OPTIONS</th><th className="strike-col">STRIKE</th><th colSpan="12">PUT OPTIONS</th></tr><tr><th>LTP</th><th>CHG</th><th>BID</th><th>ASK</th><th>VOL</th><th>OI</th><th>OI Δ</th><th>IV</th><th>DELTA</th><th>GAMMA</th><th>THETA</th><th>VEGA</th><th className="strike-col">PRICE</th><th>VEGA</th><th>THETA</th><th>GAMMA</th><th>DELTA</th><th>IV</th><th>OI</th><th>OI Δ</th><th>VOL</th><th>BID</th><th>ASK</th><th>CHG</th><th>LTP</th></tr></thead><tbody>{filteredRows.map(row => <tr key={row.strike} className={row.strike === chain.atm_strike ? 'atm' : ''}><td>{fmt(row.call.ltp)}</td><td>{fmt(row.call.change)}</td><td>{fmt(row.call.bid)}</td><td>{fmt(row.call.ask)}</td><td>{fmt(row.call.volume)}</td><td>{fmt(row.call.oi)}</td><td>{fmt(row.call.change_oi)}</td><td>{fmt(row.call.iv)}</td><td>{fmt(row.call.delta)}</td><td>{fmt(row.call.gamma)}</td><td>{fmt(row.call.theta)}</td><td>{fmt(row.call.vega)}</td><td className="strike-col">{fmt(row.strike)}</td><td>{fmt(row.put.vega)}</td><td>{fmt(row.put.theta)}</td><td>{fmt(row.put.gamma)}</td><td>{fmt(row.put.delta)}</td><td>{fmt(row.put.iv)}</td><td>{fmt(row.put.oi)}</td><td>{fmt(row.put.change_oi)}</td><td>{fmt(row.put.volume)}</td><td>{fmt(row.put.bid)}</td><td>{fmt(row.put.ask)}</td><td>{fmt(row.put.change)}</td><td>{fmt(row.put.ltp)}</td></tr>)}</tbody></table></div>
         <p className="options-footnote">Highest call OI: {fmt(chain.analytics?.highest_call_oi_strike)} · Highest put OI: {fmt(chain.analytics?.highest_put_oi_strike)}. Data is shown only when the selected provider returns it.</p>
       </>}
       {!chain && !loading && <div className="options-empty">No option-chain data is available from this provider. Yahoo Finance does not provide this supported NIFTY chain integration.</div>}
+    </>}
+
+    {tab === 'contracts' && <>
+      <div className="options-toolbar">
+        <label>Underlying <b>NIFTY 50</b></label>
+        <label>Expiry <input value={expiry} onChange={e => setExpiry(e.target.value)} placeholder="Blank = all available expiries"/></label>
+        <button onClick={loadContracts} disabled={contractsLoading}>{contractsLoading ? 'Refreshing…' : 'Refresh contract master'}</button>
+      </div>
+      <div className="options-empty">Lot size, tick size and freeze quantity are read from the broker contract master on each refresh. Use the current specifications; do not use old lot sizes for new expiries.</div>
+      {contracts && <>
+        <div className="options-kpis"><div><small>VALID CONTRACTS</small><b>{fmt(contracts.count)}</b></div><div><small>REJECTED ROWS</small><b>{fmt(contracts.rejected_rows)}</b></div><div><small>EXPIRY FILTER</small><b>{contracts.expiry_filter || 'All upcoming'}</b></div><div><small>SOURCE</small><b>{contracts.source.toUpperCase()}</b></div></div>
+        <div className="options-table-wrap"><table className="options-table"><thead><tr><th>TRADING SYMBOL</th><th>EXPIRY</th><th>TYPE</th><th>STRIKE</th><th>LOT SIZE</th><th>MINIMUM LOT</th><th>TICK SIZE</th><th>FREEZE QTY</th><th>INSTRUMENT KEY</th></tr></thead><tbody>{contracts.contracts.map(item=><tr key={item.instrument_key}><td>{item.trading_symbol}</td><td>{item.expiry}</td><td>{item.instrument_type}</td><td>{fmt(item.strike_price)}</td><td>{fmt(item.lot_size)}</td><td>{fmt(item.minimum_lot)}</td><td>{fmt(item.tick_size)}</td><td>{fmt(item.freeze_quantity)}</td><td className="mono">{item.instrument_key}</td></tr>)}</tbody></table></div>
+        <p className="options-footnote">{contracts.disclaimer}</p>
+      </>}
+      {!contracts && !contractsLoading && <div className="options-empty">No broker contract master is available. Yahoo Finance does not provide this supported NIFTY derivatives contract feed.</div>}
     </>}
 
     {tab === 'history' && <>
