@@ -12,7 +12,7 @@
 @media(max-width:760px){.smc-backtest-inputs{grid-template-columns:repeat(2,minmax(0,1fr))}}
 
 .smc-review-panel{display:grid;gap:13px}
-.smc-review-summary{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px}
+.smc-review-summary{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:9px}
 .smc-review-create{display:grid;gap:10px;padding:14px;background:#101722;border:1px solid #263649;border-radius:9px}
 .smc-review-create>div:first-child{display:grid;gap:4px}
 .smc-review-create>div:first-child b{font-size:11px;color:#dbe5f2}
