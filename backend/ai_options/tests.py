@@ -1448,3 +1448,119 @@ class PremiumModelExplainabilityTests(SimpleTestCase):
         self.assertTrue(result['available'])
         self.assertEqual(result['base_value'], 0.01)
         self.assertEqual(result['feature_attributions'][0]['feature'], PREMIUM_FEATURES[-1])
+
+
+from .portfolio import weighted_portfolio_metrics
+
+
+class WeightedPortfolioMetricTests(SimpleTestCase):
+    @staticmethod
+    def _series():
+        changes = [0.012, -0.008, 0.015, -0.011, 0.006, -0.014, 0.009, 0.018, -0.007, 0.011,
+                   -0.013, 0.005, 0.014, -0.009, 0.007, -0.016, 0.01, 0.013, -0.006, 0.008,
+                   -0.012, 0.016, -0.005, 0.01, -0.009, 0.014, -0.007, 0.012, -0.004, 0.009]
+        import datetime as dt
+        left = {}
+        right = {}
+        for index, value in enumerate(changes):
+            day = (dt.date(2026, 1, 1) + dt.timedelta(days=index)).isoformat()
+            left[day] = value
+            right[day] = -value
+        return {'AAA': left, 'BBB': right}
+
+    def test_weighted_metrics_report_volatility_concentration_and_variance_contributions(self):
+        result = weighted_portfolio_metrics(self._series(), {'AAA': 60, 'BBB': 40})
+        self.assertEqual(result['status'], 'AVAILABLE')
+        self.assertEqual(result['observations'], 30)
+        self.assertAlmostEqual(result['concentration_hhi'], 0.52, places=4)
+        self.assertAlmostEqual(result['effective_number_of_positions'], 1 / 0.52, places=3)
+        self.assertGreater(result['annualized_volatility_percent'], 0)
+        self.assertEqual(sum(item['gross_normalized_weight_percent'] for item in result['risk_contributions']), 100)
+        self.assertAlmostEqual(sum(item['variance_contribution_percent'] for item in result['risk_contributions']), 100, places=3)
+
+    def test_weighted_metrics_do_not_fill_missing_dates(self):
+        series = self._series()
+        series['BBB'].pop('2026-01-05')
+        series['BBB'].pop('2026-01-06')
+        result = weighted_portfolio_metrics(series, {'AAA': 50, 'BBB': 50})
+        self.assertEqual(result['status'], 'AVAILABLE')
+        self.assertEqual(result['observations'], 28)
+
+    def test_weighted_metrics_return_insufficient_when_complete_case_history_is_too_short(self):
+        series = {'AAA': {'2026-01-01': 0.01}, 'BBB': {'2026-01-02': 0.02}}
+        result = weighted_portfolio_metrics(series, {'AAA': 50, 'BBB': 50})
+        self.assertEqual(result['status'], 'INSUFFICIENT_OVERLAP')
+        self.assertEqual(result['observations'], 0)
+        self.assertNotIn('annualized_volatility_percent', result)
+
+    def test_weighted_metrics_validate_weights(self):
+        series = self._series()
+        with self.assertRaises(ValueError):
+            weighted_portfolio_metrics(series, {'AAA': 50})
+        with self.assertRaises(ValueError):
+            weighted_portfolio_metrics(series, {'AAA': 0, 'BBB': 0})
+        with self.assertRaises(ValueError):
+            weighted_portfolio_metrics(series, {'AAA': float('nan'), 'BBB': 100})
+
+
+class WeightedPortfolioCorrelationAPITests(TestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(username='weighted-correlation-user', password='safe-password-123')
+        self.client = APIClient()
+        self.client.force_authenticate(user=self.user)
+
+    def test_correlation_endpoint_returns_weighted_risk_metrics_when_weights_supplied(self):
+        class Provider:
+            name = 'upstox'
+            def candles(self, symbol, interval='1day', outputsize=120):
+                return PortfolioCorrelationAPITests._candles(symbol)
+
+        with patch('ai_options.views.get_provider', return_value=Provider()):
+            response = self.client.post('/api/options/portfolio/correlation/', {
+                'provider': 'upstox',
+                'symbols': ['AAA', 'BBB'],
+                'weights': {'AAA': 60, 'BBB': 40},
+                'outputsize': 60,
+            }, format='json')
+
+        self.assertEqual(response.status_code, 200)
+        risk = response.data['weighted_portfolio']
+        self.assertEqual(risk['status'], 'AVAILABLE')
+        self.assertEqual(risk['observations'], 29)
+        self.assertGreater(risk['annualized_volatility_percent'], 0)
+        self.assertAlmostEqual(risk['concentration_hhi'], 0.52, places=4)
+        self.assertEqual(len(risk['risk_contributions']), 2)
+
+    def test_weighted_risk_is_unavailable_when_one_symbol_has_no_real_returns(self):
+        class Provider:
+            name = 'upstox'
+            def candles(self, symbol, interval='1day', outputsize=120):
+                if symbol == 'MISSING':
+                    raise MarketDataError('No candle data.')
+                return PortfolioCorrelationAPITests._candles('AAA')
+
+        with patch('ai_options.views.get_provider', return_value=Provider()):
+            response = self.client.post('/api/options/portfolio/correlation/', {
+                'provider': 'upstox',
+                'symbols': ['AAA', 'MISSING'],
+                'weights': {'AAA': 70, 'MISSING': 30},
+            }, format='json')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['weighted_portfolio']['status'], 'INSUFFICIENT_OVERLAP')
+        self.assertEqual(response.data['weighted_portfolio']['observations'], 0)
+
+    def test_invalid_weight_symbol_map_is_rejected(self):
+        class Provider:
+            name = 'upstox'
+            def candles(self, symbol, interval='1day', outputsize=120):
+                return PortfolioCorrelationAPITests._candles(symbol)
+
+        with patch('ai_options.views.get_provider', return_value=Provider()):
+            response = self.client.post('/api/options/portfolio/correlation/', {
+                'provider': 'upstox',
+                'symbols': ['AAA', 'BBB'],
+                'weights': {'AAA': 100},
+            }, format='json')
+
+        self.assertEqual(response.status_code, 400)
