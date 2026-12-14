@@ -10,7 +10,7 @@ def _leg(value):
     def number(source, key):
         raw = source.get(key)
         return float(raw) if isinstance(raw, (int, float)) else None
-    return {'instrument_key': value.get('instrument_key'), 'ltp': number(market, 'ltp'), 'change': number(market, 'close_price'), 'bid': number(market, 'bid_price'), 'ask': number(market, 'ask_price'), 'volume': number(market, 'volume'), 'oi': number(market, 'oi'), 'iv': number(greeks, 'iv'), 'delta': number(greeks, 'delta'), 'gamma': number(greeks, 'gamma'), 'theta': number(greeks, 'theta'), 'vega': number(greeks, 'vega')}
+    return {'instrument_key': value.get('instrument_key'), 'ltp': number(market, 'ltp'), 'previous_close': number(market, 'close_price'), 'bid': number(market, 'bid_price'), 'ask': number(market, 'ask_price'), 'volume': number(market, 'volume'), 'oi': number(market, 'oi'), 'iv': number(greeks, 'iv'), 'delta': number(greeks, 'delta'), 'gamma': number(greeks, 'gamma'), 'theta': number(greeks, 'theta'), 'vega': number(greeks, 'vega')}
 
 def get_option_chain(provider_name='upstox', expiry=None):
     provider = get_provider(provider_name)
@@ -38,4 +38,4 @@ def get_option_chain(provider_name='upstox', expiry=None):
     put_oi = sum(row['put'].get('oi') or 0 for row in normalized)
     max_call = max(normalized, key=lambda row: row['call'].get('oi') or 0)
     max_put = max(normalized, key=lambda row: row['put'].get('oi') or 0)
-    return {'underlying': 'NIFTY', 'spot': float(spot), 'expiry': expiry, 'source': 'upstox', 'status': 'BROKER_FEED', 'as_of': datetime.now(timezone.utc).isoformat(), 'atm_strike': atm, 'pcr': round(put_oi / call_oi, 4) if call_oi else None, 'max_call_oi_strike': max_call['strike'], 'max_put_oi_strike': max_put['strike'], 'total_call_oi': call_oi, 'total_put_oi': put_oi, 'chain': normalized, 'disclaimer': 'Values are returned by the selected Upstox option-chain endpoint. Confirm exchange entitlements and quote freshness before acting.'}
+    return {'underlying': 'NIFTY', 'spot': float(spot), 'expiry': expiry, 'source': 'upstox', 'status': 'BROKER_SNAPSHOT', 'retrieved_at': datetime.now(timezone.utc).isoformat(), 'quote_timestamp': None, 'atm_strike': atm, 'pcr': round(put_oi / call_oi, 4) if call_oi else None, 'max_call_oi_strike': max_call['strike'], 'max_put_oi_strike': max_put['strike'], 'total_call_oi': call_oi, 'total_put_oi': put_oi, 'chain': normalized, 'disclaimer': 'Values are returned by the selected Upstox option-chain endpoint. Confirm exchange entitlements and quote freshness before acting.'}
