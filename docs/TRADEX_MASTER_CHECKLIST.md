@@ -145,7 +145,7 @@ Legend:
 - [x] Enable secure session/CSRF cookies, same-site defaults, clickjacking/content-type/referrer headers and HTTPS/HSTS production defaults (operator must verify TLS/HSTS settings).
 - [~] Token expiry/rotation, browser storage migration, deployment-specific CSRF/CORS allowlists and production rate-limit tuning remain pending.
 - [~] Add user-ownership tests for saved options scanner configurations, journal reviews and paper-signal linking alongside existing SMC/options flows; a complete permission matrix and security regression suite for every user-owned endpoint remain pending.
-- [~] Add dependency, secret and Python static-analysis CI scans (pip-audit, npm audit, Gitleaks and Bandit); container-image scanning and remediation/triage policy remain pending.
+- [~] Dependency, secret and Python static-analysis CI scans (pip-audit, npm audit, Gitleaks and Bandit) are implemented and passed on commit `8922006`; container-image scanning and remediation/triage policy remain pending.
 - [ ] Complete data licensing / broker entitlement review for every deployment and distribution model.
 - [ ] Add deployment backups, migrations policy, error reporting and disaster recovery.
 - [ ] Complete accessibility, keyboard navigation, responsive behavior and browser compatibility review.
