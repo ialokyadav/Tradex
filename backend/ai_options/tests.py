@@ -2333,3 +2333,115 @@ class BrokerAccountAllowlistTests(TestCase):
         response = client.get('/api/options/portfolio/broker/')
         self.assertEqual(response.status_code, 200)
         provider.portfolio_snapshot.assert_called_once()
+
+
+class BrokerPortfolioGreeksAPITests(TestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(
+            username='broker-greeks-user', password='test-password-123', is_staff=True,
+        )
+        self.client = APIClient()
+        self.client.force_authenticate(user=self.user)
+        self.expiry = (date.today() + timedelta(days=14)).isoformat()
+
+    def broker_snapshot(self, positions):
+        provider = Mock()
+        provider.portfolio_snapshot.return_value = {
+            'source': 'upstox',
+            'positions': positions,
+            'holdings': [],
+            'captured_at': '2026-12-15T10:00:00+05:30',
+            'disclaimer': 'Read-only.',
+        }
+        return provider
+
+    @patch('ai_options.views.black_scholes_greeks')
+    @patch('ai_options.views.enrich_option_chain_quotes')
+    @patch('ai_options.views.get_option_chain')
+    @patch('ai_options.views.get_option_contracts')
+    @patch('ai_options.views.get_provider')
+    def test_aggregates_signed_live_nifty_option_positions(
+        self, get_provider_mock, contracts_mock, chain_mock, enrich_mock, greeks_mock,
+    ):
+        get_provider_mock.return_value = self.broker_snapshot([
+            {'instrument_token': 'NSE_FO|NIFTYCE', 'trading_symbol': 'NIFTY CE', 'quantity': 50},
+            {'instrument_token': 'NSE_FO|NIFTYPE', 'trading_symbol': 'NIFTY PE', 'quantity': -25},
+            {'instrument_token': 'NSE_EQ|SBIN', 'trading_symbol': 'SBIN', 'quantity': 10},
+        ])
+        contracts_mock.return_value = {'contracts': [
+            {
+                'instrument_key': 'NSE_FO|NIFTYCE', 'underlying_symbol': 'NIFTY',
+                'instrument_type': 'CE', 'expiry': self.expiry, 'strike_price': 25000, 'lot_size': 25,
+            },
+            {
+                'instrument_key': 'NSE_FO|NIFTYPE', 'underlying_symbol': 'NIFTY',
+                'instrument_type': 'PE', 'expiry': self.expiry, 'strike_price': 25000, 'lot_size': 25,
+            },
+        ]}
+        chain_mock.return_value = {'source': 'upstox', 'expiry': self.expiry}
+        enrich_mock.return_value = {
+            'spot': 25050,
+            'chain': [
+                {'strike': 25000, 'call': {
+                    'instrument_key': 'NSE_FO|NIFTYCE', 'iv': 20, 'ltp': 100,
+                    'quote_status': 'FRESH', 'quote_timestamp': '2026-12-15T10:00:00+05:30',
+                }, 'put': {
+                    'instrument_key': 'NSE_FO|NIFTYPE', 'iv': 22, 'ltp': 90,
+                    'quote_status': 'FRESH', 'quote_timestamp': '2026-12-15T10:00:00+05:30',
+                }},
+            ],
+        }
+        greeks_mock.side_effect = [
+            {'delta': .6, 'gamma': .01, 'theta_per_day': -2, 'vega_per_1pct_iv': 3},
+            {'delta': -.4, 'gamma': .02, 'theta_per_day': -1, 'vega_per_1pct_iv': 2},
+        ]
+
+        response = self.client.get('/api/options/portfolio/broker/greeks/')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['status'], 'AVAILABLE')
+        self.assertEqual(response.data['coverage']['greeks_calculated'], 2)
+        self.assertEqual(response.data['coverage']['skipped'], 1)
+        self.assertEqual(response.data['portfolio_greeks']['delta'], 40.0)
+        self.assertEqual(response.data['positions'][0]['side'], 'BUY')
+        self.assertEqual(response.data['positions'][1]['side'], 'SELL')
+        self.assertEqual(response.data['positions'][1]['quantity_units'], 25)
+        greeks_mock.assert_has_calls([
+            unittest.mock.call(25050, 25000, unittest.mock.ANY, 0.07, 0.2, 'CE'),
+            unittest.mock.call(25050, 25000, unittest.mock.ANY, 0.07, 0.22, 'PE'),
+        ])
+
+    @patch('ai_options.views.enrich_option_chain_quotes')
+    @patch('ai_options.views.get_option_chain')
+    @patch('ai_options.views.get_option_contracts')
+    @patch('ai_options.views.get_provider')
+    def test_excludes_stale_option_quotes_without_filling_them(
+        self, get_provider_mock, contracts_mock, chain_mock, enrich_mock,
+    ):
+        get_provider_mock.return_value = self.broker_snapshot([
+            {'instrument_token': 'NSE_FO|NIFTYCE', 'trading_symbol': 'NIFTY CE', 'quantity': 25},
+        ])
+        contracts_mock.return_value = {'contracts': [{
+            'instrument_key': 'NSE_FO|NIFTYCE', 'underlying_symbol': 'NIFTY',
+            'instrument_type': 'CE', 'expiry': self.expiry, 'strike_price': 25000, 'lot_size': 25,
+        }]}
+        chain_mock.return_value = {'source': 'upstox', 'expiry': self.expiry}
+        enrich_mock.return_value = {'spot': 25050, 'chain': [{
+            'strike': 25000, 'call': {
+                'instrument_key': 'NSE_FO|NIFTYCE', 'iv': 20, 'ltp': 100,
+                'quote_status': 'STALE_OR_UNVERIFIABLE',
+            }, 'put': {},
+        }]}
+
+        response = self.client.get('/api/options/portfolio/broker/greeks/')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['status'], 'NO_FRESH_ELIGIBLE_QUOTES')
+        self.assertEqual(response.data['coverage']['greeks_calculated'], 0)
+        self.assertEqual(response.data['portfolio_greeks']['delta'], 0)
+        self.assertIn('stale', response.data['skipped_positions'][0]['reason'].lower())
+
+    def test_broker_portfolio_greeks_requires_authentication(self):
+        self.client.force_authenticate(None)
+        response = self.client.get('/api/options/portfolio/broker/greeks/')
+        self.assertEqual(response.status_code, 401)
