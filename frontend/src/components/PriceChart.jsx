@@ -26,7 +26,7 @@ export default function PriceChart({ stock, provider }) {
         if (!response.ok) throw new Error('No order-block feed');
         return response.json();
       }),
-      fetch(API + '/api/market/structure/' + encodeURIComponent(stock.symbol) + '/?interval=' + interval + '&provider=' + encodeURIComponent(provider)).then(response => {
+      fetch(API + '/api/smc/analyze/' + encodeURIComponent(stock.symbol) + '/?interval=' + interval + '&provider=' + encodeURIComponent(provider) + '&outputsize=180').then(response => {
         if (!response.ok) throw new Error('No structure feed');
         return response.json();
       }),

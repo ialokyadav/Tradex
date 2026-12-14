@@ -1,0 +1,33 @@
+const API = import.meta.env.VITE_API_BASE || '';
+
+async function request(path, signal) {
+  const response = await fetch(API + path, { signal });
+  const payload = await response.json();
+  if (!response.ok) throw new Error(payload.detail || payload.error || 'SMC service request failed.');
+  return payload;
+}
+
+function query(params) {
+  const search = new URLSearchParams();
+  Object.entries(params).forEach(([key, value]) => {
+    if (value !== undefined && value !== null && value !== '') search.set(key, String(value));
+  });
+  return search.toString();
+}
+
+export function getSMCAnalysis(symbol, { provider, interval = '15min', outputsize = 240, signal } = {}) {
+  return request('/api/smc/analyze/' + encodeURIComponent(symbol) + '/?' + query({ provider, interval, outputsize }), signal);
+}
+
+export function scanSMC({ provider, interval = '15min', symbols = [], limit = 40, signal } = {}) {
+  return request('/api/smc/scan/?' + query({ provider, interval, symbols: symbols.join(','), limit }), signal);
+}
+
+export function backtestSMC(symbol, { provider, interval = '15min', outputsize = 300, reward_risk = 2, max_hold = 30, signal } = {}) {
+  return request('/api/smc/backtest/' + encodeURIComponent(symbol) + '/?' + query({ provider, interval, outputsize, reward_risk, max_hold }), signal);
+}
+
+
+export function getSMCMultiTimeframe(symbol, { provider, intervals = ['5min', '15min', '1h', '4h'], outputsize = 180, signal } = {}) {
+  return request('/api/smc/multi-timeframe/' + encodeURIComponent(symbol) + '/?' + query({ provider, intervals: intervals.join(','), outputsize }), signal);
+}

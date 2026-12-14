@@ -9,7 +9,7 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from .analytics import analyze_market_structure, detect_order_blocks
+from smc.services import analyze_symbol
 from .institutional import get_institutional_activity
 from .models import JournalEntry, WatchlistItem
 from .serializers import JournalEntrySerializer, WatchlistSerializer
@@ -71,12 +71,22 @@ class OrderBlockView(APIView):
     authentication_classes = []
     def get(self, request, symbol):
         try:
-            candles = get_provider(request.query_params.get('provider')).candles(symbol, request.query_params.get('interval', '15min'), 100)
-        except (MarketDataError, ValueError) as exc:
+            analysis = analyze_symbol(
+                symbol,
+                request.query_params.get('provider'),
+                request.query_params.get('interval', '15min'),
+                request.query_params.get('outputsize', 180),
+            )
+        except (MarketDataError, ValueError, TypeError) as exc:
             return Response({'detail': str(exc)}, status=status.HTTP_502_BAD_GATEWAY)
-        zones = detect_order_blocks(candles)
-        provider = get_provider(request.query_params.get('provider'))
-        return Response({'symbol': symbol.upper(), 'source': provider.name, 'method': 'swing break + displacement + opposite-candle heuristic', 'is_educational_heuristic': True, 'disclaimer': 'Candidate price-action zones only; these do not identify institutional orders.', 'zones': zones})
+        return Response({
+            'symbol': symbol.upper(),
+            'source': analysis['provider'],
+            'method': analysis['method'],
+            'is_educational_heuristic': True,
+            'disclaimer': analysis['disclaimer'],
+            'zones': analysis['order_blocks'],
+        })
 
 
 class MarketStructureView(APIView):
@@ -88,20 +98,18 @@ class MarketStructureView(APIView):
     def get(self, request, symbol):
         interval = request.query_params.get('interval', '15min')
         try:
-            candles = get_provider(request.query_params.get('provider')).candles(symbol, interval, 180)
-            analysis = analyze_market_structure(candles)
-        except (MarketDataError, ValueError) as exc:
+            analysis = analyze_symbol(
+                symbol,
+                request.query_params.get('provider'),
+                interval,
+                request.query_params.get('outputsize', 180),
+            )
+        except (MarketDataError, ValueError, TypeError) as exc:
             return Response(
                 {'detail': str(exc)},
                 status=status.HTTP_502_BAD_GATEWAY,
             )
-        provider = get_provider(request.query_params.get('provider'))
-        return Response({
-            'symbol': symbol.upper(),
-            'interval': interval,
-            'source': provider.name,
-            **analysis,
-        })
+        return Response({**analysis, 'source': analysis['provider']})
 
 
 class MarketOrderFlowView(APIView):

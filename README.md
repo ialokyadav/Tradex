@@ -18,6 +18,8 @@ TradeX is a personal market-analysis workspace for Indian equities. It combines 
 - Two real-data providers only: Upstox and Yahoo Finance.
 - Provider-specific market overview and historical candle endpoints.
 - Price-action heuristics for candidate order blocks, BOS/CHoCH, FVGs and liquidity sweeps.
+- Standalone, reusable Smart Money Concepts engine with validated candles, confirmed swing pivots, ATR displacement, zone lifecycle, EMA/RSI/MACD/VWAP context, a ranked scanner, multi-timeframe confluence and a conservative historical OB-retest study.
+- The SMC engine consumes the currently selected Upstox or Yahoo Finance provider through the shared market-data service; it does not create a second broker connection or fabricate fallback candles.
 - Upstox bid/ask depth snapshots; Yahoo Finance does not provide an equivalent order-book feed through this adapter.
 
 ## Run locally
@@ -109,6 +111,10 @@ Pass `?provider=upstox` or `?provider=yahoo` to market-data endpoints. If omitte
 | GET | `/api/market/order-blocks/SBIN/?provider=upstox` | Candidate order-block zones |
 | GET | `/api/market/structure/SBIN/?provider=yahoo` | Order blocks, BOS/CHoCH, FVG and liquidity-sweep candidates |
 | GET | `/api/market/order-flow/SBIN/?provider=upstox` | Upstox displayed bid/ask depth snapshot |
+| GET | `/api/smc/analyze/SBIN/?provider=upstox&interval=15min` | Full reusable SMC analysis, indicators and validated candles |
+| GET | `/api/smc/scan/?provider=yahoo&interval=15min` | Ranked SMC scan across the selected provider's tracked universe |
+| GET | `/api/smc/multi-timeframe/SBIN/?provider=upstox&intervals=5min,15min,1h,4h` | Multi-timeframe bias, score, support and resistance comparison |
+| GET | `/api/smc/backtest/SBIN/?provider=upstox&interval=15min` | Historical order-block retest study with explicit simulation limits |
 | GET | `/api/market/institutional/` | NSE-published institutional activity |
 | POST | `/api/auth/register/` | Create account |
 | POST | `/api/auth/login/` | Login |
@@ -118,6 +124,30 @@ Pass `?provider=upstox` or `?provider=yahoo` to market-data endpoints. If omitte
 | DELETE | `/api/account/journal/{id}/` | Delete a journal entry |
 
 Pass the account token as `Authorization: Token <token>` for authenticated routes.
+
+## Smart Money Engine
+
+The SMC engine is a separate Django app (`backend/smc/`) with a pure analytics core (`engine.py`), a provider adapter (`services.py`), API views and tests. Other TradeX features can reuse `analyze_symbol`, `scan_market` and `backtest_symbol`; the frontend exposes shared functions in `frontend/src/features/smc/api.js`. The dedicated **Smart Money Engine** workspace is separate from the existing Order Blocks page, while the chart overlays consume the same SMC analysis endpoint.
+
+Other backend features can request the engine without knowing which broker is selected:
+
+```python
+from smc.services import analyze_symbol, scan_market
+
+analysis = analyze_symbol("SBIN", provider_name="upstox", interval="15min")
+scanner = scan_market(provider_name="yahoo", interval="1h", symbols="SBIN,RELIANCE,INFY")
+```
+
+Frontend features should use the shared client rather than duplicating endpoint strings:
+
+```javascript
+import { getSMCAnalysis, getSMCMultiTimeframe } from "../features/smc/api";
+
+const analysis = await getSMCAnalysis("SBIN", { provider, interval: "15min" });
+const context = await getSMCMultiTimeframe("SBIN", { provider });
+```
+
+The scanner's score is a rule-based confluence ranking, not a probability of profit. The backtest assumes midpoint entry on the first order-block retest and stop-first handling when target and stop are both touched in one candle. It excludes brokerage, taxes, spreads, slippage, liquidity, partial fills and survivorship bias. It must not be treated as evidence of future profitability. The engine does not identify institutional order ownership, and it does not execute trades.
 
 ## Before deploying publicly
 

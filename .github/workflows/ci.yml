@@ -4,7 +4,7 @@ on:
   push:
     branches: ["main", "feat/**"]
   pull_request:
-    branches: ["main"]
+    branches: ["main", "feat/switchable-real-data-providers"]
 
 jobs:
   backend:
@@ -24,7 +24,7 @@ jobs:
           DJANGO_SECRET_KEY: ci-test-secret-key
           DJANGO_DEBUG: "true"
           MARKET_DATA_PROVIDER: upstox
-        run: python manage.py test market
+        run: python manage.py test
 
   frontend:
     runs-on: ubuntu-latest
