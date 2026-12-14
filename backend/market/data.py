@@ -10,7 +10,8 @@ STOCK_UNIVERSE = [
     {"symbol": "INFY", "name": "Infosys", "sector": "IT"},
     {"symbol": "WIPRO", "name": "Wipro", "sector": "IT"},
     {"symbol": "HCLTECH", "name": "HCL Technologies", "sector": "IT"},
-    {"symbol": "TATAMOTORS", "name": "Tata Motors", "sector": "Auto"},
+    {"symbol": "TMPV", "name": "Tata Motors Passenger Vehicles", "sector": "Auto"},
+    {"symbol": "TMCV", "name": "Tata Motors Commercial Vehicles", "sector": "Auto"},
     {"symbol": "ADANIENT", "name": "Adani Enterprises", "sector": "Diversified"},
     {"symbol": "HDFCBANK", "name": "HDFC Bank", "sector": "Private Banks"},
 ]
