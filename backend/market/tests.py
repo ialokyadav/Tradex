@@ -309,3 +309,47 @@ class MarketBreadthAndDiagnosticsTests(SimpleTestCase):
         self.assertEqual(it['constituent_count'], 2)
         self.assertEqual(it['advancers'], 1)
         self.assertEqual(it['decliners'], 1)
+
+
+class UpstoxGlobalInstrumentsTests(SimpleTestCase):
+    def setUp(self):
+        cache.clear()
+
+    def tearDown(self):
+        cache.clear()
+
+    def test_global_index_quote_is_added_with_provider_latency_metadata(self):
+        provider = UpstoxMarketDataProvider()
+        provider.access_token = 'test-token'
+        provider._instruments = lambda: {
+            'SBIN': 'NSE_EQ|SBIN',
+            'NIFTY 50': 'NSE_INDEX|Nifty 50',
+            'GIFT NIFTY': 'GLOBAL_INDEX|SGX NIFTY',
+        }
+        cache.set('tradex_upstox_global_index_meta_v1', [{
+            'name': 'GIFT NIFTY',
+            'trading_symbol': 'SGX NIFTY',
+            'instrument_key': 'GLOBAL_INDEX|SGX NIFTY',
+            'country': 'India',
+            'latency': '120 Seconds',
+        }], timeout=60)
+        provider._quotes = lambda keys: {
+            'NSE_EQ:SBIN': {
+                'instrument_token': 'NSE_EQ|SBIN',
+                'last_price': 100,
+                'net_change': 1,
+                'ohlc': {'close': 99},
+            },
+            'GLOBAL_INDEX:SGX NIFTY': {
+                'instrument_token': 'GLOBAL_INDEX|SGX NIFTY',
+                'last_price': 25010,
+                'net_change': 10,
+                'ohlc': {'close': 25000},
+            },
+        }
+        with patch.dict(os.environ, {'UPSTOX_ACCESS_TOKEN': 'test-token'}):
+            payload = provider.overview()
+        gift = next(item for item in payload['indices'] if item['symbol'] == 'GIFT NIFTY')
+        self.assertEqual(gift['value'], 25010)
+        self.assertEqual(gift['source_latency'], '120 Seconds')
+        self.assertEqual(gift['country'], 'India')
