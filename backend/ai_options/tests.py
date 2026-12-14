@@ -154,3 +154,74 @@ class OptionsHistoryAndAdvancedToolsTests(TestCase):
         response = APIClient().get('/api/options/strategy/presets/')
         self.assertEqual(response.status_code, 200)
         self.assertGreaterEqual(len(response.data['presets']), 8)
+
+
+from unittest.mock import Mock, patch
+from django.core.management import call_command
+from rest_framework.response import Response
+from .models import SmartAlertEvent
+
+
+class AlertOperationsTests(TestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(username='alert-owner', password='test-password-123')
+        self.client = APIClient()
+        self.client.force_authenticate(user=self.user)
+
+    def test_triggered_alert_is_retained_in_user_event_history(self):
+        SmartAlert.objects.create(
+            user=self.user,
+            symbol='NIFTY',
+            alert_type='PRICE',
+            operator='ABOVE',
+            threshold='25000',
+            provider='upstox',
+        )
+        provider = Mock()
+        provider.name = 'upstox'
+        provider.overview.return_value = {
+            'indices': [{'symbol': 'NIFTY 50', 'value': 25100}],
+            'stocks': [],
+        }
+        with patch('ai_options.views.get_provider', return_value=provider):
+            response = self.client.post('/api/options/alerts/check/', {}, format='json')
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.data['results'][0]['triggered'])
+        self.assertEqual(SmartAlertEvent.objects.filter(user=self.user).count(), 1)
+        events = self.client.get('/api/options/alerts/events/')
+        self.assertEqual(events.status_code, 200)
+        self.assertEqual(events.data[0]['symbol'], 'NIFTY')
+
+    def test_alert_event_history_is_user_scoped(self):
+        SmartAlertEvent.objects.create(
+            user=self.user,
+            symbol='NIFTY',
+            alert_type='PRICE',
+            provider='upstox',
+            value='25100',
+            threshold='25000',
+        )
+        other = get_user_model().objects.create_user(username='different-owner', password='test-password-123')
+        client = APIClient()
+        client.force_authenticate(user=other)
+        self.assertEqual(client.get('/api/options/alerts/events/').data, [])
+
+    def test_scheduled_alert_command_is_safe_when_no_alerts_are_active(self):
+        output = call_command('check_option_alerts', verbosity=0)
+        self.assertIsNone(output)
+
+    def test_scheduler_command_calls_shared_alert_evaluator(self):
+        SmartAlert.objects.create(
+            user=self.user,
+            symbol='NIFTY',
+            alert_type='PRICE',
+            operator='ABOVE',
+            threshold='25000',
+            provider='upstox',
+        )
+        with patch(
+            'ai_options.management.commands.check_option_alerts.SmartAlertCheckView.post',
+            return_value=Response({'results': [{'triggered': True}]}),
+        ) as mocked:
+            call_command('check_option_alerts', verbosity=0)
+        mocked.assert_called_once()
