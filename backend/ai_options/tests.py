@@ -163,7 +163,7 @@ class OptionsHistoryAndAdvancedToolsTests(TestCase):
         self.assertGreaterEqual(len(response.data['presets']), 8)
 
 
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, patch, call
 from django.core.management import call_command
 from rest_framework.response import Response
 from .models import SmartAlertEvent
@@ -2407,7 +2407,7 @@ class BrokerPortfolioGreeksAPITests(TestCase):
         self.assertEqual(response.data['positions'][1]['side'], 'SELL')
         self.assertEqual(response.data['positions'][1]['quantity_units'], 25)
         greeks_mock.assert_has_calls([
-            unittest.mock.call(25050, 25000, unittest.mock.ANY, 0.07, 0.2, 'CE'),
+            call(25050, 25000, unittest.mock.ANY, 0.07, 0.2, 'CE'),
             unittest.mock.call(25050, 25000, unittest.mock.ANY, 0.07, 0.22, 'PE'),
         ])
 
