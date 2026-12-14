@@ -63,7 +63,8 @@ Legend:
 - [x] Add authenticated user-scoped SMC review journal with provider-derived event snapshots, thesis, invalidation condition, tags, outcome, review status and notes.
 - [x] Add a separate market-follow-through measure from the next 2–50 provider candles after capture; report favourable/adverse/flat against the saved directional bias without changing the manual outcome.
 - [x] Add authenticated on-demand evaluation API and `evaluate_smc_reviews` management command for scheduled updates.
-- [~] Screenshot attachments and chart annotations remain pending; follow-through is candle-close context, not fill-level execution or realized P&L.
+- [x] Add structured entry/invalidation/support/resistance/target/note price annotations to each review and render them as horizontal levels on the matching symbol chart for the signed-in owner.
+- [~] Screenshot attachments and image evidence remain pending; follow-through is candle-close context, not fill-level execution or realized P&L.
 - [ ] Add broader scanner catalogue and configurable strategy-specific scans.
 
 ## 5. NIFTY options terminal
