@@ -743,3 +743,139 @@ class PortfolioStressTests(TestCase):
             'positions': [self._position()],
         }, format='json')
         self.assertEqual(response.status_code, 401)
+
+
+from .models import UserRiskProfile, OptionTrade
+from rest_framework.test import APIClient
+from django.utils import timezone as django_timezone
+
+
+class UserRiskPolicyTests(TestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(
+            username='risk-policy-owner',
+            password='test-password-123',
+        )
+        self.client = APIClient()
+        self.client.force_authenticate(user=self.user)
+
+    def _calculate(self, **overrides):
+        payload = {
+            'capital': 100000,
+            'risk_percent': 5,
+            'entry': 100,
+            'stop_loss': 75,
+            'lot_size': 25,
+            'side': 'BUY',
+        }
+        payload.update(overrides)
+        return self.client.post('/api/options/risk/calculate/', payload, format='json')
+
+    def _closed_loss(self, amount=50):
+        now = django_timezone.now()
+        OptionTrade.objects.create(
+            user=self.user,
+            expiry=(now.date() + timedelta(days=5)).isoformat(),
+            strike=25000,
+            option_type='CE',
+            side='BUY',
+            quantity=1,
+            entry_premium=100,
+            exit_premium=100 - amount,
+            charges=0,
+            exit_at=now,
+        )
+
+    def test_get_risk_settings_creates_user_scoped_defaults(self):
+        response = self.client.get('/api/options/risk/settings/')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['settings']['risk_percent'], 1.0)
+        self.assertFalse(response.data['settings']['kill_switch_enabled'])
+        self.assertEqual(UserRiskProfile.objects.filter(user=self.user).count(), 1)
+
+    def test_patch_risk_policy_saves_loss_trade_and_cooldown_limits(self):
+        response = self.client.patch('/api/options/risk/settings/', {
+            'risk_percent': 1.5,
+            'default_lot_size': 50,
+            'max_daily_loss': 1000,
+            'max_weekly_loss': 5000,
+            'max_trades_per_day': 3,
+            'cooldown_minutes': 10,
+            'kill_switch_enabled': True,
+        }, format='json')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['settings']['risk_percent'], 1.5)
+        self.assertEqual(response.data['settings']['default_lot_size'], 50)
+        self.assertEqual(response.data['settings']['max_trades_per_day'], 3)
+        self.assertTrue(response.data['settings']['kill_switch_enabled'])
+
+    def test_kill_switch_blocks_new_sized_risk(self):
+        UserRiskProfile.objects.create(user=self.user, kill_switch_enabled=True)
+        response = self._calculate()
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['status'], 'BLOCKED')
+        self.assertEqual(response.data['quantity_units'], 0)
+        self.assertTrue(any('kill switch' in reason.lower() for reason in response.data['warnings']))
+
+    def test_requested_risk_is_capped_at_saved_per_trade_policy(self):
+        UserRiskProfile.objects.create(user=self.user, risk_percent=1)
+        response = self._calculate(risk_percent=5)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['requested_risk_percent'], 5)
+        self.assertEqual(response.data['effective_risk_percent'], 1)
+        self.assertEqual(response.data['quantity_units'], 25)
+
+    def test_daily_loss_limit_blocks_after_manual_journal_loss(self):
+        self._closed_loss(50)
+        UserRiskProfile.objects.create(user=self.user, max_daily_loss=40)
+        response = self._calculate()
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['guard_context']['daily_realized_pnl'], -50)
+        self.assertEqual(response.data['quantity_units'], 0)
+        self.assertEqual(response.data['status'], 'BLOCKED')
+
+    def test_trade_count_limit_blocks_after_daily_entry(self):
+        now = django_timezone.now()
+        OptionTrade.objects.create(
+            user=self.user,
+            expiry=(now.date() + timedelta(days=5)).isoformat(),
+            strike=25000,
+            option_type='PE',
+            side='BUY',
+            quantity=1,
+            entry_premium=100,
+        )
+        UserRiskProfile.objects.create(user=self.user, max_trades_per_day=1)
+        response = self._calculate()
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['guard_context']['journal_entries_today'], 1)
+        self.assertEqual(response.data['quantity_units'], 0)
+
+    def test_cooldown_blocks_new_sized_risk_after_journal_entry(self):
+        now = django_timezone.now()
+        OptionTrade.objects.create(
+            user=self.user,
+            expiry=(now.date() + timedelta(days=5)).isoformat(),
+            strike=25000,
+            option_type='PE',
+            side='BUY',
+            quantity=1,
+            entry_premium=100,
+        )
+        UserRiskProfile.objects.create(user=self.user, cooldown_minutes=60)
+        response = self._calculate()
+        self.assertEqual(response.status_code, 200)
+        self.assertGreater(response.data['guard_context']['cooldown_remaining_seconds'], 0)
+        self.assertEqual(response.data['quantity_units'], 0)
+
+    def test_risk_endpoints_require_authentication(self):
+        self.client.force_authenticate(user=None)
+        self.assertEqual(self.client.get('/api/options/risk/settings/').status_code, 401)
+        self.assertEqual(self.client.post('/api/options/risk/calculate/', {}).status_code, 401)
+
+    def test_invalid_policy_values_are_rejected(self):
+        response = self.client.patch('/api/options/risk/settings/', {
+            'risk_percent': 101,
+            'max_daily_loss': -1,
+        }, format='json')
+        self.assertEqual(response.status_code, 400)
