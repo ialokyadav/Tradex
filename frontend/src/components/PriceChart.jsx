@@ -29,8 +29,11 @@ function sessionVwapSeries(candles) {
   let cumulativeVolume = 0;
   return candles.map(candle => {
     const timeValue = candle.time ?? candle.timestamp ?? candle.ts;
-    const parsed = typeof timeValue === 'number'
-      ? new Date(timeValue < 1e12 ? timeValue * 1000 : timeValue)
+    const numericTime = typeof timeValue === 'number' || /^\\d+(?:\\.\\d+)?$/.test(String(timeValue || '').trim())
+      ? Number(timeValue)
+      : null;
+    const parsed = numericTime != null
+      ? new Date(numericTime < 1e12 ? numericTime * 1000 : numericTime)
       : new Date(timeValue);
     const volume = Number(candle.volume ?? candle.vol);
     const high = Number(candle.high);
@@ -153,14 +156,9 @@ export default function PriceChart({ stock, provider }) {
     ...(structure?.structure_breaks || []).map(event => Number(event.level)),
     ...(structure?.liquidity_sweeps || []).map(event => Number(event.level)),
   ].filter(Number.isFinite);
-  const min = Math.min(...candles.map(candle => candle.low), Number(stock.low), ...levelValues, ...visibleIndicatorValues) * 0.998;
-  const max = Math.max(...candles.map(candle => candle.high), Number(stock.high), ...levelValues, ...visibleIndicatorValues) * 1.002;
-  const y = value => top + (max - value) / (max - min) * (h - top - bottom);
-  const x = index => left + index * ((w - left - right) / candles.length) + 3;
-  const candleW = Math.max(4, (w - left - right) / candles.length * 0.48);
   const ema20 = emaSeries(candles, 20);
   const ema50 = emaSeries(candles, 50);
-  const vwap = sessionVwapSeries(candles);
+  const vwap = range === '1D' ? candles.map(() => null) : sessionVwapSeries(candles);
   const bollinger = bollingerSeries(candles);
   const visibleIndicatorValues = [
     ...(indicators.ema20 ? ema20 : []),
@@ -168,6 +166,11 @@ export default function PriceChart({ stock, provider }) {
     ...(indicators.vwap ? vwap : []),
     ...(indicators.bollinger ? bollinger.flatMap(value => value ? [value.upper, value.lower] : []) : []),
   ].filter(value => Number.isFinite(value));
+  const min = Math.min(...candles.map(candle => candle.low), Number(stock.low), ...levelValues, ...visibleIndicatorValues) * 0.998;
+  const max = Math.max(...candles.map(candle => candle.high), Number(stock.high), ...levelValues, ...visibleIndicatorValues) * 1.002;
+  const y = value => top + (max - value) / (max - min) * (h - top - bottom);
+  const x = index => left + index * ((w - left - right) / candles.length) + 3;
+  const candleW = Math.max(4, (w - left - right) / candles.length * 0.48);
   const last = candles[candles.length - 1].close;
   const priceLineY = y(last);
   const labels = Array.from({ length: 5 }, (_, index) => max - (max - min) * index / 4);
