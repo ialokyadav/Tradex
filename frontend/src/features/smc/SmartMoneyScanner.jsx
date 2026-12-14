@@ -174,6 +174,14 @@ export default function SmartMoneyScanner({ provider, stocks = [], onOpenChart }
           <Metric label="EMA 9 / 21 / 50" value={[indicators.ema_9, indicators.ema_21, indicators.ema_50].filter(Number.isFinite).map(value => value.toFixed(2)).join(' / ') || '—'} note="Trend context"/>
           <Metric label="RELATIVE VOLUME" value={summary.relative_volume == null ? 'N/A' : summary.relative_volume + 'x'} note="Latest vs prior 20 bars"/>
           <Metric label="VWAP" value={money(indicators.vwap)} note="Volume-weighted average"/>
+          <Metric label="SMA 20 / 50" value={[indicators.sma_20, indicators.sma_50].filter(Number.isFinite).map(value => value.toFixed(2)).join(' / ') || '—'} note="Simple moving averages"/>
+          <Metric label="BOLLINGER 20" value={money(indicators.bollinger_lower_20) + ' — ' + money(indicators.bollinger_upper_20)} note="20-bar mean ± 2 standard deviations"/>
+          <Metric label="ADX 14" value={indicators.adx_14 ?? '—'} note={'+DI ' + (indicators.plus_di_14 ?? '—') + ' · −DI ' + (indicators.minus_di_14 ?? '—')}/>
+          <Metric label="STOCHASTIC 14" value={(indicators.stochastic_k_14 ?? '—') + ' / ' + (indicators.stochastic_d_3 ?? '—')} note="%K / %D"/>
+          <Metric label="SUPERTREND 10×3" value={money(indicators.supertrend_10_3)} note={(indicators.supertrend_direction || 'unknown').toUpperCase()}/>
+          <Metric label="LAST-CANDLE PIVOTS" value={money(indicators.last_candle_pivot)} note={'R1 ' + money(indicators.last_candle_r1) + ' · S1 ' + money(indicators.last_candle_s1)}/>
+          <Metric label="R2 / S2" value={money(indicators.last_candle_r2) + ' / ' + money(indicators.last_candle_s2)} note="Derived from latest candle H/L/C"/>
+          <Metric label="VOLUME PROFILE NODES" value={(indicators.volume_profile_high_volume_nodes || []).map(item => money(item.price)).join(' · ') || '—'} note="12-bin volume-weighted typical-price approximation"/>
           <Metric label="SUPPORT" value={money(summary.support)} note="Nearest confirmed swing low"/>
           <Metric label="RESISTANCE" value={money(summary.resistance)} note="Nearest confirmed swing high"/>
         </div>
