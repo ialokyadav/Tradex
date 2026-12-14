@@ -17,7 +17,7 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
   const [expiryData, setExpiryData] = useState(null);
   const [riskResult, setRiskResult] = useState(null);
   const [riskForm, setRiskForm] = useState({ capital: '100000', risk_percent: '1', entry: '100', stop_loss: '75', lot_size: '25', daily_pnl: '0', max_daily_loss: '3000' });
-  const [leg, setLeg] = useState({ type: 'CE', side: 'BUY', strike: '26000', premium: '100', quantity: '1' });
+  const [legs, setLegs] = useState([{ type: 'CE', side: 'BUY', strike: '26000', premium: '100', quantity: '1' }]);
   const [scenario, setScenario] = useState('26000');
 
   async function loadChain() {
@@ -74,7 +74,7 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
     try {
       const strike = Number(leg.strike);
       const center = Number(scenario);
-      const response = await fetch(`${API}/api/options/strategy/payoff/`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ legs: [{ ...leg, strike, premium: Number(leg.premium), quantity: Number(leg.quantity) }], expiry_spots: [center * .95, center * .975, center, center * 1.025, center * 1.05] }) });
+      const response = await fetch(`${API}/api/options/strategy/payoff/`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ legs: legs.map(item => ({ ...item, strike: Number(item.strike), premium: Number(item.premium), quantity: Number(item.quantity) })), expiry_spots: [center * .95, center * .975, center, center * 1.025, center * 1.05] }) });
       const data = await response.json();
       if (!response.ok) throw new Error(data.detail || 'Payoff calculation failed.');
       setPayoff(data.scenarios);
@@ -126,15 +126,15 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
     </>}
 
     {tab === 'strategy' && <>
-      <div className="options-toolbar strategy-inputs">
-        <label>Option <select value={leg.type} onChange={e => setLeg({...leg,type:e.target.value})}><option>CE</option><option>PE</option></select></label>
-        <label>Side <select value={leg.side} onChange={e => setLeg({...leg,side:e.target.value})}><option>BUY</option><option>SELL</option></select></label>
-        <label>Strike <input type="number" value={leg.strike} onChange={e => setLeg({...leg,strike:e.target.value})}/></label>
-        <label>Premium <input type="number" value={leg.premium} onChange={e => setLeg({...leg,premium:e.target.value})}/></label>
-        <label>Qty <input type="number" min="1" value={leg.quantity} onChange={e => setLeg({...leg,quantity:e.target.value})}/></label>
-        <label>Spot center <input type="number" value={scenario} onChange={e => setScenario(e.target.value)}/></label>
-        <button onClick={calculatePayoff}>Calculate payoff</button>
-      </div>
+      {legs.map((leg,index) => <div className="options-toolbar strategy-inputs" key={index}>
+        <label>Leg {index+1} <select value={leg.type} onChange={e => setLegs(legs.map((item,i)=>i===index?{...item,type:e.target.value}:item))}><option>CE</option><option>PE</option></select></label>
+        <label>Side <select value={leg.side} onChange={e => setLegs(legs.map((item,i)=>i===index?{...item,side:e.target.value}:item))}><option>BUY</option><option>SELL</option></select></label>
+        <label>Strike <input type="number" value={leg.strike} onChange={e => setLegs(legs.map((item,i)=>i===index?{...item,strike:e.target.value}:item))}/></label>
+        <label>Premium <input type="number" value={leg.premium} onChange={e => setLegs(legs.map((item,i)=>i===index?{...item,premium:e.target.value}:item))}/></label>
+        <label>Qty <input type="number" min="1" value={leg.quantity} onChange={e => setLegs(legs.map((item,i)=>i===index?{...item,quantity:e.target.value}:item))}/></label>
+        {legs.length>1 && <button onClick={()=>setLegs(legs.filter((_,i)=>i!==index))}>Remove leg</button>}
+      </div>)}
+      <div className="options-toolbar"><label>Expiry spot center <input type="number" value={scenario} onChange={e => setScenario(e.target.value)}/></label><button onClick={()=>setLegs([...legs,{type:'PE',side:'BUY',strike:'25800',premium:'100',quantity:'1'}])} disabled={legs.length>=8}>Add option leg</button><button onClick={calculatePayoff}>Calculate payoff</button></div>
       <div className="options-empty">Payoff uses the premium and quantity you enter. Use broker quotes to fill these values; this calculator does not assume a lot size or margin requirement.</div>
       {payoff && <div className="options-kpis">{payoff.map(point => <div key={point.spot}><small>EXPIRY SPOT {fmt(point.spot)}</small><b className={point.pnl >= 0 ? 'positive' : 'negative'}>{money(point.pnl)}</b></div>)}</div>}
     </>}
