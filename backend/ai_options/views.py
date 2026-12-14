@@ -3,6 +3,7 @@ import math
 import re
 from decimal import Decimal, InvalidOperation
 
+from django.db import IntegrityError
 from django.db.models import Q
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -24,7 +25,7 @@ from .data import archive_option_chain, enrich_option_chain_quotes, get_option_c
 from .expiry import expiry_analytics
 from .greeks import black_scholes_greeks
 from .ml import train
-from .models import OptionChainSnapshot, OptionTrade, PaperSignal, SmartAlert, SmartAlertEvent, UserRiskProfile
+from .models import OptionChainSnapshot, OptionTrade, PaperSignal, SmartAlert, SmartAlertEvent, UserRiskProfile, RiskPreset
 from .premium_ml import forecast_chain_premiums, train_premium_forecaster
 from .risk import calculate_position_risk
 from .signals import build_recommendation
@@ -1486,4 +1487,131 @@ class PaperSignalEvaluateView(APIView):
             'results': results,
             'count': len(results),
             'detail': 'Only new completed underlying candles and distinct post-signal fresh option quote snapshots are counted. Premium marks are not fills or realized net P&L.',
+        })
+
+
+RISK_PRESET_DECIMAL_FIELDS = {'risk_percent', 'max_daily_loss', 'max_weekly_loss', 'max_exposure'}
+RISK_PRESET_INTEGER_FIELDS = {'default_lot_size', 'max_trades_per_day', 'cooldown_minutes'}
+RISK_PRESET_BOOLEAN_FIELDS = {'kill_switch_enabled'}
+RISK_PRESET_FIELDS = RISK_PRESET_DECIMAL_FIELDS | RISK_PRESET_INTEGER_FIELDS | RISK_PRESET_BOOLEAN_FIELDS
+
+
+def _validated_risk_preset_settings(raw):
+    if not isinstance(raw, dict) or not raw:
+        raise ValueError('settings must be a non-empty object.')
+    unknown = set(raw) - RISK_PRESET_FIELDS
+    if unknown:
+        raise ValueError(f'Unsupported risk setting(s): {", ".join(sorted(unknown))}.')
+    cleaned = {}
+    for field, value in raw.items():
+        if field in RISK_PRESET_DECIMAL_FIELDS:
+            if value in (None, '') and field != 'risk_percent':
+                cleaned[field] = None
+                continue
+            number = Decimal(str(value))
+            if not number.is_finite():
+                raise ValueError(f'{field} must be finite.')
+            if field == 'risk_percent' and not Decimal('0') < number <= Decimal('100'):
+                raise ValueError('risk_percent must be in (0, 100].')
+            if field != 'risk_percent' and number < 0:
+                raise ValueError(f'{field} cannot be negative.')
+            cleaned[field] = str(number)
+        elif field in RISK_PRESET_INTEGER_FIELDS:
+            if value in (None, '') and field == 'max_trades_per_day':
+                cleaned[field] = None
+                continue
+            if isinstance(value, bool) or str(int(value)) != str(value).strip() and not isinstance(value, int):
+                raise ValueError(f'{field} must be a whole number.')
+            number = int(value)
+            limits = {
+                'default_lot_size': (1, 10000000),
+                'max_trades_per_day': (1, 1000),
+                'cooldown_minutes': (0, 1440),
+            }
+            low, high = limits[field]
+            if not low <= number <= high:
+                raise ValueError(f'{field} must be between {low} and {high}.')
+            cleaned[field] = number
+        else:
+            if not isinstance(value, bool):
+                raise ValueError(f'{field} must be true or false.')
+            cleaned[field] = value
+    return cleaned
+
+
+def _risk_preset_payload(preset):
+    return {
+        'id': preset.id,
+        'name': preset.name,
+        'settings': preset.settings,
+        'created_at': preset.created_at,
+        'updated_at': preset.updated_at,
+    }
+
+
+class RiskPresetListCreateView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        rows = RiskPreset.objects.filter(user=request.user)
+        return Response({'count': rows.count(), 'results': [_risk_preset_payload(item) for item in rows]})
+
+    def post(self, request):
+        name = str(request.data.get('name', '')).strip()
+        if not name or len(name) > 48:
+            return Response({'detail': 'Preset name is required and must be at most 48 characters.'}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            settings_payload = _validated_risk_preset_settings(request.data.get('settings'))
+            preset = RiskPreset.objects.create(user=request.user, name=name, settings=settings_payload)
+        except (ValueError, TypeError, InvalidOperation, OverflowError) as exc:
+            return Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        except IntegrityError:
+            return Response({'detail': 'A preset with this name already exists.'}, status=status.HTTP_409_CONFLICT)
+        return Response(_risk_preset_payload(preset), status=status.HTTP_201_CREATED)
+
+
+class RiskPresetDetailView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def patch(self, request, preset_id):
+        preset = get_object_or_404(RiskPreset, id=preset_id, user=request.user)
+        name = str(request.data.get('name', preset.name)).strip()
+        if not name or len(name) > 48:
+            return Response({'detail': 'Preset name must be between 1 and 48 characters.'}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            settings_payload = _validated_risk_preset_settings(request.data['settings']) if 'settings' in request.data else preset.settings
+            preset.name = name
+            preset.settings = settings_payload
+            preset.save(update_fields=['name', 'settings', 'updated_at'])
+        except (ValueError, TypeError, InvalidOperation, OverflowError) as exc:
+            return Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        except IntegrityError:
+            return Response({'detail': 'A preset with this name already exists.'}, status=status.HTTP_409_CONFLICT)
+        return Response(_risk_preset_payload(preset))
+
+    def delete(self, request, preset_id):
+        preset = get_object_or_404(RiskPreset, id=preset_id, user=request.user)
+        preset.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class RiskPresetApplyView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, preset_id):
+        preset = get_object_or_404(RiskPreset, id=preset_id, user=request.user)
+        profile, _ = UserRiskProfile.objects.get_or_create(user=request.user)
+        for field, value in preset.settings.items():
+            if field in RISK_PRESET_FIELDS:
+                if field in RISK_PRESET_DECIMAL_FIELDS:
+                    setattr(profile, field, Decimal(value) if value is not None else None)
+                else:
+                    setattr(profile, field, value)
+        profile.save()
+        return Response({
+            'applied': True,
+            'preset': _risk_preset_payload(preset),
+            'settings': _risk_profile_payload(profile),
+            'context': _user_risk_context(request.user, profile),
+            'detail': 'Preset applied to your active risk policy. Existing trades and broker positions are unchanged.',
         })
