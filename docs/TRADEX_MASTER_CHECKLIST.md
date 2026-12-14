@@ -16,7 +16,7 @@ Legend:
 - [x] Upstox GET requests use bounded retries for timeouts, HTTP 429 and transient 5xx responses; 401/403/429 errors have clearer messages.
 - [~] Validate Upstox credentials, instrument keys, entitlements, rate limits and every endpoint with the user's live account.
 - [~] Show request latency, last-success timestamps and stale-data warnings consistently across all workspaces.
-- [~] Yahoo Finance now has bounded retries and a process-local circuit breaker with explicit unavailable errors; provider-wide request budgets and distributed circuit state remain pending.
+- [~] Yahoo Finance now has bounded retries, explicit unavailable errors and a process-local circuit breaker with a single half-open recovery probe; provider-wide request budgets and distributed circuit state remain pending.
 - [x] Add environment-driven PostgreSQL DATABASE_URL and Redis cache configuration; SQLite and LocMem remain local defaults.
 - [~] Managed secrets, production host/reverse-proxy configuration, external database provisioning and deployment runbooks remain operator-managed.
 - [ ] Add audit logs, structured logs, metrics, tracing and operational health dashboard.
@@ -144,8 +144,8 @@ Legend:
 - [~] Frontend token storage and auth lifecycle need end-to-end security review and stronger browser storage/session protections.
 - [x] Enable secure session/CSRF cookies, same-site defaults, clickjacking/content-type/referrer headers and HTTPS/HSTS production defaults (operator must verify TLS/HSTS settings).
 - [~] Token expiry/rotation, browser storage migration, deployment-specific CSRF/CORS allowlists and production rate-limit tuning remain pending.
-- [ ] Add permission tests for every user-owned object endpoint and security regression suite.
-- [ ] Add dependency, secret, container and static-analysis scanning.
+- [~] Add user-ownership tests for saved options scanner configurations and existing SMC/options flows; a complete permission matrix and security regression suite for every user-owned endpoint remain pending.
+- [~] Add dependency, secret and Python static-analysis CI scans (pip-audit, npm audit, Gitleaks and Bandit); container-image scanning and remediation/triage policy remain pending.
 - [ ] Complete data licensing / broker entitlement review for every deployment and distribution model.
 - [ ] Add deployment backups, migrations policy, error reporting and disaster recovery.
 - [ ] Complete accessibility, keyboard navigation, responsive behavior and browser compatibility review.
@@ -158,7 +158,7 @@ Legend:
 - [x] Add API and evaluator tests for paper-signal capture, user scoping, abstention behavior, new-candle gating and outcome labels.
 - [x] Add SMC review-journal API tests for provider snapshot capture, user scoping, manual outcome updates, and bullish/bearish/neutral candle follow-through.
 - [x] Deterministic tests cover provider behavior, SMC analytics, options analytics/risk, journal/alerts, market internals calculations and Upstox retry policy.
-- [~] CI is being rerun after scanner API validation fix; latest-head backend and frontend results must both pass before merge.
+- [~] Backend/frontend CI and the new security workflows are being rerun after scanner, Yahoo resilience and saved-configuration changes; latest-head results must pass before merge.
 - [ ] Add frontend component/integration tests and browser-based end-to-end workflows.
 - [ ] Add opt-in live Upstox smoke tests that never store credentials in CI.
 - [ ] Add load, timeout, retry, concurrency, reconnect and stale-data tests.
