@@ -19,7 +19,7 @@ Legend:
 - [~] Yahoo Finance now has bounded retries, explicit unavailable errors and a process-local circuit breaker with a single half-open recovery probe; provider-wide request budgets and distributed circuit state remain pending.
 - [x] Add environment-driven PostgreSQL DATABASE_URL and Redis cache configuration; SQLite and LocMem remain local defaults.
 - [~] Managed secrets, production host/reverse-proxy configuration, external database provisioning and deployment runbooks remain operator-managed.
-- [ ] Add audit logs, structured logs, metrics, tracing and operational health dashboard.
+- [~] Structured JSON request logs now include request ID, method, path, status and duration without query strings or request bodies; durable audit logs, metrics, tracing and operational health dashboard remain pending.
 
 ## 2. Market overview and market breadth
 - [x] Provider-backed index and equity quotes, historical OHLCV candles, sector averages and watchlist.
@@ -135,7 +135,7 @@ Legend:
 - [~] The scheduled worker requires operator-configured cron/task scheduling and a persistent database; there is no hosted scheduler configured by code alone.
 - [x] Add opt-in email notifications per alert, persisted delivery status, attempt count, one-minute retry and stale-SENDING recovery through the scheduled worker.
 - [~] SMS/push channels, delivery provider receipts, richer notification preferences and exactly-once delivery across multiple hosts remain pending.
-- [ ] Add journal screenshots, tags, richer reviews and prediction-to-outcome attribution.
+- [~] NIFTY options journal now supports user-scoped tags, review status/notes and linking a trade to an owned paper signal with its underlying/premium outcome status; private trade screenshot attachments and richer attribution/performance analysis remain pending.
 - [~] Portfolio holdings and positions are user-entered only; live broker portfolio sync is not implemented.
 
 ## 9. Security, compliance and reliability
@@ -144,7 +144,7 @@ Legend:
 - [~] Frontend token storage and auth lifecycle need end-to-end security review and stronger browser storage/session protections.
 - [x] Enable secure session/CSRF cookies, same-site defaults, clickjacking/content-type/referrer headers and HTTPS/HSTS production defaults (operator must verify TLS/HSTS settings).
 - [~] Token expiry/rotation, browser storage migration, deployment-specific CSRF/CORS allowlists and production rate-limit tuning remain pending.
-- [~] Add user-ownership tests for saved options scanner configurations and existing SMC/options flows; a complete permission matrix and security regression suite for every user-owned endpoint remain pending.
+- [~] Add user-ownership tests for saved options scanner configurations, journal reviews and paper-signal linking alongside existing SMC/options flows; a complete permission matrix and security regression suite for every user-owned endpoint remain pending.
 - [~] Add dependency, secret and Python static-analysis CI scans (pip-audit, npm audit, Gitleaks and Bandit); container-image scanning and remediation/triage policy remain pending.
 - [ ] Complete data licensing / broker entitlement review for every deployment and distribution model.
 - [ ] Add deployment backups, migrations policy, error reporting and disaster recovery.
@@ -158,7 +158,7 @@ Legend:
 - [x] Add API and evaluator tests for paper-signal capture, user scoping, abstention behavior, new-candle gating and outcome labels.
 - [x] Add SMC review-journal API tests for provider snapshot capture, user scoping, manual outcome updates, and bullish/bearish/neutral candle follow-through.
 - [x] Deterministic tests cover provider behavior, SMC analytics, options analytics/risk, journal/alerts, market internals calculations and Upstox retry policy.
-- [~] Backend/frontend CI and the new security workflows are being rerun after scanner, Yahoo resilience and saved-configuration changes; latest-head results must pass before merge.
+- [~] Backend/frontend CI and security workflows are being rerun after scanner, Yahoo resilience, structured logging and journal review changes; latest-head results must pass before merge.
 - [ ] Add frontend component/integration tests and browser-based end-to-end workflows.
 - [ ] Add opt-in live Upstox smoke tests that never store credentials in CI.
 - [ ] Add load, timeout, retry, concurrency, reconnect and stale-data tests.
