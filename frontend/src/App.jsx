@@ -429,8 +429,12 @@ function MarketCalendarPage() {
     {error && <div className="data-notice sample"><span>CALENDAR ERROR</span>{error}</div>}
     {loading && <div className="empty-state">Loading published NSE calendar…</div>}
     {session && <section className="panel institution-panel">
-      <div className="panel-heading"><div><h3>Session estimate · {session.date}</h3><p>{statusCopy} · {session.timezone || 'Asia/Kolkata'} · 09:15–15:30</p></div><b>{statusLabel.replaceAll('_',' ')}</b></div>
-      {session.holiday && <p className="options-empty">Exchange holiday: {session.holiday.name}</p>}
+      <div className="panel-heading"><div><h3>Session estimates · {session.date}</h3><p>{statusCopy} · {session.timezone || 'Asia/Kolkata'} · 09:15–15:30</p></div><b>{statusLabel.replaceAll('_',' ')}</b></div>
+      {session.segment_status && <div className="options-kpis">
+        <div><small>CASH EQUITY</small><b>{session.segment_status.EQUITY?.status?.replaceAll('_',' ') || 'Unavailable'}</b><small>{session.segment_status.EQUITY?.holiday?.name || session.segment_status.EQUITY?.special_session?.name || 'Calendar / clock estimate'}</small></div>
+        <div><small>F&amp;O</small><b>{session.segment_status['F&O']?.status?.replaceAll('_',' ') || 'Unavailable'}</b><small>{session.segment_status['F&O']?.holiday?.name || session.segment_status['F&O']?.special_session?.name || 'Calendar / clock estimate'}</small></div>
+      </div>}
+      {session.holiday && <p className="options-empty">Cash-equity holiday: {session.holiday.name}</p>}
       {session.special_session && <p className="options-empty">{session.special_session.name}. {session.special_session.note || ''}</p>}
       <small>{session.note || session.detail || 'Session status from published exchange calendar.'}</small>
     </section>}
