@@ -263,3 +263,65 @@ TradeX currently bundles the official 2026 NSE equity and equity-derivatives hol
 
 
 The strategy library provides common single-expiry option structures and an expiry payoff/risk calculator. Calendar and diagonal spreads are excluded from the expiry-only comparison because separate expiries require time-value repricing; covered calls and protective puts require an underlying-equity leg that this options-only builder does not model. Naked short calls can have unlimited loss, which the risk profile labels explicitly.
+
+
+### Upstox V3 streaming (optional, read-only)
+
+The Overview page includes a live-tick panel for signed-in users. It is supplied by an optional backend worker which receives Upstox V3 Protobuf ticks and broadcasts only server-allowlisted instruments through an authenticated TradeX WebSocket. Yahoo Finance remains REST/historical-only in this adapter. A stream connection is not guaranteed to receive ticks outside exchange sessions.
+
+**Prerequisites:** Redis, an Upstox access token with the required market-data entitlement, and the optional Upstox SDK.
+
+1. Install the base backend dependencies and streaming decoder:
+
+```bash
+cd backend
+source .venv/bin/activate
+pip install -r requirements.txt
+pip install -r requirements-streaming.txt
+```
+
+2. Start Redis in another terminal (Homebrew example):
+
+```bash
+brew services start redis
+redis-cli ping
+```
+
+3. In the repository root `.env`, configure the token and the allowlist. Keep the token private and do not commit this file:
+
+```dotenv
+MARKET_DATA_PROVIDER=upstox
+UPSTOX_ACCESS_TOKEN=your_upstox_access_token
+REDIS_URL=redis://127.0.0.1:6379/1
+TRADEX_STREAM_INSTRUMENT_KEYS=NSE_INDEX|Nifty 50,NSE_INDEX|Nifty Bank,NSE_INDEX|India VIX
+```
+
+4. Start Django through ASGI (not the WSGI-only deployment entry point) from `backend/`:
+
+```bash
+daphne config.asgi:application -b 127.0.0.1 -p 8000
+```
+
+5. In another backend terminal, start the Upstox feed worker. Its subscription is limited to the configured instrument allowlist:
+
+```bash
+cd backend
+source .venv/bin/activate
+python manage.py stream_upstox_market_data --mode full
+```
+
+Use `--mode ltpc` for last-traded-price/close-only updates. The worker reconnects with bounded backoff and responds to WebSocket heartbeats. Stop it with Ctrl+C.
+
+6. Start the frontend as usual:
+
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+Open `http://localhost:5173`, sign in, and view **Overview → Upstox live market stream**. The Vite development proxy forwards `/ws/` to Django ASGI. If the worker is not running, Redis is unreachable, the token/entitlement is invalid, or the instrument is not in the allowlist, the panel reports that state rather than showing placeholder ticks.
+
+The stream worker is separate from the REST market-data provider and requires Redis for cross-process fanout. The current allowlist defaults to NIFTY 50, BANK NIFTY and India VIX; change it only to valid Upstox instrument keys that your account is entitled to receive. Upstox V3 documents binary Protobuf messages, the required `Authorization` and `Accept: */*` headers, connection/subscription limits and heartbeat pings. TradeX enforces its own smaller browser allowlist and does not expose the broker token to the browser. [Official Upstox V3 feed documentation](https://upstox.com/developer/api-documentation/v3/get-market-data-feed/).
+
+**Validation boundary:** CI can test the ASGI consumer, authentication, allowlist and normalized message helpers, but actual Upstox connectivity, instrument permissions, Redis operation and live tick delivery must be smoke-tested with your own credentials and environment. This worker is market-data-only; it cannot place orders.
