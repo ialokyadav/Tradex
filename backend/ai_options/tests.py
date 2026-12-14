@@ -1,6 +1,7 @@
 from django.test import SimpleTestCase
 from .analytics import option_analytics, strategy_payoff
 from .greeks import black_scholes_greeks
+from .risk import calculate_position_risk
 
 class OptionsAnalyticsTests(SimpleTestCase):
     def test_pcr_and_max_pain(self):
@@ -14,3 +15,10 @@ class OptionsAnalyticsTests(SimpleTestCase):
         result = black_scholes_greeks(100, 100, 30, 0.07, 0.2, 'CE')
         self.assertGreater(result['gamma'], 0)
         self.assertGreater(result['vega_per_1pct_iv'], 0)
+    def test_position_size_respects_risk_and_lot(self):
+        result = calculate_position_risk(100000, 1, 100, 75, 25)
+        self.assertEqual(result['quantity_units'] % 25, 0)
+        self.assertLessEqual(result['max_loss_at_stop'], 1000)
+    def test_daily_loss_limit_blocks_new_risk(self):
+        result = calculate_position_risk(100000, 1, 100, 75, 25, daily_pnl=-5000, max_daily_loss=5000)
+        self.assertEqual(result['quantity_units'], 0)
