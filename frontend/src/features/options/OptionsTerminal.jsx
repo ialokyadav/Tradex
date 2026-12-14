@@ -70,6 +70,8 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
   const [journalData, setJournalData] = useState(null);
   const [journalForm, setJournalForm] = useState({ expiry: '', strike: '', option_type: 'CE', side: 'BUY', quantity: '1', entry_premium: '', charges: '0', strategy_id: '', setup: '', entry_notes: '', tags: '', paper_signal_id: '' });
   const [journalReviewDrafts, setJournalReviewDrafts] = useState({});
+  const [journalEvidenceFiles, setJournalEvidenceFiles] = useState({});
+  const [journalEvidenceBusy, setJournalEvidenceBusy] = useState({});
   const [exitPremiums, setExitPremiums] = useState({});
   const [brokerPortfolio, setBrokerPortfolio] = useState(null);
   const [brokerPortfolioLoading, setBrokerPortfolioLoading] = useState(false);
@@ -342,6 +344,61 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.detail || 'Unable to save journal review.');
+      await loadOptionJournal();
+    } catch (err) { setError(err.message); }
+  }
+
+  async function uploadOptionTradeEvidence(id) {
+    const token = localStorage.getItem('tradex_token');
+    const file = journalEvidenceFiles[id];
+    if (!token || !file) { setError('Choose a screenshot and sign in before uploading.'); return; }
+    const form = new FormData();
+    form.append('file', file);
+    setJournalEvidenceBusy({...journalEvidenceBusy, [id]: true});
+    try {
+      const response = await fetch(`${API}/api/options/journal/${id}/evidence/`, {
+        method: 'POST', headers: { Authorization: `Token ${token}` }, body: form,
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Unable to upload trade screenshot.');
+      setJournalEvidenceFiles({...journalEvidenceFiles, [id]: null});
+      await loadOptionJournal();
+    } catch (err) { setError(err.message); }
+    finally { setJournalEvidenceBusy({...journalEvidenceBusy, [id]: false}); }
+  }
+
+  async function openOptionTradeEvidence(evidenceId) {
+    const token = localStorage.getItem('tradex_token');
+    if (!token) { setError('Sign in to view private trade evidence.'); return; }
+    try {
+      const response = await fetch(`${API}/api/options/journal/evidence/${evidenceId}/`, {
+        headers: { Authorization: `Token ${token}` },
+      });
+      if (!response.ok) {
+        const data = await response.json().catch(() => ({}));
+        throw new Error(data.detail || 'Unable to open private screenshot.');
+      }
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const opened = window.open(url, '_blank', 'noopener,noreferrer');
+      if (!opened) {
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = 'tradex-trade-evidence';
+        link.click();
+      }
+      window.setTimeout(() => URL.revokeObjectURL(url), 60000);
+    } catch (err) { setError(err.message); }
+  }
+
+  async function deleteOptionTradeEvidence(evidenceId) {
+    const token = localStorage.getItem('tradex_token');
+    if (!token) { setError('Sign in to delete private trade evidence.'); return; }
+    try {
+      const response = await fetch(`${API}/api/options/journal/evidence/${evidenceId}/`, {
+        method: 'DELETE', headers: { Authorization: `Token ${token}` },
+      });
+      if (!response.ok && response.status !== 204) throw new Error('Unable to delete trade screenshot.');
       await loadOptionJournal();
     } catch (err) { setError(err.message); }
   }
@@ -1406,6 +1463,14 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
             <label>Review status <select value={(journalReviewDrafts[trade.id] || {}).review_status ?? trade.review_status ?? 'PENDING'} onChange={e=>setJournalReviewDrafts({...journalReviewDrafts,[trade.id]:{...(journalReviewDrafts[trade.id] || {}),review_status:e.target.value}})}><option value="PENDING">Pending</option><option value="REVIEWED">Reviewed</option></select></label>
             <label>Review notes <input value={(journalReviewDrafts[trade.id] || {}).review_notes ?? trade.review_notes ?? ''} onChange={e=>setJournalReviewDrafts({...journalReviewDrafts,[trade.id]:{...(journalReviewDrafts[trade.id] || {}),review_notes:e.target.value}})} placeholder="What worked / what to improve"/></label>
             {trade.paper_signal_id && <span>Linked signal #{trade.paper_signal_id}: {trade.paper_signal_outcome || 'PENDING'} · premium {trade.paper_signal_premium_status || 'UNAVAILABLE'}</span>}
+            <div className="options-toolbar strategy-inputs">
+              <label>Trade screenshots (PNG/JPEG/WebP, max 5 MB)
+                <input type="file" accept="image/png,image/jpeg,image/webp" onChange={e=>setJournalEvidenceFiles({...journalEvidenceFiles,[trade.id]:e.target.files?.[0] || null})}/>
+              </label>
+              <button type="button" disabled={!journalEvidenceFiles[trade.id] || journalEvidenceBusy[trade.id]} onClick={()=>uploadOptionTradeEvidence(trade.id)}>{journalEvidenceBusy[trade.id] ? 'Uploading…' : 'Upload screenshot'}</button>
+              {(trade.evidence || []).map(item=><span key={item.id}>{item.original_name}{item.caption ? ' · '+item.caption : ''} <button type="button" onClick={()=>openOptionTradeEvidence(item.id)}>View</button> <button type="button" onClick={()=>deleteOptionTradeEvidence(item.id)}>Remove</button></span>)}
+              <small>Evidence is private to this account. Up to five screenshots per trade; private storage and production backups must be configured by the operator.</small>
+            </div>
             <button onClick={()=>saveOptionTradeReview(trade.id)}>Save review</button>
           </div>
           <button onClick={()=>deleteOptionTrade(trade.id)}>Delete</button>
