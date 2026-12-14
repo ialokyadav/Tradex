@@ -79,9 +79,9 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
     ]);
     const encode = value => {
       const text = value == null ? '' : String(value);
-      return /[",\\n]/.test(text) ? `"${text.replaceAll('"','""')}"` : text;
+      return /[",\r\n]/.test(text) ? `"${text.replaceAll('"','""')}"` : text;
     };
-    const csv = [header, ...rows].map(row => row.map(encode).join(',')).join('\\r\\n');
+    const csv = [header, ...rows].map(row => row.map(encode).join(',')).join('\r\n');
     const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
     const anchor = document.createElement('a');
     anchor.href = url;
@@ -89,7 +89,7 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
     document.body.appendChild(anchor);
     anchor.click();
     anchor.remove();
-    URL.revokeObjectURL(url);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
   async function loadOptionJournal() {
