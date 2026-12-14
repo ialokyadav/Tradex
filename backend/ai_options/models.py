@@ -8,7 +8,11 @@ class SmartAlert(models.Model):
     PCR = 'PCR'
     OI = 'OI'
     IV = 'IV'
-    ALERT_TYPES = [(PRICE,'Underlying price'),(OPTION_PREMIUM,'Option premium'),(PCR,'Put/call ratio'),(OI,'Open interest'),(IV,'Implied volatility')]
+    SMC_EVENT = 'SMC_EVENT'
+    ALERT_TYPES = [(PRICE,'Underlying price'),(OPTION_PREMIUM,'Option premium'),(PCR,'Put/call ratio'),(OI,'Open interest'),(IV,'Implied volatility'),(SMC_EVENT,'Smart Money event')]
+    SMC_EVENTS = [('BOS','Break of structure'),('CHOCH','Change of character'),('FVG','Fair value gap'),('LIQUIDITY_SWEEP','Liquidity sweep'),('FRESH_ORDER_BLOCK','Fresh order block')]
+    SMC_BIASES = [('ANY','Any direction'),('BULLISH','Bullish'),('BEARISH','Bearish')]
+
     ABOVE = 'ABOVE'
     BELOW = 'BELOW'
     OPERATORS = [(ABOVE,'Above'),(BELOW,'Below')]
@@ -22,6 +26,9 @@ class SmartAlert(models.Model):
     strike = models.DecimalField(max_digits=12,decimal_places=2,null=True,blank=True)
     instrument_key = models.CharField(max_length=120,blank=True)
     email_on_trigger = models.BooleanField(default=False)
+    interval = models.CharField(max_length=8, default='15min')
+    smc_event = models.CharField(max_length=24, choices=SMC_EVENTS, blank=True)
+    smc_bias = models.CharField(max_length=8, choices=SMC_BIASES, default='ANY')
     is_active = models.BooleanField(default=True)
     last_value = models.DecimalField(max_digits=18,decimal_places=6,null=True,blank=True)
     triggered_at = models.DateTimeField(null=True,blank=True)
