@@ -65,3 +65,34 @@ class YahooRetryAndCircuitBreakerTests(SimpleTestCase):
         provider._circuit_probe_in_flight = True
         with self.assertRaisesMessage(MarketDataError, 'recovery probe is already running'):
             provider._history('SBIN.NS')
+
+
+import json
+import logging
+from django.test import RequestFactory
+
+
+class StructuredRequestLoggingTests(SimpleTestCase):
+    def test_request_logs_json_metadata_and_never_query_string(self):
+        middleware = __import__('market.observability', fromlist=['StructuredRequestLogMiddleware']).StructuredRequestLogMiddleware(
+            lambda request: __import__('django.http', fromlist=['HttpResponse']).HttpResponse('ok')
+        )
+        request = RequestFactory().get('/api/market/overview/?access_token=do-not-log')
+        with self.assertLogs('tradex.request', level='INFO') as captured:
+            response = middleware(request)
+        event = json.loads(captured.output[0].split(': ', 1)[1])
+        self.assertEqual(event['message'], 'request_completed')
+        self.assertEqual(event['path'], '/api/market/overview/')
+        self.assertEqual(response['X-Request-ID'], event['request_id'])
+        self.assertNotIn('access_token', captured.output[0])
+        self.assertNotIn('do-not-log', captured.output[0])
+
+    def test_json_formatter_includes_safe_exception_type_only(self):
+        from .observability import JsonLogFormatter
+        record = logging.LogRecord('tradex.request', logging.ERROR, __file__, 1, 'request_failed', (), None)
+        record.exception_type = 'TimeoutError'
+        record.request_id = 'safe-id'
+        rendered = JsonLogFormatter().format(record)
+        event = json.loads(rendered)
+        self.assertEqual(event['exception_type'], 'TimeoutError')
+        self.assertEqual(event['request_id'], 'safe-id')
