@@ -29,11 +29,16 @@ class SavedOptionsScanAPITests(TestCase):
                 'max_spread_percent': 2.5,
                 'max_quote_age_seconds': 30,
                 'limit': 25,
+                'max_atm_distance_percent': 0.75,
+                'activity_weight': 0,
+                'iv_bonus': 7,
             },
         }
         created = self.client.post(self.url, payload, format='json')
         self.assertEqual(created.status_code, 201)
         self.assertEqual(created.data['filters']['scan_type'], 'call_momentum')
+        self.assertEqual(created.data['filters']['max_atm_distance_percent'], 0.75)
+        self.assertEqual(created.data['filters']['activity_weight'], 0)
         payload['filters']['min_volume'] = 900
         updated = self.client.post(self.url, payload, format='json')
         self.assertEqual(updated.status_code, 200)
