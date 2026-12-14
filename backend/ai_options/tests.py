@@ -987,3 +987,135 @@ class SMCEventAlertTests(TestCase):
     def test_smc_alert_rejects_invalid_event_or_interval(self):
         self.assertEqual(self._create_alert(smc_event='UNKNOWN').status_code, 400)
         self.assertEqual(self._create_alert(interval='2min').status_code, 400)
+
+
+
+from datetime import date, timedelta
+from decimal import Decimal
+from unittest.mock import patch
+from .models import PaperSignal
+from .paper import evaluate_paper_signal
+
+
+class PaperSignalTests(TestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(username='paper-owner', password='test-password-123')
+        self.client = APIClient()
+        self.client.force_authenticate(user=self.user)
+        self.expiry = (date.today() + timedelta(days=14)).isoformat()
+        self.recommendation = {
+            'signal': 'CE',
+            'status': 'RECOMMENDATION_ONLY',
+            'reason': 'Test recommendation',
+            'option': {
+                'type': 'CE',
+                'strike': 25100,
+                'expiry': self.expiry,
+                'instrument_key': 'NSE_FO|TEST_CONTRACT',
+            },
+            'entry': 100,
+            'stop_loss': 75,
+            'targets': [125, 150, 175],
+            'execution': 'DISABLED_RECOMMENDATION_ONLY',
+        }
+        self.chain = {
+            'source': 'upstox',
+            'underlying': 'NIFTY',
+            'expiry': self.expiry,
+            'spot': 25000,
+            'chain': [],
+        }
+
+    def test_authenticated_user_can_save_real_recommendation_as_paper_signal(self):
+        class Provider:
+            name = 'upstox'
+            def candles(self, symbol, interval, outputsize):
+                return [{'time': '2026-12-15T09:15:00+05:30', 'close': 25000}]
+
+        with patch('ai_options.views.get_provider', return_value=Provider()), \
+             patch('ai_options.views.get_option_chain', return_value=self.chain), \
+             patch('ai_options.views.archive_option_chain'), \
+             patch('ai_options.views.build_recommendation', return_value=self.recommendation):
+            response = self.client.post('/api/options/paper-signals/', {
+                'provider': 'upstox', 'interval': '15min', 'horizon_bars': 4,
+            }, format='json')
+        self.assertEqual(response.status_code, 201)
+        self.assertTrue(response.data['recorded'])
+        signal = PaperSignal.objects.get(user=self.user)
+        self.assertEqual(signal.signal, 'CE')
+        self.assertEqual(signal.reference_spot, Decimal('25000'))
+        self.assertEqual(signal.outcome, 'PENDING')
+        self.assertEqual(signal.horizon_bars, 4)
+        self.assertEqual(response.data['result']['outcome_basis'], 'UNDERLYING_DIRECTION_ONLY')
+
+    def test_abstention_is_not_saved_as_a_trade_signal(self):
+        with patch('ai_options.views.get_provider') as provider, \
+             patch('ai_options.views.get_option_chain', return_value=self.chain), \
+             patch('ai_options.views.archive_option_chain'), \
+             patch('ai_options.views.build_recommendation', return_value={
+                 'signal': 'NO TRADE', 'reason': 'Low conviction', 'option': None,
+             }):
+            provider.return_value.candles.return_value = [
+                {'time': '2026-12-15T09:15:00+05:30', 'close': 25000}
+            ]
+            response = self.client.post('/api/options/paper-signals/', {}, format='json')
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(PaperSignal.objects.filter(user=self.user).count(), 0)
+
+    def test_outcome_uses_only_new_underlying_candles_and_correct_direction(self):
+        signal = PaperSignal.objects.create(
+            user=self.user,
+            provider='upstox',
+            interval='15min',
+            signal='CE',
+            reference_spot='25000',
+            horizon_bars=2,
+            baseline_candle_time='2026-12-15T09:15:00+05:30',
+            last_candle_time='2026-12-15T09:15:00+05:30',
+        )
+
+        class Provider:
+            def candles(self, symbol, interval, outputsize):
+                return [
+                    {'time': '2026-12-15T09:15:00+05:30', 'close': 24990},
+                    {'time': '2026-12-15T09:30:00+05:30', 'close': 25100},
+                    {'time': '2026-12-15T09:45:00+05:30', 'close': 25125},
+                    {'time': '2026-12-15T10:00:00+05:30', 'close': 25110},
+                ]
+
+        with patch('ai_options.paper.get_provider', return_value=Provider()):
+            result = evaluate_paper_signal(signal)
+        signal.refresh_from_db()
+        self.assertEqual(signal.observed_bars, 2)
+        self.assertEqual(signal.outcome, 'CORRECT')
+        self.assertEqual(signal.latest_spot, Decimal('25125'))
+        self.assertEqual(signal.last_candle_time, '2026-12-15T09:45:00+05:30')
+        self.assertEqual(result['outcome_basis'], 'UNDERLYING_DIRECTION_ONLY')
+
+    def test_no_new_candles_does_not_advance_paper_signal(self):
+        signal = PaperSignal.objects.create(
+            user=self.user, provider='upstox', signal='PE',
+            reference_spot='25000', horizon_bars=3,
+            baseline_candle_time='2026-12-15T09:15:00+05:30',
+            last_candle_time='2026-12-15T09:15:00+05:30',
+        )
+        class Provider:
+            def candles(self, symbol, interval, outputsize):
+                return [{'time': '2026-12-15T09:15:00+05:30', 'close': 24990}]
+        with patch('ai_options.paper.get_provider', return_value=Provider()):
+            result = evaluate_paper_signal(signal)
+        signal.refresh_from_db()
+        self.assertFalse(result['updated'])
+        self.assertEqual(signal.observed_bars, 0)
+        self.assertEqual(signal.outcome, 'PENDING')
+
+    def test_paper_signal_list_is_user_scoped(self):
+        PaperSignal.objects.create(
+            user=self.user, provider='upstox', signal='CE', reference_spot='25000',
+        )
+        other = get_user_model().objects.create_user(username='paper-other', password='test-password-123')
+        client = APIClient()
+        client.force_authenticate(user=other)
+        response = client.get('/api/options/paper-signals/')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['count'], 0)
