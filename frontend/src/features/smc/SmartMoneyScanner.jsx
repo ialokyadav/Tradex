@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Activity, ArrowUpRight, BrainCircuit, RefreshCw } from 'lucide-react';
-import { backtestSMC, getSMCAnalysis, getSMCMultiTimeframe, scanSMC } from './api';
+import { backtestSMC, deleteSavedSMCScan, getSavedSMCScans, getSMCAnalysis, getSMCMultiTimeframe, saveSMCScan, scanSMC } from './api';
 import './smc.css';
 
 const INTERVALS = [
@@ -33,6 +33,11 @@ export default function SmartMoneyScanner({ provider, stocks = [], onOpenChart }
   const [interval, setInterval] = useState('15min');
   const [scanFilters, setScanFilters] = useState({ bias: 'any', min_score: '0', min_relative_volume: '', require_fresh_ob: false });
   const [scoreWeights, setScoreWeights] = useState({ structure: '35', momentum: '25', volume: '20', indicator_alignment: '20' });
+  const [scanSymbolsInput, setScanSymbolsInput] = useState('');
+  const [savedScans, setSavedScans] = useState([]);
+  const [savedScanName, setSavedScanName] = useState('');
+  const [selectedSavedScanId, setSelectedSavedScanId] = useState('');
+  const [pendingSavedRun, setPendingSavedRun] = useState(false);
   const [scan, setScan] = useState(null);
   const [analysis, setAnalysis] = useState(null);
   const [multiTimeframe, setMultiTimeframe] = useState(null);
@@ -44,18 +49,85 @@ export default function SmartMoneyScanner({ provider, stocks = [], onOpenChart }
   const [analysisError, setAnalysisError] = useState('');
 
   const symbols = useMemo(() => stocks.map(item => item.symbol).filter(Boolean), [stocks]);
+  const scanUniverse = useMemo(() => scanSymbolsInput.trim() ? scanSymbolsInput.split(',').map(item => item.trim().toUpperCase()).filter(Boolean) : symbols, [scanSymbolsInput, symbols]);
 
   useEffect(() => {
     if (!symbol && symbols.length) setSymbol(symbols[0]);
     else if (symbol && symbols.length && !symbols.includes(symbol)) setSymbol(symbols[0]);
   }, [symbols, symbol]);
 
+  async function loadSavedScans() {
+    const token = localStorage.getItem('tradex_token');
+    if (!token) { setSavedScans([]); return; }
+    try {
+      const rows = await getSavedSMCScans(token);
+      setSavedScans(rows || []);
+    } catch (err) { setError(err.message); }
+  }
+
+  async function saveCurrentScan() {
+    const token = localStorage.getItem('tradex_token');
+    if (!token) { setError('Sign in to save a personal SMC scanner configuration.'); return; }
+    if (!savedScanName.trim()) { setError('Enter a name for this saved scan.'); return; }
+    try {
+      const saved = await saveSMCScan({
+        name: savedScanName.trim(),
+        provider,
+        interval,
+        symbols: scanUniverse,
+        filters: {
+          ...scanFilters,
+          min_score: Number(scanFilters.min_score),
+          min_relative_volume: scanFilters.min_relative_volume === '' ? null : Number(scanFilters.min_relative_volume),
+        },
+        weights: Object.fromEntries(Object.entries(scoreWeights).map(([key,value]) => [key, Number(value)])),
+      }, token);
+      setSelectedSavedScanId(String(saved.id));
+      setSavedScanName('');
+      await loadSavedScans();
+      setError('');
+    } catch (err) { setError(err.message); }
+  }
+
+  function applySavedScan() {
+    const saved = savedScans.find(item => String(item.id) === selectedSavedScanId);
+    if (!saved) return;
+    if (saved.provider !== provider) {
+      setError(`This scan was saved for ${saved.provider}. Switch the global Data Source selector to that provider, then load it again.`);
+      return;
+    }
+    setInterval(saved.interval);
+    setScanSymbolsInput((saved.symbols || []).join(', '));
+    setScanFilters({
+      bias: saved.filters?.bias || 'any',
+      min_score: String(saved.filters?.min_score ?? 0),
+      min_relative_volume: saved.filters?.min_relative_volume == null ? '' : String(saved.filters.min_relative_volume),
+      require_fresh_ob: Boolean(saved.filters?.require_fresh_ob),
+    });
+    setScoreWeights(Object.fromEntries(
+      Object.entries(saved.weights || { structure: 35, momentum: 25, volume: 20, indicator_alignment: 20 })
+        .map(([key,value]) => [key, String(value)])
+    ));
+    setPendingSavedRun(true);
+    setError('');
+  }
+
+  async function removeSavedScan() {
+    const token = localStorage.getItem('tradex_token');
+    if (!token || !selectedSavedScanId) return;
+    try {
+      await deleteSavedSMCScan(selectedSavedScanId, token);
+      setSelectedSavedScanId('');
+      await loadSavedScans();
+    } catch (err) { setError(err.message); }
+  }
+
   async function loadScan() {
     setLoadingScan(true);
     setError('');
     try {
       const result = await scanSMC({
-        provider, interval, symbols, limit: 40,
+        provider, interval, symbols: scanUniverse, limit: 40,
         filters: { ...scanFilters, min_score: Number(scanFilters.min_score), min_relative_volume: scanFilters.min_relative_volume === '' ? null : Number(scanFilters.min_relative_volume) },
         weights: Object.fromEntries(Object.entries(scoreWeights).map(([key, value]) => [key, Number(value)])),
       });
@@ -98,6 +170,13 @@ export default function SmartMoneyScanner({ provider, stocks = [], onOpenChart }
   }
 
   useEffect(() => { loadScan(); }, [provider, interval, symbols.join(',')]);
+  useEffect(() => { loadSavedScans(); }, []);
+  useEffect(() => {
+    if (pendingSavedRun) {
+      setPendingSavedRun(false);
+      loadScan();
+    }
+  }, [pendingSavedRun]);
   useEffect(() => { loadAnalysis(); }, [provider, interval, symbol]);
 
   useEffect(() => {
@@ -142,6 +221,14 @@ export default function SmartMoneyScanner({ provider, stocks = [], onOpenChart }
           {Object.entries(scoreWeights).map(([key,value])=><label key={key}>{key.replaceAll('_',' ')}<input type="number" min="0" max="100" value={value} onChange={event => setScoreWeights({...scoreWeights,[key]:event.target.value})}/></label>)}
         </div>
         <button className="refresh-btn" onClick={loadScan} disabled={loadingScan}>{loadingScan ? 'Applying…' : 'Apply filters & weights'}</button>
+      </div>
+      <div className="smc-saved-config">
+        <label>Symbol universe <input value={scanSymbolsInput} onChange={event=>setScanSymbolsInput(event.target.value)} placeholder="Blank = current tracked stock universe; or comma-separated symbols"/></label>
+        <label>Save current scan <input value={savedScanName} onChange={event=>setSavedScanName(event.target.value)} placeholder="e.g. NIFTY high volume breakouts" maxLength={80}/></label>
+        <button className="refresh-btn" onClick={saveCurrentScan}>Save configuration</button>
+        <label>Saved configurations <select className="select-dark" value={selectedSavedScanId} onChange={event=>setSelectedSavedScanId(event.target.value)}><option value="">Choose saved scan</option>{savedScans.map(item=><option key={item.id} value={item.id}>{item.name} · {item.provider} · {item.interval}</option>)}</select></label>
+        <button className="control-btn" onClick={applySavedScan} disabled={!selectedSavedScanId}>Load saved scan</button>
+        <button className="control-btn" onClick={removeSavedScan} disabled={!selectedSavedScanId}>Delete saved scan</button>
       </div>
       {error && <div className="data-notice sample"><span>SCANNER ERROR</span>{error}</div>}
       {loadingScan && !scan && <div className="empty-state">Scanning symbols using the selected provider…</div>}
