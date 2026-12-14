@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Activity, ArrowUpRight, BrainCircuit, RefreshCw } from 'lucide-react';
 import { backtestSMC, getSMCAnalysis, scanSMC } from './api';
+import './smc.css';
 
 const INTERVALS = [
   ['5min', '5 MIN'], ['15min', '15 MIN'], ['30min', '30 MIN'],
