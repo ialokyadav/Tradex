@@ -290,8 +290,7 @@ def backtest_order_block_retests(candles, reward_risk=2.0, max_hold=30):
                     break
             if exit_index is None:
                 outcome = "open"
-            if exit_index is not None:
-                trades.append({"side": side, "entry": round(entry, 4), "stop": round(stop, 4), "target": round(target, 4), "outcome": outcome, "r_multiple": -1.0 if outcome == "loss" else rr, "entry_index": entry_index, "exit_index": exit_index})
+            trades.append({"side": side, "entry": round(entry, 4), "stop": round(stop, 4), "target": round(target, 4), "outcome": outcome, "r_multiple": -1.0 if outcome == "loss" else rr if outcome == "win" else None, "entry_index": entry_index, "exit_index": exit_index})
     closed = [trade for trade in trades if trade["outcome"] in ("win", "loss")]
     wins = sum(1 for trade in closed if trade["outcome"] == "win")
     losses = len(closed) - wins
