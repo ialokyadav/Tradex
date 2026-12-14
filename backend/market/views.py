@@ -456,3 +456,35 @@ class MarketInternalsView(APIView):
         payload['cache_hit'] = False
         cache.set(cache_key, payload, timeout=180)
         return Response(payload)
+
+
+class MarketCalendarView(APIView):
+    """Return only official exchange-calendar years bundled with TradeX."""
+    permission_classes = [AllowAny]
+    authentication_classes = []
+
+    def get(self, request):
+        from .calendar import market_calendar
+        from datetime import date
+
+        raw_year = request.query_params.get('year')
+        try:
+            year = int(raw_year) if raw_year else date.today().year
+        except (TypeError, ValueError):
+            return Response({'detail': 'year must be a four-digit calendar year.'}, status=status.HTTP_400_BAD_REQUEST)
+        if year < 2000 or year > 2100:
+            return Response({'detail': 'year must be between 2000 and 2100.'}, status=status.HTTP_400_BAD_REQUEST)
+        payload = market_calendar(year)
+        if payload['status'] != 'AVAILABLE':
+            return Response(payload, status=status.HTTP_404_NOT_FOUND)
+        return Response(payload)
+
+
+class MarketSessionStatusView(APIView):
+    """Estimate NSE session phase from the published calendar and Asia/Kolkata time."""
+    permission_classes = [AllowAny]
+    authentication_classes = []
+
+    def get(self, request):
+        from .calendar import nse_session_status
+        return Response(nse_session_status())
