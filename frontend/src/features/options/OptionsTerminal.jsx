@@ -75,6 +75,8 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
   const [exitPremiums, setExitPremiums] = useState({});
   const [brokerPortfolio, setBrokerPortfolio] = useState(null);
   const [brokerPortfolioLoading, setBrokerPortfolioLoading] = useState(false);
+  const [brokerPortfolioGreeks, setBrokerPortfolioGreeks] = useState(null);
+  const [brokerPortfolioGreeksLoading, setBrokerPortfolioGreeksLoading] = useState(false);
   const [portfolioPositions, setPortfolioPositions] = useState([{ spot: '', strike: '', days: '', iv: '', mark_premium: '', type: 'CE', side: 'BUY', quantity: '1', contract_multiplier: '1' }]);
   const [portfolioResult, setPortfolioResult] = useState(null);
   const [portfolioStress, setPortfolioStress] = useState(null);
@@ -426,6 +428,22 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
       setBrokerPortfolio(data);
     } catch (err) { setError(err.message); }
     finally { setBrokerPortfolioLoading(false); }
+  }
+
+  async function loadBrokerPortfolioGreeks() {
+    const token = localStorage.getItem('tradex_token');
+    if (!token) { setError('Sign in to calculate Greeks from your Upstox positions.'); return; }
+    if (provider !== 'upstox') { setError('Live broker Greeks are available only through Upstox.'); return; }
+    setBrokerPortfolioGreeksLoading(true); setBrokerPortfolioGreeks(null); setError('');
+    try {
+      const response = await fetch(`${API}/api/options/portfolio/broker/greeks/`, {
+        headers: { Authorization: `Token ${token}` },
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Live broker portfolio Greeks unavailable.');
+      setBrokerPortfolioGreeks(data);
+    } catch (err) { setError(err.message); }
+    finally { setBrokerPortfolioGreeksLoading(false); }
   }
 
   async function calculatePortfolioGreeks() {
@@ -1236,7 +1254,7 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
 
     {tab === 'portfolio' && <>
       <section className="options-risk-policy">
-        <div className="options-panel-heading"><div><h3>Live Upstox positions and holdings</h3><p>Read-only broker account snapshot. Only staff or allowlisted TradeX usernames can access the shared token; valid account API access and any static-IP restriction configured by Upstox are required.</p></div><button type="button" onClick={loadBrokerPortfolio} disabled={brokerPortfolioLoading || provider !== 'upstox'}>{brokerPortfolioLoading ? 'Syncing…' : 'Sync broker portfolio'}</button></div>
+        <div className="options-panel-heading"><div><h3>Live Upstox positions and holdings</h3><p>Read-only broker account snapshot. Only staff or allowlisted TradeX usernames can access the shared token; valid account API access and any static-IP restriction configured by Upstox are required.</p></div><div className="options-toolbar"><button type="button" onClick={loadBrokerPortfolio} disabled={brokerPortfolioLoading || provider !== 'upstox'}>{brokerPortfolioLoading ? 'Syncing…' : 'Sync broker portfolio'}</button><button type="button" onClick={loadBrokerPortfolioGreeks} disabled={brokerPortfolioGreeksLoading || provider !== 'upstox'}>{brokerPortfolioGreeksLoading ? 'Calculating…' : 'Calculate live NIFTY Greeks'}</button></div></div>
         {brokerPortfolio && <>
           <div className="options-kpis"><div><small>OPEN POSITIONS</small><b>{brokerPortfolio.positions.length}</b></div><div><small>LONG-TERM HOLDINGS</small><b>{brokerPortfolio.holdings.length}</b></div><div><small>SNAPSHOT TIME</small><b>{new Date(brokerPortfolio.captured_at).toLocaleTimeString('en-IN')}</b></div></div>
           <div className="options-table-wrap"><table className="options-table"><thead><tr><th>POSITION</th><th>INSTRUMENT</th><th>QTY</th><th>AVG PRICE</th><th>LTP</th><th>UNREALIZED P&L</th><th>REALIZED P&L</th></tr></thead><tbody>{brokerPortfolio.positions.map((item,index)=><tr key={item.instrument_token || index}><td>{item.trading_symbol || '—'}</td><td>{item.instrument_token || '—'}</td><td>{item.quantity ?? '—'}</td><td>{money(item.average_price)}</td><td>{money(item.last_price)}</td><td>{money(item.unrealised)}</td><td>{money(item.realised)}</td></tr>)}</tbody></table></div>
@@ -1244,6 +1262,20 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
           <p className="options-footnote">{brokerPortfolio.disclaimer}</p>
         </>}
       </section>
+      {brokerPortfolioGreeks && <section className="options-risk-policy">
+        <div className="options-panel-heading"><div><h3>Live broker portfolio Greeks</h3><p>{brokerPortfolioGreeks.status} · {brokerPortfolioGreeks.coverage?.greeks_calculated || 0} of {brokerPortfolioGreeks.coverage?.broker_open_positions || 0} open broker positions evaluated.</p></div><span className="options-status">{brokerPortfolioGreeks.source?.toUpperCase()}</span></div>
+        <div className="options-kpis">
+          <div><small>NET DELTA</small><b>{fmt(brokerPortfolioGreeks.portfolio_greeks?.delta)}</b></div>
+          <div><small>NET GAMMA</small><b>{fmt(brokerPortfolioGreeks.portfolio_greeks?.gamma)}</b></div>
+          <div><small>NET THETA / DAY</small><b>{fmt(brokerPortfolioGreeks.portfolio_greeks?.theta_per_day)}</b></div>
+          <div><small>NET VEGA / 1% IV</small><b>{fmt(brokerPortfolioGreeks.portfolio_greeks?.vega_per_1pct_iv)}</b></div>
+        </div>
+        {brokerPortfolioGreeks.positions?.length > 0 && <div className="options-table-wrap"><table className="options-table"><thead><tr><th>CONTRACT</th><th>EXPIRY</th><th>TYPE / SIDE</th><th>QTY UNITS</th><th>SPOT</th><th>STRIKE</th><th>IV</th><th>QUOTE TIME</th><th>DELTA</th><th>GAMMA</th><th>THETA</th><th>VEGA</th></tr></thead><tbody>
+          {brokerPortfolioGreeks.positions.map((item,index)=><tr key={item.instrument_key || index}><td>{item.trading_symbol}</td><td>{item.expiry}</td><td>{item.type} / {item.side}</td><td>{fmt(item.quantity_units)}</td><td>{money(item.spot)}</td><td>{fmt(item.strike)}</td><td>{fmt(item.iv_decimal*100)}%</td><td>{item.quote_timestamp ? new Date(item.quote_timestamp).toLocaleTimeString('en-IN') : '—'}</td><td>{fmt(item.greeks.delta)}</td><td>{fmt(item.greeks.gamma)}</td><td>{fmt(item.greeks.theta_per_day)}</td><td>{fmt(item.greeks.vega_per_1pct_iv)}</td></tr>)}
+        </tbody></table></div>}
+        {brokerPortfolioGreeks.skipped_positions?.length > 0 && <div className="options-empty"><b>Excluded positions</b>{brokerPortfolioGreeks.skipped_positions.map((item,index)=><p key={index}>{item.instrument}: {item.reason}</p>)}</div>}
+        <p className="options-footnote">{brokerPortfolioGreeks.assumptions} {brokerPortfolioGreeks.disclaimer}</p>
+      </section>}
       <div className="options-empty">Enter actual open positions and the contract multiplier from your instrument master. This is manual model-based risk aggregation, not a broker position sync or margin calculation.</div>
       {portfolioPositions.map((position,index)=><div className="options-toolbar strategy-inputs" key={index}>
         <label>Spot <input type="number" value={position.spot} onChange={e=>setPortfolioPositions(portfolioPositions.map((item,i)=>i===index?{...item,spot:e.target.value}:item))}/></label>
