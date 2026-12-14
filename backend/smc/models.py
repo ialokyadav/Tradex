@@ -25,6 +25,16 @@ class SavedSMCScan(models.Model):
         ]
 
 
+def smc_review_evidence_upload_path(instance, filename):
+    from pathlib import Path
+    from uuid import uuid4
+
+    extension = Path(filename).suffix.lower()
+    if extension not in ('.png', '.jpg', '.jpeg', '.webp'):
+        extension = '.img'
+    return f'smc_review_evidence/{instance.review.user_id}/{instance.review_id}/{uuid4().hex}{extension}'
+
+
 class SMCReview(models.Model):
     PROVIDERS = [('upstox', 'Upstox'), ('yahoo', 'Yahoo Finance')]
     STATUSES = [
@@ -92,3 +102,23 @@ class SMCReview(models.Model):
             models.Index(fields=['user', 'symbol', 'created_at'], name='smc_review_user_symbol_idx'),
         ]
 
+
+
+class SMCReviewEvidence(models.Model):
+    review = models.ForeignKey(
+        SMCReview,
+        on_delete=models.CASCADE,
+        related_name='evidence',
+    )
+    file = models.FileField(upload_to=smc_review_evidence_upload_path)
+    original_name = models.CharField(max_length=255)
+    content_type = models.CharField(max_length=32)
+    size_bytes = models.PositiveIntegerField()
+    caption = models.CharField(max_length=240, blank=True)
+    uploaded_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-uploaded_at']
+        indexes = [
+            models.Index(fields=['review', 'uploaded_at'], name='smc_evidence_review_idx'),
+        ]
