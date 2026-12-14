@@ -164,6 +164,17 @@ def _smc_review_payload(item):
         'resistance': float(item.resistance) if item.resistance is not None else None,
         'event_snapshot': item.event_snapshot,
         'annotations': item.annotations,
+        'evidence': [
+            {
+                'id': evidence.id,
+                'original_name': evidence.original_name,
+                'content_type': evidence.content_type,
+                'size_bytes': evidence.size_bytes,
+                'caption': evidence.caption,
+                'uploaded_at': evidence.uploaded_at,
+            }
+            for evidence in item.evidence.all()
+        ],
         'thesis': item.thesis,
         'invalidation_condition': item.invalidation_condition,
         'tags': item.tags,
@@ -191,7 +202,7 @@ class SMCReviewJournalView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-        rows = SMCReview.objects.filter(user=request.user)
+        rows = SMCReview.objects.filter(user=request.user).prefetch_related('evidence')
         symbol = str(request.query_params.get('symbol', '')).strip().upper()
         status_filter = str(request.query_params.get('status', '')).strip().upper()
         outcome_filter = str(request.query_params.get('outcome', '')).strip().upper()
