@@ -25,6 +25,11 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
   const [riskResult, setRiskResult] = useState(null);
   const [alerts, setAlerts] = useState([]);
   const [alertEvents, setAlertEvents] = useState([]);
+  const [journalData, setJournalData] = useState(null);
+  const [journalForm, setJournalForm] = useState({ expiry: '', strike: '', option_type: 'CE', side: 'BUY', quantity: '1', entry_premium: '', charges: '0', setup: '', entry_notes: '' });
+  const [exitPremiums, setExitPremiums] = useState({});
+  const [portfolioPositions, setPortfolioPositions] = useState([{ spot: '', strike: '', days: '', iv: '', type: 'CE', side: 'BUY', quantity: '1', contract_multiplier: '1' }]);
+  const [portfolioResult, setPortfolioResult] = useState(null);
   const [alertResults, setAlertResults] = useState([]);
   const [alertForm, setAlertForm] = useState({ alert_type: 'PRICE', operator: 'ABOVE', threshold: '', symbol: 'NIFTY', option_type: 'CE', strike: '' });
   const [riskForm, setRiskForm] = useState({ capital: '100000', risk_percent: '1', entry: '100', stop_loss: '75', lot_size: '25', daily_pnl: '0', max_daily_loss: '3000' });
@@ -42,6 +47,80 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
       setChain(data);
     } catch (err) { setError(err.message); }
     finally { setLoading(false); }
+  }
+
+  async function loadOptionJournal() {
+    const token = localStorage.getItem('tradex_token');
+    if (!token) { setJournalData(null); setError('Sign in to use your personal options journal.'); return; }
+    try {
+      const response = await fetch(`${API}/api/options/journal/`, { headers: { Authorization: `Token ${token}` } });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Unable to load options journal.');
+      setJournalData(data);
+    } catch (err) { setError(err.message); }
+  }
+
+  async function createOptionTrade(event) {
+    event.preventDefault();
+    const token = localStorage.getItem('tradex_token');
+    if (!token) { setError('Sign in to save an options journal trade.'); return; }
+    try {
+      const response = await fetch(`${API}/api/options/journal/`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Token ${token}` },
+        body: JSON.stringify({ ...journalForm, quantity: Number(journalForm.quantity), strike: Number(journalForm.strike), entry_premium: Number(journalForm.entry_premium), charges: Number(journalForm.charges) }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Unable to save journal trade.');
+      setJournalForm({ expiry: '', strike: '', option_type: 'CE', side: 'BUY', quantity: '1', entry_premium: '', charges: '0', setup: '', entry_notes: '' });
+      await loadOptionJournal();
+    } catch (err) { setError(err.message); }
+  }
+
+  async function closeOptionTrade(id, currentCharges) {
+    const token = localStorage.getItem('tradex_token');
+    const exitPremium = exitPremiums[id];
+    if (!token || !exitPremium) { setError('Enter an actual exit premium and sign in before closing this record.'); return; }
+    try {
+      const response = await fetch(`${API}/api/options/journal/${id}/close/`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Token ${token}` },
+        body: JSON.stringify({ exit_premium: Number(exitPremium), charges: Number(currentCharges) }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Unable to close journal trade.');
+      setExitPremiums({...exitPremiums,[id]:''});
+      await loadOptionJournal();
+    } catch (err) { setError(err.message); }
+  }
+
+  async function deleteOptionTrade(id) {
+    const token = localStorage.getItem('tradex_token');
+    try {
+      const response = await fetch(`${API}/api/options/journal/${id}/`, { method: 'DELETE', headers: { Authorization: `Token ${token}` } });
+      if (!response.ok && response.status !== 204) throw new Error('Unable to delete journal trade.');
+      await loadOptionJournal();
+    } catch (err) { setError(err.message); }
+  }
+
+  async function calculatePortfolioGreeks() {
+    const token = localStorage.getItem('tradex_token');
+    if (!token) { setError('Sign in to calculate your personal portfolio exposure.'); return; }
+    setPortfolioResult(null); setError('');
+    try {
+      const positions = portfolioPositions.map(item => ({
+        ...item, spot: Number(item.spot), strike: Number(item.strike), days: Number(item.days),
+        iv: Number(item.iv), quantity: Number(item.quantity), contract_multiplier: Number(item.contract_multiplier),
+      }));
+      const response = await fetch(`${API}/api/options/portfolio/greeks/`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Token ${token}` },
+        body: JSON.stringify({ positions }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Portfolio Greeks calculation failed.');
+      setPortfolioResult(data);
+    } catch (err) { setError(err.message); }
   }
 
   async function loadHistory() {
@@ -222,6 +301,7 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
   useEffect(() => {
     if (tab === 'history') loadHistory();
     if (tab === 'strategy') loadStrategyPresets();
+    if (tab === 'journal') loadOptionJournal();
   }, [tab, provider]);
 
   useEffect(() => {
@@ -243,7 +323,7 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
     </div>
 
     <div className="options-tabs">
-      {['chain','history','greeks','strategy','charges','expiry','risk','alerts','ai'].map(item => <button key={item} className={tab === item ? 'active' : ''} onClick={() => setTab(item)}>{item === 'ai' ? 'AI Assistant' : item === 'chain' ? 'Option Chain' : item === 'history' ? 'Chain History' : item === 'greeks' ? 'Greeks' : item === 'strategy' ? 'Strategy Builder' : item === 'charges' ? 'Charges' : item === 'expiry' ? 'Expiry & Volatility' : item === 'risk' ? 'Risk Manager' : item === 'alerts' ? 'Smart Alerts' : 'Risk Manager'}</button>)}
+      {['chain','history','greeks','strategy','charges','expiry','risk','portfolio','journal','alerts','ai'].map(item => <button key={item} className={tab === item ? 'active' : ''} onClick={() => setTab(item)}>{item === 'ai' ? 'AI Assistant' : item === 'chain' ? 'Option Chain' : item === 'history' ? 'Chain History' : item === 'greeks' ? 'Greeks' : item === 'strategy' ? 'Strategy Builder' : item === 'charges' ? 'Charges' : item === 'expiry' ? 'Expiry & Volatility' : item === 'risk' ? 'Risk Manager' : item === 'portfolio' ? 'Portfolio Greeks' : item === 'journal' ? 'Trade Journal' : item === 'alerts' ? 'Smart Alerts' : 'Risk Manager'}</button>)}
     </div>
 
     {error && <div className="options-error">{error}</div>}
@@ -324,12 +404,54 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
       {expiryData ? <div className="options-kpis"><div><small>DAYS TO EXPIRY</small><b>{expiryData.days_to_expiry}</b></div><div><small>ATM IV</small><b>{expiryData.atm_iv_annualized == null ? '—' : (expiryData.atm_iv_annualized*100).toFixed(2)+'%'}</b></div><div><small>EXPECTED MOVE</small><b>{expiryData.expected_move_points == null ? '—' : fmt(expiryData.expected_move_points)+' pts'}</b></div><div><small>HISTORICAL VOL</small><b>{expiryData.historical_volatility_annualized == null ? '—' : (expiryData.historical_volatility_annualized*100).toFixed(2)+'%'}</b></div><div><small>IV RANK</small><b>{expiryData.iv_rank == null ? '—' : fmt(expiryData.iv_rank)+'%'}</b></div><div><small>IV PERCENTILE</small><b>{expiryData.iv_percentile == null ? '—' : fmt(expiryData.iv_percentile)+'%'}</b></div></div> : <div className="options-empty">IV Rank / Percentile use archived ATM IV observations for the selected expiry. {expiryData ? `${expiryData.iv_history_observations} observations · ${expiryData.iv_rank_status}` : 'Load expiry analytics to inspect the archive status.'}</div>}
     </>}
 
+    {tab === 'portfolio' && <>
+      <div className="options-empty">Enter actual open positions and the contract multiplier from your instrument master. This is manual model-based risk aggregation, not a broker position sync or margin calculation.</div>
+      {portfolioPositions.map((position,index)=><div className="options-toolbar strategy-inputs" key={index}>
+        <label>Spot <input type="number" value={position.spot} onChange={e=>setPortfolioPositions(portfolioPositions.map((item,i)=>i===index?{...item,spot:e.target.value}:item))}/></label>
+        <label>Strike <input type="number" value={position.strike} onChange={e=>setPortfolioPositions(portfolioPositions.map((item,i)=>i===index?{...item,strike:e.target.value}:item))}/></label>
+        <label>Days <input type="number" value={position.days} onChange={e=>setPortfolioPositions(portfolioPositions.map((item,i)=>i===index?{...item,days:e.target.value}:item))}/></label>
+        <label>IV (decimal) <input type="number" step="any" value={position.iv} onChange={e=>setPortfolioPositions(portfolioPositions.map((item,i)=>i===index?{...item,iv:e.target.value}:item))}/></label>
+        <label>Type <select value={position.type} onChange={e=>setPortfolioPositions(portfolioPositions.map((item,i)=>i===index?{...item,type:e.target.value}:item))}><option>CE</option><option>PE</option></select></label>
+        <label>Side <select value={position.side} onChange={e=>setPortfolioPositions(portfolioPositions.map((item,i)=>i===index?{...item,side:e.target.value}:item))}><option>BUY</option><option>SELL</option></select></label>
+        <label>Qty <input type="number" min="1" value={position.quantity} onChange={e=>setPortfolioPositions(portfolioPositions.map((item,i)=>i===index?{...item,quantity:e.target.value}:item))}/></label>
+        <label>Contract multiplier <input type="number" min="1" value={position.contract_multiplier} onChange={e=>setPortfolioPositions(portfolioPositions.map((item,i)=>i===index?{...item,contract_multiplier:e.target.value}:item))}/></label>
+        {portfolioPositions.length>1 && <button onClick={()=>setPortfolioPositions(portfolioPositions.filter((_,i)=>i!==index))}>Remove</button>}
+      </div>)}
+      <div className="options-toolbar"><button onClick={()=>setPortfolioPositions([...portfolioPositions,{spot:'',strike:'',days:'',iv:'',type:'CE',side:'BUY',quantity:'1',contract_multiplier:'1'}])} disabled={portfolioPositions.length>=50}>Add position</button><button onClick={calculatePortfolioGreeks}>Aggregate portfolio Greeks</button></div>
+      {portfolioResult && <><div className="options-kpis"><div><small>NET DELTA</small><b>{fmt(portfolioResult.portfolio_greeks.delta)}</b></div><div><small>NET GAMMA</small><b>{fmt(portfolioResult.portfolio_greeks.gamma)}</b></div><div><small>NET THETA / DAY</small><b>{fmt(portfolioResult.portfolio_greeks.theta_per_day)}</b></div><div><small>NET VEGA / 1% IV</small><b>{fmt(portfolioResult.portfolio_greeks.vega_per_1pct_iv)}</b></div></div><p className="options-footnote">{portfolioResult.disclaimer}</p></>}
+    </>}
+
     {tab === 'risk' && <>
       <div className="options-toolbar strategy-inputs">
         {Object.entries(riskForm).map(([key,value]) => <label key={key}>{key.replaceAll('_',' ')}<input type="number" value={value} onChange={e => setRiskForm({...riskForm,[key]:e.target.value})}/></label>)}
         <button onClick={calculateRisk}>Calculate position risk</button>
       </div>
       {riskResult && <><div className="options-kpis"><div><small>RISK BUDGET</small><b>{money(riskResult.risk_budget)}</b></div><div><small>QUANTITY</small><b>{fmt(riskResult.quantity_units)}</b></div><div><small>LOTS</small><b>{fmt(riskResult.lots)}</b></div><div><small>LOSS AT STOP</small><b>{money(riskResult.max_loss_at_stop)}</b></div><div><small>STATUS</small><b>{riskResult.status}</b></div></div>{riskResult.warnings.map((warning,index)=><div className="options-error" key={index}>{warning}</div>)}</>}
+    </>}
+
+    {tab === 'journal' && <>
+      <form className="options-toolbar strategy-inputs" onSubmit={createOptionTrade}>
+        <label>Expiry <input type="date" required value={journalForm.expiry} onChange={e=>setJournalForm({...journalForm,expiry:e.target.value})}/></label>
+        <label>Strike <input type="number" min="0.01" step="any" required value={journalForm.strike} onChange={e=>setJournalForm({...journalForm,strike:e.target.value})}/></label>
+        <label>Type <select value={journalForm.option_type} onChange={e=>setJournalForm({...journalForm,option_type:e.target.value})}><option>CE</option><option>PE</option></select></label>
+        <label>Side <select value={journalForm.side} onChange={e=>setJournalForm({...journalForm,side:e.target.value})}><option>BUY</option><option>SELL</option></select></label>
+        <label>Quantity (units) <input type="number" min="1" required value={journalForm.quantity} onChange={e=>setJournalForm({...journalForm,quantity:e.target.value})}/></label>
+        <label>Entry premium <input type="number" min="0.01" step="any" required value={journalForm.entry_premium} onChange={e=>setJournalForm({...journalForm,entry_premium:e.target.value})}/></label>
+        <label>Charges total <input type="number" min="0" step="any" value={journalForm.charges} onChange={e=>setJournalForm({...journalForm,charges:e.target.value})}/></label>
+        <label>Setup <input value={journalForm.setup} onChange={e=>setJournalForm({...journalForm,setup:e.target.value})} placeholder="e.g. breakout"/></label>
+        <label>Entry notes <input value={journalForm.entry_notes} onChange={e=>setJournalForm({...journalForm,entry_notes:e.target.value})}/></label>
+        <button type="submit">Save open trade</button>
+      </form>
+      {journalData && <>
+        <div className="options-kpis"><div><small>NET REALIZED P&L</small><b className={journalData.performance.net_realized_pnl>=0?'positive':'negative'}>{money(journalData.performance.net_realized_pnl)}</b></div><div><small>WIN RATE</small><b>{journalData.performance.win_rate_percent == null?'—':fmt(journalData.performance.win_rate_percent)+'%'}</b></div><div><small>EXPECTANCY</small><b>{money(journalData.performance.expectancy_per_closed_trade)}</b></div><div><small>PROFIT FACTOR</small><b>{journalData.performance.profit_factor ?? '—'}</b></div><div><small>MAX DRAWDOWN</small><b>{money(journalData.performance.maximum_drawdown)}</b></div><div><small>OPEN / CLOSED</small><b>{journalData.performance.open_trades} / {journalData.performance.closed_trades}</b></div></div>
+        <div className="options-empty">Manual records only. Close each trade using its actual exit premium and final charges. Open trades are excluded from realized performance.</div>
+        {journalData.trades.length ? journalData.trades.map(trade=><div className="options-toolbar strategy-inputs" key={trade.id}>
+          <b>{trade.underlying} {trade.strike} {trade.option_type} · {trade.side}</b><span>{trade.status}</span><span>Entry {money(trade.entry_premium)} × {trade.quantity}</span>
+          {trade.status==='OPEN' ? <><label>Exit premium <input type="number" min="0.01" step="any" value={exitPremiums[trade.id] || ''} onChange={e=>setExitPremiums({...exitPremiums,[trade.id]:e.target.value})}/></label><button onClick={()=>closeOptionTrade(trade.id,trade.charges)}>Close trade</button></> : <span className={trade.net_pnl>=0?'positive':'negative'}>Net {money(trade.net_pnl)}</span>}
+          <button onClick={()=>deleteOptionTrade(trade.id)}>Delete</button>
+        </div>) : <div className="options-empty">No options trades saved yet.</div>}
+      </>}
+      {!journalData && <div className="options-empty">Sign in to create and review your NIFTY options journal.</div>}
     </>}
 
     {tab === 'alerts' && <>
