@@ -217,6 +217,8 @@ The options workspace is isolated in `backend/ai_options/` and `frontend/src/fea
 | GET/POST | `/api/options/journal/` | Authenticated manual options journal and performance summary | The journal stores a dedicated optional strategy preset ID separately from free-text setup notes, so strategy risk budgets can match records reliably.
 | POST | `/api/options/journal/{id}/close/` | Close a journal record with actual exit premium and charges |
 | DELETE | `/api/options/journal/{id}/` | Delete a user-owned journal record |
+| GET/POST | `/api/options/journal/{id}/evidence/` | List or upload private trade screenshots (PNG/JPEG/WebP, max 5 MB; up to five per trade) |
+| GET/DELETE | `/api/options/journal/evidence/{id}/` | Preview or delete owner-only private trade evidence |
 | POST | `/api/options/ai/train/` | Train NIFTY XGBoost from selected-provider historical candles |
 | GET | `/api/options/ai/recommendation/?provider=upstox` | CE / PE / NO TRADE recommendation using timestamped V3 contract snapshots, complete option Greeks and liquidity gates |
 | GET/POST | `/api/options/paper-signals/` | Authenticated paper-signal log and outcome summary |
