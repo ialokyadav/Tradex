@@ -489,6 +489,50 @@ class SMCReviewFollowThroughTests(TestCase):
         self.assertEqual(result['market_followthrough'], 'NOT_DIRECTIONAL')
         self.assertEqual(self.review.market_followthrough, 'NOT_DIRECTIONAL')
 
+    def test_authenticated_evaluate_endpoint_updates_only_users_pending_reviews(self):
+        client = APIClient()
+        client.force_authenticate(user=self.user)
+
+        class Provider:
+            def candles(self, symbol, interval, outputsize):
+                return [
+                    {'time': '2026-12-15T09:15:00+05:30', 'close': 25000},
+                    {'time': '2026-12-15T09:30:00+05:30', 'close': 25080},
+                    {'time': '2026-12-15T09:45:00+05:30', 'close': 25100},
+                ]
+
+        other = get_user_model().objects.create_user(username='smc-followthrough-other', password='test-password-123')
+        SMCReview.objects.create(
+            user=other,
+            symbol='TCS',
+            provider='yahoo',
+            interval='1day',
+            bias='bullish',
+            reference_price='100',
+            captured_at=django_timezone.now(),
+            tracking_horizon_bars=2,
+        )
+        with patch('smc.reviews.get_provider', return_value=Provider()):
+            response = client.post('/api/smc/review-journal/evaluate/', {}, format='json')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['count'], 1)
+        self.assertEqual(response.data['results'][0]['market_followthrough'], 'FAVOURABLE')
+        self.assertEqual(SMCReview.objects.filter(user=other, market_followthrough='PENDING').count(), 1)
+
+    def test_followthrough_neutral_band_is_reported_as_flat(self):
+        class Provider:
+            def candles(self, symbol, interval, outputsize):
+                return [
+                    {'time': '2026-12-15T09:15:00+05:30', 'close': 25000},
+                    {'time': '2026-12-15T09:30:00+05:30', 'close': 25010},
+                    {'time': '2026-12-15T09:45:00+05:30', 'close': 25020},
+                ]
+        with patch('smc.reviews.get_provider', return_value=Provider()):
+            result = evaluate_smc_review(self.review)
+        self.review.refresh_from_db()
+        self.assertEqual(result['market_followthrough'], 'FLAT')
+        self.assertEqual(self.review.price_change_percent, Decimal('0.0800'))
+
 
 class SMCReviewJournalAPITests(TestCase):
     def setUp(self):
@@ -546,6 +590,9 @@ class SMCReviewJournalAPITests(TestCase):
         self.assertEqual(response.data['event_snapshot']['order_blocks'][0]['status'], 'fresh')
         self.assertEqual(response.data['outcome'], 'PENDING')
         self.assertEqual(response.data['status'], 'OPEN')
+        self.assertEqual(response.data['tracking_horizon_bars'], 8)
+        self.assertEqual(response.data['market_followthrough'], 'PENDING')
+        self.assertEqual(response.data['baseline_candle_time'], '2026-12-15T09:15:00+05:30')
         analyze.assert_called_once_with('NIFTY 50', 'upstox', '15min', 240)
         self.assertEqual(SMCReview.objects.filter(user=self.user).count(), 1)
 
