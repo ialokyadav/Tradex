@@ -175,7 +175,7 @@ The scanner's score is a rule-based confluence ranking, not a probability of pro
 - In production, set a unique `DJANGO_SECRET_KEY` (minimum 40 characters), `DJANGO_DEBUG=false`, explicit `DJANGO_ALLOWED_HOSTS`, `CORS_ALLOWED_ORIGINS`, and `CSRF_TRUSTED_ORIGINS`. HTTPS redirect and secure cookies are enabled by default when debug is false. Configure HSTS only after HTTPS is verified.
 - Set `DJANGO_SECURE_PROXY_SSL_HEADER=true` only behind a trusted reverse proxy that overwrites `X-Forwarded-Proto`. Do not trust that header from arbitrary clients.
 - Configure persistent backups, database migrations, process supervision and a single scheduled host for the alert worker.
-- For SMC review screenshots, configure `MEDIA_ROOT` as a private persistent volume with restricted filesystem access and backups. Do not expose this directory through a public static/media server; files are delivered only by authenticated TradeX endpoints.
+- For SMC review and options trade screenshots, configure `MEDIA_ROOT` as a private persistent volume with restricted filesystem access and backups. Do not expose this directory through a public static/media server; files are delivered only by authenticated, owner-checked TradeX endpoints.
 
 ## Analytics and risk note
 
