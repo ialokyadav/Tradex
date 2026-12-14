@@ -1264,6 +1264,14 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
         {journalData.trades.length ? journalData.trades.map(trade=><div className="options-toolbar strategy-inputs" key={trade.id}>
           <b>{trade.underlying} {trade.strike} {trade.option_type} · {trade.side}</b><span>{trade.status}</span><span>{trade.strategy_id ? (strategyPresets.find(item=>item.id===trade.strategy_id)?.name || trade.strategy_id) : 'No strategy budget'}</span><span>Entry {money(trade.entry_premium)} × {trade.quantity}</span>
           {trade.status==='OPEN' ? <><label>Exit premium <input type="number" min="0.01" step="any" value={exitPremiums[trade.id] || ''} onChange={e=>setExitPremiums({...exitPremiums,[trade.id]:e.target.value})}/></label><button onClick={()=>closeOptionTrade(trade.id,trade.charges)}>Close trade</button></> : <span className={trade.net_pnl>=0?'positive':'negative'}>Net {money(trade.net_pnl)}</span>}
+          <div className="options-toolbar strategy-inputs">
+            <span>Tags: {(trade.tags || []).join(', ') || '—'} · Review: {trade.review_status || 'PENDING'}</span>
+            <label>Review tags <input value={(journalReviewDrafts[trade.id] || {}).tags ?? (trade.tags || []).join(', ')} onChange={e=>setJournalReviewDrafts({...journalReviewDrafts,[trade.id]:{...(journalReviewDrafts[trade.id] || {}),tags:e.target.value}})} placeholder="setup, execution, lesson"/></label>
+            <label>Review status <select value={(journalReviewDrafts[trade.id] || {}).review_status ?? trade.review_status ?? 'PENDING'} onChange={e=>setJournalReviewDrafts({...journalReviewDrafts,[trade.id]:{...(journalReviewDrafts[trade.id] || {}),review_status:e.target.value}})}><option value="PENDING">Pending</option><option value="REVIEWED">Reviewed</option></select></label>
+            <label>Review notes <input value={(journalReviewDrafts[trade.id] || {}).review_notes ?? trade.review_notes ?? ''} onChange={e=>setJournalReviewDrafts({...journalReviewDrafts,[trade.id]:{...(journalReviewDrafts[trade.id] || {}),review_notes:e.target.value}})} placeholder="What worked / what to improve"/></label>
+            {trade.paper_signal_id && <span>Linked signal #{trade.paper_signal_id}: {trade.paper_signal_outcome || 'PENDING'} · premium {trade.paper_signal_premium_status || 'UNAVAILABLE'}</span>}
+            <button onClick={()=>saveOptionTradeReview(trade.id)}>Save review</button>
+          </div>
           <button onClick={()=>deleteOptionTrade(trade.id)}>Delete</button>
         </div>) : <div className="options-empty">No options trades saved yet.</div>}
       </>}
