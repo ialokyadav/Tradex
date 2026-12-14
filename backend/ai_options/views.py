@@ -629,7 +629,9 @@ class RiskCalculatorView(APIView):
                 if strategy_budget:
                     effective_risk_percent = min(effective_risk_percent, float(strategy_budget.risk_percent))
                     today = timezone.localdate()
-                    strategy_trades = OptionTrade.objects.filter(user=request.user, setup__iexact=strategy_id)
+                    strategy_trades = OptionTrade.objects.filter(user=request.user).filter(
+                        Q(strategy_id=strategy_id) | Q(strategy_id='', setup__iexact=strategy_id)
+                    )
                     closed_today = strategy_trades.filter(exit_at__date=today, exit_premium__isnull=False)
                     strategy_daily_pnl = sum(
                         ((trade.exit_premium - trade.entry_premium) * trade.quantity * (Decimal('1') if trade.side == 'BUY' else Decimal('-1')) - trade.charges)
@@ -1003,6 +1005,7 @@ def _serialize_option_trade(trade):
         'exit_premium': str(trade.exit_premium) if closed else None,
         'charges': str(trade.charges),
         'setup': trade.setup,
+        'strategy_id': trade.strategy_id,
         'entry_notes': trade.entry_notes,
         'exit_notes': trade.exit_notes,
         'entry_at': trade.entry_at,
@@ -1075,6 +1078,10 @@ class OptionTradeJournalView(APIView):
         option_type = str(data.get('option_type', '')).upper()
         side = str(data.get('side', '')).upper()
         underlying = str(data.get('underlying', 'NIFTY')).upper()
+        strategy_id = str(data.get('strategy_id', '')).strip()
+        allowed_strategy_ids = {item['id'] for item in STRATEGY_PRESETS}
+        if strategy_id and strategy_id not in allowed_strategy_ids:
+            return Response({'detail': 'Choose a supported strategy preset or leave strategy_id blank.'}, status=status.HTTP_400_BAD_REQUEST)
         if expiry < date.today() or strike <= 0 or entry <= 0 or charges < 0 or quantity <= 0:
             return Response({'detail': 'Expiry must not be past; strike, premium and quantity must be positive; charges cannot be negative.'}, status=status.HTTP_400_BAD_REQUEST)
         if option_type not in ('CE', 'PE') or side not in ('BUY', 'SELL') or underlying != 'NIFTY':
@@ -1090,6 +1097,7 @@ class OptionTradeJournalView(APIView):
             entry_premium=entry,
             charges=charges,
             setup=str(data.get('setup', ''))[:80],
+            strategy_id=strategy_id,
             entry_notes=str(data.get('entry_notes', ''))[:5000],
         )
         return Response(_serialize_option_trade(trade), status=status.HTTP_201_CREATED)
