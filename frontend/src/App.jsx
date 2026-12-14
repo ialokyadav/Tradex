@@ -12,6 +12,153 @@ import OptionsTerminal from './features/options/OptionsTerminal';
 import MarketBreadth from './features/market/MarketBreadth';
 
 
+function MarketStreamPanel({ provider, user }) {
+  const [worker, setWorker] = useState(null);
+  const [socketState, setSocketState] = useState('CHECKING');
+  const [ticks, setTicks] = useState({});
+  const [socketError, setSocketError] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    let socket = null;
+    let pollTimer = null;
+    let connecting = false;
+    let allowedInstruments = [];
+
+    setWorker(null);
+    setTicks({});
+    setSocketError('');
+
+    if (provider !== 'upstox') {
+      setSocketState('UNSUPPORTED_PROVIDER');
+      return undefined;
+    }
+    const token = localStorage.getItem('tradex_token');
+    if (!user || !token) {
+      setSocketState('SIGN_IN_REQUIRED');
+      return undefined;
+    }
+
+    function connect(instruments) {
+      if (!active || socket || connecting || !instruments?.length) return;
+      connecting = true;
+      const scheme = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      try {
+        socket = new WebSocket(scheme + '//' + window.location.host + '/ws/market/');
+      } catch (err) {
+        connecting = false;
+        setSocketError(err.message);
+        setSocketState('DISCONNECTED');
+        return;
+      }
+      socket.onopen = () => {
+        connecting = false;
+        if (!active) return;
+        setSocketState('AUTHENTICATING');
+        socket.send(JSON.stringify({ action: 'authenticate', token }));
+      };
+      socket.onmessage = event => {
+        if (!active) return;
+        let message;
+        try { message = JSON.parse(event.data); }
+        catch { setSocketError('Invalid stream gateway message.'); return; }
+        if (message.type === 'auth') {
+          if (message.status === 'AUTHENTICATED') {
+            socket.send(JSON.stringify({ action: 'subscribe', instruments }));
+            setSocketState('SUBSCRIBING');
+          } else {
+            setSocketError(message.detail || 'Stream authentication rejected.');
+          }
+          return;
+        }
+        if (message.type === 'subscription') {
+          setSocketState('SUBSCRIBED');
+          return;
+        }
+        if (message.type === 'tick') {
+          setTicks(current => ({ ...current, [message.instrument_key]: message }));
+          setSocketState('LIVE');
+          return;
+        }
+        if (message.type === 'error') setSocketError(message.detail || 'Stream request failed.');
+      };
+      socket.onerror = () => {
+        if (active) setSocketError('Browser WebSocket connection failed. Check Daphne/ASGI and the /ws proxy.');
+      };
+      socket.onclose = () => {
+        socket = null;
+        connecting = false;
+        if (active) setSocketState('DISCONNECTED');
+      };
+    }
+
+    async function refreshWorkerStatus() {
+      try {
+        const response = await fetch(API + '/api/market/stream/status/');
+        const data = await response.json();
+        if (!active) return;
+        setWorker(data);
+        allowedInstruments = data.instrument_keys || [];
+        if (data.status === 'CONNECTED') connect(allowedInstruments);
+        else if (!socket && !connecting) setSocketState(data.status || 'NOT_RUNNING');
+      } catch (err) {
+        if (active) {
+          setSocketError(err.message);
+          setSocketState('STATUS_UNAVAILABLE');
+        }
+      }
+    }
+
+    refreshWorkerStatus();
+    pollTimer = setInterval(refreshWorkerStatus, 5000);
+    return () => {
+      active = false;
+      if (pollTimer) clearInterval(pollTimer);
+      if (socket) socket.close(1000, 'Workspace closed');
+    };
+  }, [provider, user]);
+
+  const statusLabel = {
+    LIVE: 'LIVE TICKS RECEIVED',
+    SUBSCRIBED: 'SUBSCRIBED · WAITING FOR TICKS',
+    SUBSCRIBING: 'SUBSCRIBING',
+    AUTHENTICATING: 'AUTHENTICATING',
+    CONNECTED: 'UPSTREAM CONNECTED',
+    CONNECTING: 'WORKER CONNECTING',
+    RECONNECTING: 'RECONNECTING',
+    NOT_RUNNING: 'WORKER NOT RUNNING',
+    DISCONNECTED: 'BROWSER DISCONNECTED',
+    SIGN_IN_REQUIRED: 'SIGN IN REQUIRED',
+    UNSUPPORTED_PROVIDER: 'UPSTOX ONLY',
+    STATUS_UNAVAILABLE: 'STATUS UNAVAILABLE',
+  }[socketState] || socketState;
+
+  return <section className="panel institution-panel market-stream-panel">
+    <div className="panel-heading">
+      <div><h3>Upstox live market stream</h3><p>Read-only V3 ticks shared through the authenticated TradeX gateway</p></div>
+      <span className={socketState === 'LIVE' ? 'side-pill bullish' : 'side-pill'}>{statusLabel}</span>
+    </div>
+    {provider !== 'upstox' ? <div className="options-empty">Select Upstox as the active market-data provider to use this stream. Yahoo Finance does not provide this WebSocket feed through TradeX.</div>
+      : !user || !localStorage.getItem('tradex_token') ? <div className="options-empty">Sign in to TradeX to subscribe to the allow-listed market stream.</div>
+      : <div className="options-empty">
+        {worker?.status === 'CONNECTED' ? 'Upstream worker connected. Browser subscription is authenticated and restricted to the server allowlist.' : 'Start the Redis-backed Upstox worker to receive real-time ticks. The regular REST candle feed remains separate.'}
+        {socketError && <p>{socketError}</p>}
+        {worker?.last_error && <small>Worker: {worker.last_error}</small>}
+      </div>}
+    {Object.keys(ticks).length > 0 && <div className="options-kpis">
+      {Object.values(ticks).map(tick => <div key={tick.instrument_key}>
+        <small>{tick.instrument_key.split('|').slice(-1)[0]}</small>
+        <b>{tick.ltp == null ? '—' : '₹' + Number(tick.ltp).toLocaleString('en-IN', { maximumFractionDigits: 2 })}</b>
+        <small>{tick.exchange_timestamp ? new Date(tick.exchange_timestamp).toLocaleTimeString('en-IN') : 'Timestamp unavailable'}</small>
+        {tick.open_interest != null && <small>OI {Number(tick.open_interest).toLocaleString('en-IN')}</small>}
+      </div>)}
+    </div>}
+    <small className="local-note">Last tick: {worker?.last_tick_at ? new Date(worker.last_tick_at).toLocaleTimeString('en-IN') : 'No tick received yet'} · Count: {worker?.tick_count ?? 0}. A connected socket may be quiet outside the active market. No market values are fabricated.</small>
+  </section>;
+}
+
+
+
 const API = import.meta.env.VITE_API_BASE || '';
 const navItems = [
   { id: 'landing', label: 'Website home', icon: Home, group: 'WEBSITE' },
@@ -526,6 +673,7 @@ function App() {
         {page !== 'journal' && page !== 'institutional' && page !== 'marketcalendar' && <div className={`data-notice ${marketSource === 'unavailable' ? 'sample' : 'connected'}`}><span>{marketSource === 'loading' ? 'CONNECTING' : marketSource === 'unavailable' ? 'PROVIDER UNAVAILABLE' : provider === 'yahoo' ? 'YAHOO FINANCE DATA' : 'UPSTOX DATA'}</span>{marketSource === 'loading' ? `Connecting to ${provider === 'yahoo' ? 'Yahoo Finance' : 'Upstox'}.` : marketSource === 'unavailable' ? `${marketError} Switch providers above to try the other source. TradeX will not show sample or fabricated market prices.` : provider === 'yahoo' ? 'Quotes and OHLC candles are sourced from Yahoo Finance; intraday data may be delayed, limited or rate-limited. Order-book depth is not available from this provider.' : 'Quotes, OHLC candles and available market depth are sourced from Upstox. Price-action and strength labels are calculated heuristics.'}</div>}
         {page !== 'journal' && page !== 'institutional' && page !== 'marketcalendar' && indices.length > 0 && <div className="index-strip">{indices.map(item => <StatCard key={item.symbol} item={item}/>)}</div>}
 
+        {page === 'overview' && <MarketStreamPanel provider={provider} user={user}/>}
         {page === 'overview' && selected && <>
           <div className="section-row"><div className="section-caption"><span className="section-number">01</span><div><h2>Market structure</h2><p>Tracked names ranked by daily price movement</p></div></div><div className="market-breadth"><span className="breadth-dot green"/>{positiveCount} advancing <i/> <span className="breadth-dot red"/>{stocks.length - positiveCount} declining</div></div>
           <div className="boards-grid"><StockTable title="Bullish leaders" stocks={bullish} side="bullish" onSelect={setSelected} onAdd={addWatch} watchlist={watchlist}/><StockTable title="Bearish leaders" stocks={bearish} side="bearish" onSelect={setSelected} onAdd={addWatch} watchlist={watchlist}/></div>
