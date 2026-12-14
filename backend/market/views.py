@@ -9,7 +9,7 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from .analytics import detect_order_blocks
+from .analytics import analyze_market_structure, detect_order_blocks
 from .institutional import get_institutional_activity
 from .models import JournalEntry, WatchlistItem
 from .serializers import JournalEntrySerializer, WatchlistSerializer
@@ -77,6 +77,31 @@ class OrderBlockView(APIView):
         zones = detect_order_blocks(candles)
         provider = get_provider()
         return Response({'symbol': symbol.upper(), 'source': provider.name, 'method': 'opposite-candle + 2-bar impulse heuristic', 'is_educational_heuristic': True, 'zones': zones})
+
+
+class MarketStructureView(APIView):
+    """Return price-action structure candidates for chart overlays."""
+
+    permission_classes = [AllowAny]
+    authentication_classes = []
+
+    def get(self, request, symbol):
+        interval = request.query_params.get('interval', '15min')
+        try:
+            candles = get_provider().candles(symbol, interval, 180)
+            analysis = analyze_market_structure(candles)
+        except (MarketDataError, ValueError) as exc:
+            return Response(
+                {'detail': str(exc)},
+                status=status.HTTP_502_BAD_GATEWAY,
+            )
+        provider = get_provider()
+        return Response({
+            'symbol': symbol.upper(),
+            'interval': interval,
+            'source': provider.name,
+            **analysis,
+        })
 
 
 class InstitutionalActivityView(APIView):
