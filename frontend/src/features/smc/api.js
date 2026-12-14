@@ -111,3 +111,11 @@ export async function deleteSMCReview(id, token) {
   }
   return true;
 }
+
+
+export async function evaluateSMCReviews(token) {
+  return request('/api/smc/review-journal/evaluate/', undefined, {
+    method: 'POST',
+    headers: { Authorization: `Token ${token}` },
+  });
+}
