@@ -82,11 +82,15 @@ def shap_explanation(candles):
         model = XGBClassifier()
         model.load_model(str(MODEL_PATH))
         rows, _ = _features(candles + [candles[-1], candles[-1], candles[-1]])
-        values = shap.TreeExplainer(model).shap_values(np.asarray(rows[-1:]))
+        matrix = np.asarray(rows[-1:])
+        values = shap.TreeExplainer(model).shap_values(matrix)
+        target_class = int(model.predict_proba(matrix)[0].argmax())
         if isinstance(values, list):
-            contributions = values[-1][0]
+            contributions = values[target_class][0]
+        elif getattr(values, 'ndim', 0) == 3:
+            contributions = values[0, :, target_class]
         else:
-            contributions = values[0][-1] if getattr(values, 'ndim', 0) == 3 else values[0]
+            contributions = values[0]
         return [{'feature': name, 'contribution': float(value)} for name, value in sorted(zip(FEATURES, contributions), key=lambda item: abs(item[1]), reverse=True)[:6]]
     except Exception as exc:
         return {'available': False, 'reason': f'SHAP explanation unavailable: {exc}'}
