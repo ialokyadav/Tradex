@@ -1,6 +1,6 @@
 from django.urls import path
 
-from .views import (
+from .scanner_views import OptionsScannerView\nfrom .views import (
     AIRecommendationView,
     ExpiryAnalyticsView,
     GreeksSurfaceView,
