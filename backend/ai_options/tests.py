@@ -2312,3 +2312,24 @@ class BrokerAccountPermissionTests(TestCase):
         portfolio = client.get('/api/options/portfolio/broker/')
         self.assertEqual(margin.status_code, 403)
         self.assertEqual(portfolio.status_code, 403)
+
+
+from django.test import override_settings
+
+
+class BrokerAccountAllowlistTests(TestCase):
+    @override_settings(TRADEX_BROKER_API_ALLOWED_USERS={'trusted-tradex-user'})
+    @patch('ai_options.views.get_provider')
+    def test_allowlisted_non_staff_user_can_access_broker_snapshot(self, get_provider_mock):
+        user = get_user_model().objects.create_user(username='trusted-tradex-user', password='test-password-123')
+        provider = Mock()
+        provider.portfolio_snapshot.return_value = {
+            'source': 'upstox', 'positions': [], 'holdings': [],
+            'captured_at': '2026-12-15T10:00:00+00:00', 'disclaimer': 'Read-only.',
+        }
+        get_provider_mock.return_value = provider
+        client = APIClient()
+        client.force_authenticate(user=user)
+        response = client.get('/api/options/portfolio/broker/')
+        self.assertEqual(response.status_code, 200)
+        provider.portfolio_snapshot.assert_called_once()
