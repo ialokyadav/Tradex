@@ -93,3 +93,9 @@
 .risk-preset-actions{display:flex;gap:7px;flex-wrap:wrap}
 .risk-preset-actions button.danger{border-color:#70414a;background:#2a1c24;color:#f18b94}
 @media(max-width:600px){.options-risk-presets .options-panel-heading{align-items:flex-start;flex-direction:column}.risk-preset-form label,.risk-preset-form input{width:100%;min-width:0}.risk-preset-actions button{flex:1}}
+
+
+.risk-budget-form label{display:flex;flex-direction:column;gap:6px;color:#8090a4;font-size:8px}
+.risk-budget-form input,.risk-budget-form select{background:#0b131d;color:#dce5ef;border:1px solid #2a3a4d;border-radius:5px;padding:8px;font-size:9px;min-width:130px}
+.risk-budget-form .risk-kill-toggle{display:flex;align-items:center;gap:8px}
+.risk-budget-form .risk-kill-toggle input{width:auto;min-width:0;accent-color:#67d5ae}
