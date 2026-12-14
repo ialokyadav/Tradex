@@ -28,6 +28,7 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
   const [premiumForecast, setPremiumForecast] = useState(null);
   const [premiumForecastLoading, setPremiumForecastLoading] = useState(false);
   const [payoff, setPayoff] = useState(null);
+  const [payoffRisk, setPayoffRisk] = useState(null);
   const [expiryData, setExpiryData] = useState(null);
   const [riskResult, setRiskResult] = useState(null);
   const [alerts, setAlerts] = useState([]);
@@ -365,13 +366,14 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
   }
 
   async function calculatePayoff() {
-    setPayoff(null); setError('');
+    setPayoff(null); setPayoffRisk(null); setError('');
     try {
       const center = Number(scenario || chain?.spot || 0);
       const response = await fetch(`${API}/api/options/strategy/payoff/`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ legs: legs.map(item => ({ ...item, strike: Number(item.strike), premium: Number(item.premium), quantity: Number(item.quantity) })), expiry_spots: [center * .95, center * .975, center, center * 1.025, center * 1.05] }) });
       const data = await response.json();
       if (!response.ok) throw new Error(data.detail || 'Payoff calculation failed.');
       setPayoff(data.scenarios);
+      setPayoffRisk(data.risk_profile || null);
     } catch (err) { setError(err.message); }
   }
 
@@ -486,6 +488,13 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
       </div>)}
       <div className="options-toolbar"><label>Expiry spot center <input type="number" value={scenario} onChange={e => setScenario(e.target.value)} placeholder={chain ? String(chain.spot) : 'Enter value'}/></label><button onClick={()=>setLegs([...legs,{type:'PE',side:'BUY',strike:'25800',premium:'100',quantity:'1'}])} disabled={legs.length>=8}>Add option leg</button><button onClick={calculatePayoff}>Calculate payoff</button></div>
       <div className="options-empty">Payoff uses the premium and quantity you enter. Use broker quotes to fill these values; this calculator does not assume a lot size or margin requirement.</div>
+      {payoffRisk && <div className="options-kpis">
+        <div><small>MAXIMUM PROFIT</small><b className="positive">{payoffRisk.max_profit_unlimited ? 'UNLIMITED' : money(payoffRisk.maximum_profit)}</b></div>
+        <div><small>MAXIMUM LOSS</small><b className="negative">{payoffRisk.max_loss_unlimited ? 'UNLIMITED' : money(payoffRisk.maximum_loss)}</b></div>
+        <div><small>BREAKEVEN POINTS</small><b>{payoffRisk.breakeven_points?.length ? payoffRisk.breakeven_points.map(value=>fmt(value)).join(' / ') : 'None in non-negative spot range'}</b></div>
+        <div><small>RISK / REWARD</small><b>{payoffRisk.risk_reward_ratio == null ? '—' : payoffRisk.risk_reward_ratio}</b></div>
+      </div>}
+      {payoffRisk && <p className="options-footnote">{payoffRisk.method} {payoffRisk.limitations}</p>}
       {payoff && <div className="options-kpis">{payoff.map(point => <div key={point.spot}><small>EXPIRY SPOT {fmt(point.spot)}</small><b className={point.pnl >= 0 ? 'positive' : 'negative'}>{money(point.pnl)}</b></div>)}</div>}
     </>}
 
