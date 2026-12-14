@@ -129,6 +129,24 @@ Pass the account token as `Authorization: Token <token>` for authenticated route
 
 The SMC engine is a separate Django app (`backend/smc/`) with a pure analytics core (`engine.py`), a provider adapter (`services.py`), API views and tests. Other TradeX features can reuse `analyze_symbol`, `scan_market` and `backtest_symbol`; the frontend exposes shared functions in `frontend/src/features/smc/api.js`. The dedicated **Smart Money Engine** workspace is separate from the existing Order Blocks page, while the chart overlays consume the same SMC analysis endpoint.
 
+Other backend features can request the engine without knowing which broker is selected:
+
+```python
+from smc.services import analyze_symbol, scan_market
+
+analysis = analyze_symbol("SBIN", provider_name="upstox", interval="15min")
+scanner = scan_market(provider_name="yahoo", interval="1h", symbols="SBIN,RELIANCE,INFY")
+```
+
+Frontend features should use the shared client rather than duplicating endpoint strings:
+
+```javascript
+import { getSMCAnalysis, getSMCMultiTimeframe } from "../features/smc/api";
+
+const analysis = await getSMCAnalysis("SBIN", { provider, interval: "15min" });
+const context = await getSMCMultiTimeframe("SBIN", { provider });
+```
+
 The scanner's score is a rule-based confluence ranking, not a probability of profit. The backtest assumes midpoint entry on the first order-block retest and stop-first handling when target and stop are both touched in one candle. It excludes brokerage, taxes, spreads, slippage, liquidity, partial fills and survivorship bias. It must not be treated as evidence of future profitability. The engine does not identify institutional order ownership, and it does not execute trades.
 
 ## Before deploying publicly
