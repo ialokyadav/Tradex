@@ -6,7 +6,8 @@ from .views import (
     GreeksSurfaceView,
     GreeksView,
     ModelTrainView,
-    OptionChainHistoryView,\n    OptionContractMasterView,
+    OptionChainHistoryView,
+    OptionContractMasterView,
     OptionTradeCloseView,
     OptionTradeDeleteView,
     OptionTradeJournalView,
@@ -23,7 +24,8 @@ from .views import (
 )
 
 urlpatterns = [
-    path('chain/', OptionsChainView.as_view(), name='options-chain'),\n    path('contracts/', OptionContractMasterView.as_view(), name='options-contracts'),
+    path('chain/', OptionsChainView.as_view(), name='options-chain'),
+    path('contracts/', OptionContractMasterView.as_view(), name='options-contracts'),
     path('history/', OptionChainHistoryView.as_view(), name='options-chain-history'),
     path('greeks/', GreeksView.as_view(), name='options-greeks'),
     path('greeks/surface/', GreeksSurfaceView.as_view(), name='options-greeks-surface'),
