@@ -1829,3 +1829,64 @@ class PaperSignalPremiumTrackingTests(TestCase):
         result = evaluate_paper_signal(self.signal)
         self.assertFalse(result['updated'])
         self.assertEqual(result['premium_status'], 'UNAVAILABLE')
+
+
+from .models import RiskPreset, UserRiskProfile
+
+
+class RiskPresetAPITests(TestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(username='risk-preset-owner', password='test-password-123')
+        self.other = get_user_model().objects.create_user(username='risk-preset-other', password='test-password-123')
+        self.client = APIClient()
+        self.client.force_authenticate(user=self.user)
+
+    def _settings(self):
+        return {'risk_percent': '0.75', 'default_lot_size': 25, 'max_daily_loss': '2500',
+                'max_weekly_loss': '7500', 'max_trades_per_day': 3, 'cooldown_minutes': 15,
+                'kill_switch_enabled': False}
+
+    def test_create_list_and_apply_preset(self):
+        created = self.client.post('/api/options/risk/presets/', {'name': 'Conservative', 'settings': self._settings()}, format='json')
+        self.assertEqual(created.status_code, 201)
+        preset_id = created.data['id']
+        listed = self.client.get('/api/options/risk/presets/')
+        self.assertEqual(listed.data['count'], 1)
+        self.assertEqual(listed.data['results'][0]['name'], 'Conservative')
+        applied = self.client.post(f'/api/options/risk/presets/{preset_id}/apply/', {}, format='json')
+        self.assertEqual(applied.status_code, 200)
+        self.assertTrue(applied.data['applied'])
+        profile = UserRiskProfile.objects.get(user=self.user)
+        self.assertEqual(profile.risk_percent, Decimal('0.75'))
+        self.assertEqual(profile.max_daily_loss, Decimal('2500'))
+        self.assertEqual(profile.cooldown_minutes, 15)
+
+    def test_duplicate_names_and_invalid_values_are_rejected(self):
+        payload = {'name': 'Intraday', 'settings': self._settings()}
+        self.assertEqual(self.client.post('/api/options/risk/presets/', payload, format='json').status_code, 201)
+        self.assertEqual(self.client.post('/api/options/risk/presets/', payload, format='json').status_code, 409)
+        invalid = self._settings()
+        invalid['risk_percent'] = '101'
+        response = self.client.post('/api/options/risk/presets/', {'name': 'Unsafe', 'settings': invalid}, format='json')
+        self.assertEqual(response.status_code, 400)
+
+    def test_preset_update_and_delete(self):
+        preset = RiskPreset.objects.create(user=self.user, name='Old', settings=self._settings())
+        updated = self.client.patch(f'/api/options/risk/presets/{preset.id}/', {'name': 'Updated', 'settings': {'risk_percent': '1.25'}}, format='json')
+        self.assertEqual(updated.status_code, 200)
+        self.assertEqual(updated.data['name'], 'Updated')
+        self.assertEqual(self.client.delete(f'/api/options/risk/presets/{preset.id}/').status_code, 204)
+        self.assertFalse(RiskPreset.objects.filter(id=preset.id).exists())
+
+    def test_presets_are_private_to_the_owner(self):
+        preset = RiskPreset.objects.create(user=self.user, name='Private', settings=self._settings())
+        self.client.force_authenticate(user=self.other)
+        self.assertEqual(self.client.get('/api/options/risk/presets/').data['count'], 0)
+        self.assertEqual(self.client.post(f'/api/options/risk/presets/{preset.id}/apply/', {}, format='json').status_code, 404)
+        self.assertEqual(self.client.patch(f'/api/options/risk/presets/{preset.id}/', {'name': 'Stolen'}, format='json').status_code, 404)
+        self.assertEqual(self.client.delete(f'/api/options/risk/presets/{preset.id}/').status_code, 404)
+
+    def test_preset_endpoints_require_authentication(self):
+        self.client.force_authenticate(user=None)
+        self.assertEqual(self.client.get('/api/options/risk/presets/').status_code, 401)
+        self.assertEqual(self.client.post('/api/options/risk/presets/', {}, format='json').status_code, 401)
