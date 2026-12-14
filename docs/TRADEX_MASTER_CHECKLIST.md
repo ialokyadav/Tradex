@@ -43,7 +43,9 @@ Legend:
 - [ ] Add multi-chart layouts, synchronized crosshair and drawing tools.
 - [ ] Add persistent chart templates, custom indicator parameters and overlay visibility preferences.
 - [ ] Add historical candle pagination and documented corporate-action adjustment behavior.
-- [ ] Add an authenticated streaming gateway with provider-supported WebSocket lifecycle, reconnect, heartbeat, subscription management and backpressure.
+- [x] Add optional Upstox V3 Protobuf streaming worker, Redis Channels fanout, reconnect/backoff, heartbeats, authenticated ASGI browser subscriptions and a server-side instrument allowlist.
+- [x] Overview stream panel shows only received ticks, last-tick freshness, worker heartbeat and explicit not-running/unsupported-provider states.
+- [~] Live Upstox credential/entitlement/Redis smoke test, option-contract subscriptions, connection orchestration across multiple workers, and load/backpressure testing remain pending; Yahoo remains REST-only.
 
 ## 4. Smart Money Concepts (SMC)
 - [x] Modular SMC engine with validated OHLCV, confirmed pivots, ATR displacement, order-block lifecycle, BOS/CHoCH, FVG and liquidity sweeps.
@@ -131,6 +133,7 @@ Legend:
 
 ## 10. Testing and release readiness
 - [x] Backend Django tests and frontend Vite build passed on earlier commits in this branch.
+- [x] Streaming tests cover WebSocket auth, allowlists, subscribe/unsubscribe, tick fanout, headers and decoding real Upstox V3 Protobuf packet structures.
 - [x] Add API and evaluator tests for paper-signal capture, user scoping, abstention behavior, new-candle gating and outcome labels.
 - [x] Deterministic tests cover provider behavior, SMC analytics, options analytics/risk, journal/alerts, market internals calculations and Upstox retry policy.
 - [~] CI must be green on the latest commit; earlier CI failures were corrected, but the latest run must finish before merge.
@@ -142,7 +145,7 @@ Legend:
 
 ## Next implementation priorities
 
-1. Streaming market-data gateway and WebSocket lifecycle, with explicit provider capability checks.
+1. Run live Upstox + Redis smoke tests, then add browser E2E, load/backpressure and reconnect tests for the streaming gateway.
 2. Extend calendar support when new official NSE circulars are published; add full-universe market breadth using an entitled source.
 3. Remaining strategy presets and portfolio stress / max-loss analytics.
 4. SMC event-alert workflows and richer backtest cost/position sizing model.
