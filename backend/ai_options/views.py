@@ -751,3 +751,126 @@ class PremiumForecastView(APIView):
                 'detail': str(exc),
                 'forecasts': [],
             }, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+
+
+
+class PortfolioStressView(APIView):
+    """Reprice manually entered option positions under explicit spot/IV/time shocks."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        positions = request.data.get('positions') or []
+        if not isinstance(positions, list) or not positions or len(positions) > 50:
+            return Response({'detail': 'Provide between one and fifty manual option positions.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        spot_shocks = request.data.get('spot_shocks', [-0.05, -0.02, 0, 0.02, 0.05])
+        iv_shocks = request.data.get('iv_shocks', [-0.10, -0.05, 0, 0.05, 0.10])
+        time_decays = request.data.get('time_decay_days', [0, 1, 3, 7])
+        if not all(isinstance(values, list) and 1 <= len(values) <= 5 for values in (spot_shocks, iv_shocks, time_decays)):
+            return Response({'detail': 'Provide one to five values for each scenario axis.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        def finite(value, label):
+            number = float(value)
+            if not math.isfinite(number):
+                raise ValueError(f'{label} must be finite.')
+            return number
+
+        normalized = []
+        try:
+            for index, position in enumerate(positions, start=1):
+                if not isinstance(position, dict):
+                    raise ValueError(f'Position {index} must be an object.')
+                side = str(position.get('side', 'BUY')).upper()
+                kind = str(position.get('type', '')).upper()
+                quantity_raw = finite(position.get('quantity', 1), f'position {index} quantity')
+                multiplier_raw = finite(position.get('contract_multiplier', 1), f'position {index} contract multiplier')
+                if not quantity_raw.is_integer() or not multiplier_raw.is_integer():
+                    raise ValueError('Quantity and contract multiplier must be whole numbers.')
+                quantity, multiplier = int(quantity_raw), int(multiplier_raw)
+                spot = finite(position.get('spot'), f'position {index} spot')
+                strike = finite(position.get('strike'), f'position {index} strike')
+                days = finite(position.get('days'), f'position {index} days')
+                volatility = finite(position.get('iv'), f'position {index} IV')
+                rate = finite(position.get('rate', 0.07), f'position {index} rate')
+                mark = finite(position.get('mark_premium'), f'position {index} current mark premium')
+                if side not in ('BUY', 'SELL') or kind not in ('CE', 'PE'):
+                    raise ValueError(f'Position {index} requires CE/PE and BUY/SELL.')
+                if quantity <= 0 or multiplier <= 0 or spot <= 0 or strike <= 0 or days <= 0 or volatility <= 0 or mark <= 0:
+                    raise ValueError(f'Position {index} requires positive quantity, multiplier, spot, strike, days, IV and current mark premium.')
+                if days > 36500 or volatility > 5 or not -1 <= rate <= 1:
+                    raise ValueError(f'Position {index} is outside supported BSM model ranges.')
+                normalized.append({
+                    'side': side, 'type': kind, 'quantity': quantity, 'multiplier': multiplier,
+                    'spot': spot, 'strike': strike, 'days': days, 'iv': volatility,
+                    'rate': rate, 'mark': mark,
+                })
+
+            normalized_spot_shocks = [finite(value, 'spot shock') for value in spot_shocks]
+            normalized_iv_shocks = [finite(value, 'IV shock') for value in iv_shocks]
+            normalized_time_decays = [finite(value, 'time decay days') for value in time_decays]
+            if any(value < -0.5 or value > 0.5 for value in normalized_spot_shocks):
+                raise ValueError('Spot shocks must be between -0.50 and +0.50 (percentage as decimal).')
+            if any(value < -1 or value > 1 for value in normalized_iv_shocks):
+                raise ValueError('IV shocks must be between -1.0 and +1.0 (absolute volatility decimal).')
+            if any(value < 0 or value > 36500 for value in normalized_time_decays):
+                raise ValueError('Time decay days must be between 0 and 36500.')
+        except (TypeError, ValueError, OverflowError) as exc:
+            return Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
+        scenarios = []
+        for spot_shock in normalized_spot_shocks:
+            for iv_shock in normalized_iv_shocks:
+                for days_elapsed in normalized_time_decays:
+                    portfolio_pnl = 0.0
+                    position_rows = []
+                    for position in normalized:
+                        scenario_spot = position['spot'] * (1 + spot_shock)
+                        scenario_iv = max(0.01, position['iv'] + iv_shock)
+                        remaining_days = max(0.0, position['days'] - days_elapsed)
+                        if remaining_days <= 0:
+                            scenario_price = (
+                                max(0.0, scenario_spot - position['strike'])
+                                if position['type'] == 'CE'
+                                else max(0.0, position['strike'] - scenario_spot)
+                            )
+                        else:
+                            model = black_scholes_greeks(
+                                scenario_spot,
+                                position['strike'],
+                                remaining_days,
+                                position['rate'],
+                                scenario_iv,
+                                position['type'],
+                            )
+                            scenario_price = model['theoretical_price']
+                        direction = 1 if position['side'] == 'BUY' else -1
+                        pnl = (scenario_price - position['mark']) * position['quantity'] * position['multiplier'] * direction
+                        portfolio_pnl += pnl
+                        position_rows.append({
+                            'type': position['type'],
+                            'side': position['side'],
+                            'quantity': position['quantity'],
+                            'contract_multiplier': position['multiplier'],
+                            'scenario_theoretical_premium': round(scenario_price, 4),
+                            'mark_to_scenario_pnl': round(pnl, 2),
+                        })
+                    scenarios.append({
+                        'spot_shock_percent': round(spot_shock * 100, 2),
+                        'iv_shock_points': round(iv_shock * 100, 2),
+                        'time_decay_days': round(days_elapsed, 2),
+                        'portfolio_pnl': round(portfolio_pnl, 2),
+                        'positions': position_rows,
+                    })
+
+        worst = min(scenarios, key=lambda item: item['portfolio_pnl'])
+        best = max(scenarios, key=lambda item: item['portfolio_pnl'])
+        return Response({
+            'scenario_count': len(scenarios),
+            'scenarios': scenarios,
+            'worst_tested_scenario': worst,
+            'best_tested_scenario': best,
+            'method': 'Each leg is repriced with Black–Scholes–Merton under the specified spot, absolute IV and time-decay shocks. P&L is measured against the user-entered current mark premium and scaled by quantity × contract multiplier.',
+            'assumptions': 'European exercise, continuous risk-free rate, constant dividend-free model and constant shocked IV for each scenario. At/after expiry, intrinsic value is used.',
+            'disclaimer': 'Manual scenario analysis only. This is not a maximum-loss guarantee, broker margin, liquidation estimate, market quote or broker-synced portfolio. Actual fills, volatility skew, spreads, liquidity, early exercise and charges can differ.',
+        })
