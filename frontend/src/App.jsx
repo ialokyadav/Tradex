@@ -50,7 +50,7 @@ function ZoneCard({ stock }) {
   </div>;
 }
 
-function SmartMoneyPanel({ stock }) {
+function SmartMoneyPanel({ stock, provider }) {
   const [analysis, setAnalysis] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -62,7 +62,7 @@ function SmartMoneyPanel({ stock }) {
     async function loadStructure() {
       setLoading(true);
       try {
-        const response = await fetch(API + "/api/market/structure/" + encodeURIComponent(stock.symbol) + "/?interval=15min");
+        const response = await fetch(API + "/api/market/structure/" + encodeURIComponent(stock.symbol) + "/?interval=15min&provider=" + encodeURIComponent(provider));
         const payload = await response.json();
         if (!response.ok) throw new Error(payload.detail || 'Market structure feed unavailable.');
         if (active) { setAnalysis(payload); setError(''); }
@@ -76,13 +76,18 @@ function SmartMoneyPanel({ stock }) {
     loadStructure();
     const timer = setInterval(loadStructure, 60000);
     return () => { active = false; clearInterval(timer); };
-  }, [stock.symbol]);
+  }, [stock.symbol, provider]);
 
   useEffect(() => {
     let active = true;
+    setFlow(null);
+    if (provider !== 'upstox') {
+      setFlowError('Yahoo Finance does not provide exchange order-book depth. Switch to Upstox to view bid/ask levels.');
+      return () => { active = false; };
+    }
     async function loadOrderFlow() {
       try {
-        const response = await fetch(API + "/api/market/order-flow/" + encodeURIComponent(stock.symbol) + "/");
+        const response = await fetch(API + "/api/market/order-flow/" + encodeURIComponent(stock.symbol) + "/?provider=" + encodeURIComponent(provider));
         const payload = await response.json();
         if (!response.ok) throw new Error(payload.detail || 'Order-book snapshot unavailable.');
         if (active) { setFlow(payload); setFlowError(''); }
@@ -93,7 +98,7 @@ function SmartMoneyPanel({ stock }) {
     loadOrderFlow();
     const timer = setInterval(loadOrderFlow, 15000);
     return () => { active = false; clearInterval(timer); };
-  }, [stock.symbol]);
+  }, [stock.symbol, provider]);
 
   const zones = analysis?.order_blocks || [];
   const breaks = (analysis?.structure_breaks || []).slice(-4).reverse();
