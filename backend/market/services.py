@@ -6,6 +6,8 @@ from functools import lru_cache
 from zoneinfo import ZoneInfo
 
 import requests
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
 
 from .data import INDEX_UNIVERSE, STOCK_UNIVERSE
 
@@ -30,6 +32,21 @@ class UpstoxMarketDataProvider:
     def __init__(self):
         self.access_token = os.getenv('UPSTOX_ACCESS_TOKEN', '').strip()
         self.timeout = float(os.getenv('MARKET_DATA_TIMEOUT', '8'))
+        retries = Retry(
+            total=2,
+            connect=2,
+            read=2,
+            status=2,
+            backoff_factor=0.35,
+            status_forcelist=(429, 500, 502, 503, 504),
+            allowed_methods=frozenset({'GET'}),
+            respect_retry_after_header=True,
+            raise_on_status=False,
+        )
+        self.session = requests.Session()
+        adapter = HTTPAdapter(max_retries=retries, pool_connections=8, pool_maxsize=8)
+        self.session.mount('https://', adapter)
+        self.session.mount('http://', adapter)
 
     def _require_token(self):
         if not self.access_token:
@@ -38,7 +55,7 @@ class UpstoxMarketDataProvider:
     def _request(self, url, params=None):
         self._require_token()
         try:
-            response = requests.get(
+            response = self.session.get(
                 url,
                 params=params,
                 headers={
@@ -49,8 +66,22 @@ class UpstoxMarketDataProvider:
             )
             response.raise_for_status()
             payload = response.json()
+        except requests.HTTPError as exc:
+            status_code = exc.response.status_code if exc.response is not None else None
+            messages = {
+                401: 'Upstox rejected the access token. Generate a valid token and update UPSTOX_ACCESS_TOKEN.',
+                403: 'Upstox denied this market-data request. Check API permissions and instrument entitlements.',
+                429: 'Upstox rate limit reached after bounded retries. Wait before refreshing again.',
+            }
+            if status_code in messages:
+                raise MarketDataError(messages[status_code]) from exc
+            if status_code and status_code >= 500:
+                raise MarketDataError(f'Upstox service error ({status_code}) after bounded retries.') from exc
+            raise MarketDataError(f'Upstox HTTP request failed ({status_code or "unknown status"}).') from exc
+        except requests.Timeout as exc:
+            raise MarketDataError('Upstox market-data request timed out after bounded retries.') from exc
         except requests.RequestException as exc:
-            raise MarketDataError(f'Upstox request failed ({exc}).') from exc
+            raise MarketDataError('Upstox market-data network request failed after bounded retries.') from exc
         except ValueError as exc:
             raise MarketDataError('Upstox returned an invalid response.') from exc
         if payload.get('status') != 'success':
@@ -64,7 +95,7 @@ class UpstoxMarketDataProvider:
         if cached is not None:
             return cached
         try:
-            response = requests.get(self.instruments_url, timeout=max(self.timeout, 30))
+            response = self.session.get(self.instruments_url, timeout=max(self.timeout, 30))
             response.raise_for_status()
             rows = json.loads(gzip.decompress(response.content))
         except (requests.RequestException, OSError, ValueError) as exc:
@@ -86,7 +117,7 @@ class UpstoxMarketDataProvider:
 
         global_meta = []
         try:
-            global_response = requests.get(
+            global_response = self.session.get(
                 self.global_instruments_url,
                 timeout=max(self.timeout, 30),
             )
