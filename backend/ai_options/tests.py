@@ -658,7 +658,7 @@ class PortfolioStressTests(TestCase):
             'positions': [position],
         }, format='json')
         self.assertEqual(response.status_code, 400)
-        self.assertIn('mark_premium', response.data['detail'])
+        self.assertIn('current mark premium', response.data['detail'])
 
     def test_stress_endpoint_requires_authentication(self):
         self.client.force_authenticate(user=None)
