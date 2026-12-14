@@ -353,3 +353,100 @@ class UpstoxGlobalInstrumentsTests(SimpleTestCase):
         self.assertEqual(gift['value'], 25010)
         self.assertEqual(gift['source_latency'], '120 Seconds')
         self.assertEqual(gift['country'], 'India')
+
+
+class MarketInternalsCalculationTests(SimpleTestCase):
+    @staticmethod
+    def candles(prices, volumes=None):
+        rows = []
+        volumes = volumes or [1000] * len(prices)
+        for index, close in enumerate(prices):
+            rows.append({
+                'time': f'2026-01-{index + 1:02d}',
+                'open': close - 0.5,
+                'high': close + 1,
+                'low': close - 1,
+                'close': close,
+                'volume': volumes[index],
+            })
+        return rows
+
+    def test_twenty_session_high_low_volume_and_relative_strength(self):
+        from .internals import summarize_market_internals
+
+        leader_prices = [100 + index for index in range(24)] + [140]
+        leader_volumes = [1000] * 24 + [3000]
+        laggard_prices = [200 - index for index in range(25)]
+        benchmark_prices = [1000 + index for index in range(25)]
+
+        result = summarize_market_internals(
+            {
+                'LEADER': self.candles(leader_prices, leader_volumes),
+                'LAGGARD': self.candles(laggard_prices),
+            },
+            self.candles(benchmark_prices),
+        )
+
+        leader = next(row for row in result['results'] if row['symbol'] == 'LEADER')
+        laggard = next(row for row in result['results'] if row['symbol'] == 'LAGGARD')
+        self.assertTrue(leader['new_20_session_high'])
+        self.assertTrue(leader['volume_surge_1_5x'])
+        self.assertEqual(leader['volume_vs_previous_20_session_average'], 3.0)
+        self.assertGreater(leader['relative_strength_vs_nifty_percent'], 0)
+        self.assertTrue(laggard['new_20_session_low'])
+        self.assertEqual(result['new_20_session_highs'], 1)
+        self.assertEqual(result['new_20_session_lows'], 1)
+        self.assertEqual(result['volume_surge_1_5x_count'], 1)
+
+    def test_short_history_is_reported_as_ineligible_not_filled(self):
+        from .internals import summarize_market_internals
+
+        candles = self.candles([100 + index for index in range(10)])
+        result = summarize_market_internals({'SHORT': candles}, candles)
+        self.assertEqual(result['eligible_symbols'], 0)
+        self.assertEqual(result['results'], [])
+        self.assertIn('Need at least 21', result['errors'][0]['detail'])
+
+
+class MarketInternalsAPITests(SimpleTestCase):
+    def setUp(self):
+        cache.clear()
+
+    def tearDown(self):
+        cache.clear()
+
+    def test_endpoint_reports_only_provider_returned_symbol_history(self):
+        candles = MarketInternalsCalculationTests.candles([100 + index for index in range(24)] + [130])
+
+        class Provider:
+            name = 'yahoo'
+
+            def overview(self):
+                return {'stocks': [{'symbol': 'SBIN'}, {'symbol': 'INFY'}]}
+
+            def candles(self, symbol, interval, outputsize):
+                self.asserted = (interval, outputsize)
+                return candles
+
+        provider = Provider()
+        with patch('market.views.get_provider', return_value=provider):
+            response = APIClient().get('/api/market/market-internals/?provider=yahoo')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['source'], 'yahoo')
+        self.assertEqual(response.data['coverage']['requested'], 2)
+        self.assertEqual(response.data['coverage']['eligible'], 2)
+        self.assertEqual({row['symbol'] for row in response.data['results']}, {'SBIN', 'INFY'})
+        self.assertIn('latest daily candle may be incomplete', response.data['caveat'])
+
+    def test_unknown_custom_symbols_are_rejected(self):
+        class Provider:
+            name = 'yahoo'
+
+            def overview(self):
+                return {'stocks': [{'symbol': 'SBIN'}]}
+
+        with patch('market.views.get_provider', return_value=Provider()):
+            response = APIClient().get('/api/market/market-internals/?provider=yahoo&symbols=UNKNOWN')
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.data['unsupported_symbols'], ['UNKNOWN'])
