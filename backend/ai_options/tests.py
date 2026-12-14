@@ -1428,7 +1428,7 @@ class OptionRecommendationLiquidityGateTests(SimpleTestCase):
         result = self._recommend(self._chain(stale))
         self.assertEqual(result['signal'], 'NO TRADE')
         self.assertEqual(result['status'], 'INSUFFICIENT_LIQUIDITY')
-        self.assertIn('STALE', result['liquidity']['rejection_reasons'][0].upper())
+        self.assertIn('Quote snapshot is', result['liquidity']['rejection_reasons'][0])
         self.assertTrue(any('configured maximum' in reason for reason in result['liquidity']['rejection_reasons']))
 
     def test_missing_exchange_quote_timestamp_forces_no_trade(self):
