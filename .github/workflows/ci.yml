@@ -4,7 +4,7 @@ on:
   push:
     branches: ["main", "feat/**"]
   pull_request:
-    branches: ["main", "feat/switchable-real-data-providers"]
+    branches: ["main", "feat/switchable-real-data-providers", "feat/modular-smc-engine"]
 
 jobs:
   backend:
