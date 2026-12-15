@@ -1,6 +1,7 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useMarketData } from '../market/MarketDataContext';
 import { overlayQuoteWithLiveTick } from '../market/marketDataUtils.js';
+import { MARKET_WIDGET_REFRESH_OPTIONS, getMarketWidgetFreshness, normalizeMarketWidgetRefreshInterval } from '../market/marketWidgetRefreshPolicy.js';
 
 const API = import.meta.env.VITE_API_BASE || '';
 const fmt = value => value == null ? '—' : Number(value).toLocaleString('en-IN', { maximumFractionDigits: 2 });
@@ -20,6 +21,15 @@ const premiumAttributionLabel = item => {
 export default function OptionsTerminal({ provider = 'upstox' }) {
   const { ticks: liveTicks, status: liveFeedStatus } = useMarketData();
   const [chain, setChain] = useState(null);
+  const [chainRefreshSeconds, setChainRefreshSeconds] = useState(() => {
+    try { return normalizeMarketWidgetRefreshInterval(localStorage.getItem('tradex_options_chain_refresh_seconds'), provider); }
+    catch { return normalizeMarketWidgetRefreshInterval(null, provider); }
+  });
+  const [chainUpdatedAt, setChainUpdatedAt] = useState(null);
+  const [chainFreshnessNow, setChainFreshnessNow] = useState(Date.now());
+  const [chainRefreshError, setChainRefreshError] = useState('');
+  const [chainRefreshing, setChainRefreshing] = useState(false);
+  const chainRefreshInFlightRef = useRef(false);
   const [scannerData, setScannerData] = useState(null);
   const [scannerLoading, setScannerLoading] = useState(false);
   const [scannerType, setScannerType] = useState('all');
@@ -119,18 +129,31 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
   const [legs, setLegs] = useState([{ type: 'CE', side: 'BUY', strike: '', premium: '', quantity: '1' }]);
   const [scenario, setScenario] = useState('');
 
-  async function loadChain() {
-    setLoading(true); setError(''); setChain(null); setRecommendation(null);
+  const loadChain = useCallback(async ({ silent = false } = {}) => {
+    if (chainRefreshInFlightRef.current) return;
+    chainRefreshInFlightRef.current = true;
+    if (silent) setChainRefreshing(true);
+    else { setLoading(true); setError(''); }
+    setChainRefreshError('');
     try {
       const query = new URLSearchParams({ provider });
       if (expiry) query.set('expiry', expiry);
-      const response = await fetch(`${API}/api/options/chain/?${query}`);
+      const response = await fetch(API + '/api/options/chain/?' + query);
       const data = await response.json();
       if (!response.ok) throw new Error(data.detail || 'Option-chain feed unavailable.');
       setChain(data);
-    } catch (err) { setError(err.message); }
-    finally { setLoading(false); }
-  }
+      setChainUpdatedAt(new Date());
+      setChainFreshnessNow(Date.now());
+      setRecommendation(null);
+    } catch (err) {
+      setChainRefreshError(err.message || 'Option-chain refresh failed.');
+      if (!chain) setError(err.message || 'Option-chain feed unavailable.');
+    } finally {
+      chainRefreshInFlightRef.current = false;
+      if (silent) setChainRefreshing(false);
+      else setLoading(false);
+    }
+  }, [provider, expiry, chain]);
 
   async function loadSavedScans() {
     const token = localStorage.getItem('tradex_token');
@@ -828,7 +851,36 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
     finally { setPaperEvaluating(false); }
   }
 
-  useEffect(() => { loadChain(); }, [provider]);
+  useEffect(() => {
+    setChain(null);
+    setChainUpdatedAt(null);
+    setChainRefreshError('');
+    loadChain();
+  }, [provider]);
+
+  useEffect(() => {
+    setChainRefreshSeconds(current => normalizeMarketWidgetRefreshInterval(current, provider));
+  }, [provider]);
+
+  useEffect(() => {
+    try { localStorage.setItem('tradex_options_chain_refresh_seconds', String(chainRefreshSeconds)); }
+    catch { /* Browser storage may be disabled. */ }
+  }, [chainRefreshSeconds]);
+
+  useEffect(() => {
+    if (tab !== 'chain' || chainRefreshSeconds === 0) return undefined;
+    const interval = normalizeMarketWidgetRefreshInterval(chainRefreshSeconds, provider);
+    const timer = window.setInterval(() => loadChain({ silent: true }), interval * 1000);
+    return () => window.clearInterval(timer);
+  }, [tab, provider, expiry, chainRefreshSeconds, loadChain]);
+
+  useEffect(() => {
+    if (!chainUpdatedAt) return undefined;
+    const timer = window.setInterval(() => setChainFreshnessNow(Date.now()), 10000);
+    return () => window.clearInterval(timer);
+  }, [chainUpdatedAt]);
+
+  const chainFreshness = getMarketWidgetFreshness(chainUpdatedAt, chainFreshnessNow, provider, Boolean(chain));
 
   async function trainModel() {
     setTraining(true); setTrainingResult(null); setError('');
@@ -1156,6 +1208,7 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
     </div>
 
     {error && <div className="options-error">{error}</div>}
+    {tab === 'chain' && chainRefreshError && chain && <div className="options-refresh-warning">Refresh failed; showing last successful option-chain snapshot. {chainRefreshError}</div>}
     {loading && <div className="options-empty">Loading data from {provider === 'upstox' ? 'Upstox' : 'Yahoo Finance'}…</div>}
 
     {tab === 'scanner' && <>
@@ -1217,7 +1270,9 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
         <label>Underlying <b>NIFTY 50</b></label>
         <label>Expiry <input value={expiry} onChange={e => setExpiry(e.target.value)} placeholder="YYYY-MM-DD (blank = nearest)" /></label>
         <label>Strike range <select value={chainWindow} onChange={e=>setChainWindow(e.target.value)}><option value="all">All strikes</option><option value="5">ATM ± 5</option><option value="10">ATM ± 10</option><option value="20">ATM ± 20</option></select></label>
-        <button onClick={loadChain}>Refresh chain</button>
+        <label>Auto refresh <select value={chainRefreshSeconds} onChange={e => setChainRefreshSeconds(normalizeMarketWidgetRefreshInterval(e.target.value, provider))}>{MARKET_WIDGET_REFRESH_OPTIONS.map(value => <option key={value} value={value} disabled={provider === 'yahoo' && value > 0 && value < 300}>{value === 0 ? 'Off' : value / 60 + ' min'}</option>)}</select></label>
+        <button onClick={() => loadChain()} disabled={loading || chainRefreshing}>Refresh chain</button>
+        {chainUpdatedAt && <small className={'options-chain-freshness ' + (chainFreshness.isStale ? 'stale' : '')}>{chainFreshness.isStale ? 'STALE' : 'UPDATED'} · {chainFreshness.ageSeconds ?? '—'}s</small>}
         <button onClick={exportChainCsv} disabled={!chain?.chain?.length}>Export CSV</button>
         <button onClick={()=>setTab('contracts')}>Contract specs</button>
       </div>
