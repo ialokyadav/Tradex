@@ -1139,9 +1139,10 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
     call: overlayQuoteWithLiveTick(row.call, liveTicks[row.call?.instrument_key]),
     put: overlayQuoteWithLiveTick(row.put, liveTicks[row.put?.instrument_key]),
   })), [filteredRows, liveTicks]);
-  const liveOptionTickCount = Object.values(liveTicks).filter(tick => tick?.mode === 'full').length;
+  const liveOptionTickCount = liveRows.reduce((count, row) =>
+    count + (row.call?.live_source === 'UPSTOX_V3' ? 1 : 0) + (row.put?.live_source === 'UPSTOX_V3' ? 1 : 0), 0);
   const active = provider === 'upstox'
-    ? (liveFeedStatus === 'LIVE' && liveOptionTickCount ? 'UPSTOX V3 LIVE · REST SNAPSHOT FALLBACK' : 'UPSTOX BROKER SNAPSHOT')
+    ? (liveFeedStatus === 'LIVE' && liveOptionTickCount ? 'UPSTOX V3 LIVE CONTRACTS' : 'UPSTOX SNAPSHOT · NO FRESH CONTRACT TICKS')
     : 'YAHOO FINANCE · OPTIONS UNAVAILABLE';
 
   return <div className="options-terminal">
