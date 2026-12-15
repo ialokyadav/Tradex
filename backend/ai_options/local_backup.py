@@ -44,8 +44,20 @@ def _secure_directory(path):
         pass
 
 
+def _copy_private_tree(source, destination):
+    source = Path(source)
+    if any(path.is_symlink() for path in source.rglob('*')):
+        raise ValueError(f'Symlinks are not allowed in private backup sources: {source}')
+    shutil.copytree(
+        source,
+        destination,
+        symlinks=False,
+        ignore=shutil.ignore_patterns('.env', '.env.*'),
+    )
+
+
 def _snapshot_sqlite(source_path, destination_path):
-    source = sqlite3.connect(f'file:{source_path.as_posix()}?mode=ro', uri=True, timeout=30)
+    source = sqlite3.connect(str(source_path), timeout=30)
     destination = sqlite3.connect(destination_path)
     try:
         source.backup(destination)
@@ -71,12 +83,12 @@ def create_local_backup(output_dir=None):
         private_data = _private_data_path()
         private_included = private_data.is_dir()
         if private_included:
-            shutil.copytree(private_data, staging / 'private_data', symlinks=False)
+            _copy_private_tree(private_data, staging / 'private_data')
 
         media_path = _media_path()
         media_included = bool(media_path and media_path.is_dir())
         if media_included:
-            shutil.copytree(media_path, staging / 'media', symlinks=False)
+            _copy_private_tree(media_path, staging / 'media')
 
         manifest = {
             'format_version': BACKUP_FORMAT_VERSION,
