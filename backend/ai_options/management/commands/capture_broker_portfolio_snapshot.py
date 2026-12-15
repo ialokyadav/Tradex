@@ -1,0 +1,34 @@
+from django.core.management.base import BaseCommand, CommandError
+
+from market.services import MarketDataError, get_provider
+from ai_options.portfolio import build_broker_equity_exposure
+from ai_options.portfolio_history import broker_equity_historical_var, record_broker_equity_snapshot
+
+
+class Command(BaseCommand):
+    help = 'Capture a private daily Upstox cash-equity/ETF portfolio snapshot for historical risk analysis.'
+
+    def handle(self, *args, **options):
+        try:
+            provider = get_provider('upstox')
+            snapshot = provider.portfolio_snapshot()
+            equity = build_broker_equity_exposure(snapshot)
+        except (MarketDataError, ValueError, TypeError) as exc:
+            raise CommandError(f'Unable to capture a valid Upstox broker portfolio snapshot: {exc}') from exc
+
+        if equity.get('status') != 'AVAILABLE':
+            raise CommandError('No eligible NSE/BSE cash-equity or ETF holdings were returned; no snapshot was written.')
+
+        recorded = record_broker_equity_snapshot(equity, captured_at=snapshot.get('captured_at'))
+        if recorded.get('status') != 'RECORDED':
+            raise CommandError(f'Private snapshot persistence failed: {recorded.get("detail", recorded.get("status"))}')
+
+        history = broker_equity_historical_var()
+        self.stdout.write(self.style.SUCCESS(
+            f"Recorded {recorded['positions']} cash-equity/ETF positions for {recorded['session_date']}. "
+            f"Historical VaR observations: {history['observations']}."
+        ))
+        if history['status'] != 'AVAILABLE':
+            self.stdout.write(self.style.WARNING(
+                f"Historical VaR is not yet available; 95% requires 60 valid intervals and 99% requires 100."
+            ))
