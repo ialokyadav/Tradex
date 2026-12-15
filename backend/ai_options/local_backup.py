@@ -180,35 +180,50 @@ def restore_local_backup(archive_path, confirm=False, safety_backup_dir=None):
                     shutil.copyfileobj(source, destination)
 
             manifest = json.loads((staging / 'manifest.json').read_text(encoding='utf-8'))
-            if manifest.get('format_version') != BACKUP_FORMAT_VERSION:
-                raise ValueError('Unsupported TradeX backup format version.')
+            if manifest.get('format_version') != BACKUP_FORMAT_VERSION or manifest.get('database_engine') != 'sqlite3':
+                raise ValueError('Unsupported TradeX backup format or database engine.')
 
-            database_path = _sqlite_database_path()
-            if safety_backup_dir is None:
-                safety_backup_dir = Path(settings.BASE_DIR) / 'backups' / 'pre-restore'
-            safety_backup = create_local_backup(safety_backup_dir)
+            database_config = settings.DATABASES.get('default') or {}
+            if not str(database_config.get('ENGINE', '')).endswith('sqlite3') or not database_config.get('NAME') or str(database_config.get('NAME')) == ':memory:':
+                raise ValueError('Restore requires a file-backed SQLite database configuration.')
+            database_path = Path(database_config['NAME']).expanduser().resolve()
+            private_source = staging / 'private_data'
+            media_source = staging / 'media'
+            media_destination = _media_path()
+            if media_source.is_dir() and media_destination is None:
+                raise ValueError('Backup contains media files but MEDIA_ROOT is not configured.')
+
+            safety_backup = None
+            if database_path.is_file():
+                if safety_backup_dir is None:
+                    safety_backup_dir = Path(settings.BASE_DIR) / 'backups' / 'pre-restore'
+                safety_backup = create_local_backup(safety_backup_dir)
 
             database_path.parent.mkdir(parents=True, exist_ok=True)
             temporary_database = database_path.with_name(database_path.name + '.restore-tmp')
             shutil.copy2(staging / 'database.sqlite3', temporary_database)
+            check = sqlite3.connect(temporary_database)
+            try:
+                integrity = check.execute('PRAGMA integrity_check').fetchone()
+                if not integrity or integrity[0] != 'ok':
+                    raise ValueError('Backup database failed SQLite integrity_check.')
+            finally:
+                check.close()
             os.replace(temporary_database, database_path)
 
-            private_source = staging / 'private_data'
             if private_source.is_dir():
                 _replace_directory(private_source, _private_data_path())
-
-            media_source = staging / 'media'
-            media_destination = _media_path()
             if media_source.is_dir():
-                if media_destination is None:
-                    raise ValueError('Backup contains media files but MEDIA_ROOT is not configured.')
                 _replace_directory(media_source, media_destination)
+
+            private_restored = private_source.is_dir()
+            media_restored = media_source.is_dir()
 
     return {
         'status': 'RESTORED',
         'archive': str(archive_path),
-        'safety_backup': safety_backup['archive'],
-        'private_data_restored': (staging / 'private_data').is_dir(),
-        'media_restored': (staging / 'media').is_dir(),
+        'safety_backup': safety_backup['archive'] if safety_backup else None,
+        'private_data_restored': private_restored,
+        'media_restored': media_restored,
         'env_file_restored': False,
     }
