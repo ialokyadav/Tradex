@@ -552,7 +552,7 @@ from django.test import TransactionTestCase, override_settings
 from rest_framework.authtoken.models import Token
 
 from config.asgi import application
-from .streaming import authorize_upstox_market_feed, market_tick_group_name, subscription_message, upstox_websocket_headers
+from .streaming import authorize_upstox_market_feed, connection_was_stable, market_tick_group_name, reconnect_delay, subscription_message, upstox_websocket_headers
 
 
 class MarketStreamingProtocolTests(SimpleTestCase):
@@ -572,7 +572,600 @@ class MarketStreamingProtocolTests(SimpleTestCase):
         first = market_tick_group_name('NSE_INDEX|Nifty 50')
         second = market_tick_group_name('NSE_INDEX|Nifty 50')
         self.assertEqual(first, second)
-        self.assertRegex(first, r'^tradex_market_tick_[a-f0-9]{32}$')
+        self.assertRegex(first, r'^tradex_market_tick_[a-f0-9]{32}
+
+    def test_upstox_websocket_headers_include_bearer_and_accept(self):
+        headers = upstox_websocket_headers('read-only-test-token')
+        self.assertIn('Authorization: Bearer read-only-test-token', headers)
+        self.assertIn('Accept: */*', headers)
+
+    def test_websocket_headers_reject_empty_credentials(self):
+        with self.assertRaises(ValueError):
+            upstox_websocket_headers('')
+
+    @patch('market.streaming.requests.get')
+    def test_v3_feed_authorization_returns_trusted_one_time_socket_uri(self, get_mock):
+        response = get_mock.return_value
+        response.json.return_value = {
+            'status': 'success',
+            'data': {'authorized_redirect_uri': 'wss://feed.upstox.com/market-data-feeder/v3/feeds?code=one-time'},
+        }
+
+        result = authorize_upstox_market_feed('local-test-token', timeout=4)
+
+        self.assertEqual(result, 'wss://feed.upstox.com/market-data-feeder/v3/feeds?code=one-time')
+        get_mock.assert_called_once_with(
+            'https://api.upstox.com/v3/feed/market-data-feed/authorize',
+            headers={'Authorization': 'Bearer local-test-token', 'Accept': 'application/json'},
+            timeout=4,
+        )
+
+    @patch('market.streaming.requests.get')
+    def test_v3_feed_authorization_rejects_untrusted_socket_hosts(self, get_mock):
+        get_mock.return_value.json.return_value = {
+            'data': {'authorized_redirect_uri': 'wss://attacker.example/steal?code=secret'},
+        }
+        with self.assertRaisesMessage(RuntimeError, 'trusted secure WebSocket URI'):
+            authorize_upstox_market_feed('local-test-token')
+
+    def test_v3_feed_authorization_rejects_empty_token(self):
+        with self.assertRaises(ValueError):
+            authorize_upstox_market_feed('')
+
+
+@override_settings(TRADEX_STREAM_INSTRUMENT_KEYS=['NSE_INDEX|Nifty 50'])
+class MarketTickConsumerTests(TransactionTestCase):
+    reset_sequences = True
+
+    def setUp(self):
+        user = get_user_model().objects.create_user(username='stream-user', password='safe-password-123')
+        self.token = Token.objects.create(user=user)
+
+    def test_stream_requires_valid_token_before_subscribe(self):
+        async def scenario():
+            communicator = WebsocketCommunicator(application, '/ws/market/', headers=[(b'host', b'localhost'), (b'origin', b'http://localhost')])
+            connected, _ = await communicator.connect()
+            self.assertTrue(connected)
+            greeting = await communicator.receive_json_from()
+            self.assertEqual(greeting['status'], 'AUTH_REQUIRED')
+            await communicator.send_json_to({'action': 'subscribe', 'instruments': ['NSE_INDEX|Nifty 50']})
+            error = await communicator.receive_json_from()
+            self.assertEqual(error['type'], 'error')
+            close_event = await communicator.receive_output()
+            self.assertEqual(close_event['type'], 'websocket.close')
+            self.assertEqual(close_event['code'], 4401)
+
+        async_to_sync(scenario)()
+
+    def test_authenticated_client_can_subscribe_receive_tick_and_unsubscribe(self):
+        async def scenario():
+            communicator = WebsocketCommunicator(application, '/ws/market/', headers=[(b'host', b'localhost'), (b'origin', b'http://localhost')])
+            connected, _ = await communicator.connect()
+            self.assertTrue(connected)
+            await communicator.receive_json_from()
+            await communicator.send_json_to({'action': 'authenticate', 'token': self.token.key})
+            auth = await communicator.receive_json_from()
+            self.assertEqual(auth['status'], 'AUTHENTICATED')
+
+            instrument = 'NSE_INDEX|Nifty 50'
+            await communicator.send_json_to({'action': 'subscribe', 'instruments': [instrument]})
+            subscribed = await communicator.receive_json_from()
+            self.assertEqual(subscribed['status'], 'OK')
+
+            await get_channel_layer().group_send(
+                market_tick_group_name(instrument),
+                {'type': 'market.tick', 'payload': {'type': 'tick', 'instrument_key': instrument, 'ltp': 25000}},
+            )
+            tick = await communicator.receive_json_from()
+            self.assertEqual(tick['instrument_key'], instrument)
+            self.assertEqual(tick['ltp'], 25000)
+
+            await communicator.send_json_to({'action': 'unsubscribe', 'instruments': [instrument]})
+            unsubscribed = await communicator.receive_json_from()
+            self.assertEqual(unsubscribed['action'], 'unsubscribe')
+            await communicator.disconnect()
+
+        async_to_sync(scenario)()
+
+    def test_client_cannot_subscribe_outside_server_allowlist(self):
+        async def scenario():
+            communicator = WebsocketCommunicator(application, '/ws/market/', headers=[(b'host', b'localhost'), (b'origin', b'http://localhost')])
+            await communicator.connect()
+            await communicator.receive_json_from()
+            await communicator.send_json_to({'action': 'authenticate', 'token': self.token.key})
+            await communicator.receive_json_from()
+            await communicator.send_json_to({'action': 'subscribe', 'instruments': ['NSE_EQ|NOT-ALLOWED']})
+            result = await communicator.receive_json_from()
+            self.assertEqual(result['type'], 'error')
+            self.assertIn('not enabled', result['detail'])
+            await communicator.disconnect()
+
+        async_to_sync(scenario)()
+
+
+class UpstoxV3ProtobufDecoderTests(SimpleTestCase):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        try:
+            from upstox_client.feeder.proto import MarketDataFeedV3_pb2
+        except ImportError as exc:
+            raise unittest.SkipTest('Install backend/requirements-streaming.txt to run Upstox V3 Protobuf tests.') from exc
+        cls.proto = MarketDataFeedV3_pb2
+
+    def test_decoder_normalizes_index_ltpc_tick(self):
+        response = self.proto.FeedResponse()
+        feed = response.feeds['NSE_INDEX|Nifty 50']
+        feed.ltpc.ltp = 25123.5
+        feed.ltpc.cp = 25000.0
+        feed.ltpc.ltt = 1797313500000
+        feed.ltpc.ltq = 1
+        response.currentTs = 1797313501000
+
+        from .streaming import decode_upstox_feed
+        ticks = decode_upstox_feed(response.SerializeToString())
+
+        self.assertEqual(len(ticks), 1)
+        tick = ticks[0]
+        self.assertEqual(tick['instrument_key'], 'NSE_INDEX|Nifty 50')
+        self.assertEqual(tick['ltp'], 25123.5)
+        self.assertEqual(tick['close_price'], 25000.0)
+        self.assertEqual(tick['last_trade_quantity'], 1)
+        self.assertEqual(tick['mode'], 'ltpc')
+        self.assertTrue(tick['exchange_timestamp'])
+
+    def test_decoder_normalizes_full_feed_depth_greeks_and_ohlc(self):
+        response = self.proto.FeedResponse()
+        feed = response.feeds['NSE_FO|NIFTY_TEST']
+        full = feed.fullFeed.marketFF
+        full.ltpc.ltp = 112.5
+        full.ltpc.cp = 108.0
+        full.ltpc.ltt = 1797313500000
+        full.vtt = 120000
+        full.oi = 450000
+        full.iv = 0.18
+        full.optionGreeks.delta = 0.52
+        full.optionGreeks.gamma = 0.001
+        full.optionGreeks.theta = -4.2
+        full.optionGreeks.vega = 8.5
+        quote = full.marketLevel.bidAskQuote.add()
+        quote.bidQ = 100
+        quote.bidP = 112.0
+        quote.askQ = 80
+        quote.askP = 113.0
+        candle = full.marketOHLC.ohlc.add()
+        candle.interval = '1d'
+        candle.open = 110
+        candle.high = 115
+        candle.low = 109
+        candle.close = 112.5
+        candle.vol = 120000
+        candle.ts = 1797313500000
+        response.currentTs = 1797313501000
+
+        from .streaming import decode_upstox_feed
+        ticks = decode_upstox_feed(response.SerializeToString())
+
+        self.assertEqual(len(ticks), 1)
+        tick = ticks[0]
+        self.assertEqual(tick['mode'], 'full')
+        self.assertEqual(tick['total_traded_volume'], 120000)
+        self.assertEqual(tick['open_interest'], 450000)
+        self.assertAlmostEqual(tick['implied_volatility'], 0.18)
+        self.assertEqual(tick['greeks']['delta'], 0.52)
+        self.assertEqual(tick['market_depth'][0]['bid_quantity'], 100)
+        self.assertEqual(tick['market_depth'][0]['ask_price'], 113.0)
+        self.assertEqual(tick['ohlc'][0]['interval'], '1d')
+        self.assertEqual(tick['ohlc'][0]['volume'], 120000)
+
+    def test_decoder_ignores_market_info_packet_without_instrument_feeds(self):
+        response = self.proto.FeedResponse()
+        response.marketInfo.segmentStatus['NSE_INDEX'] = self.proto.NORMAL_OPEN
+        from .streaming import decode_upstox_feed
+        self.assertEqual(decode_upstox_feed(response.SerializeToString()), [])
+
+
+class UpstoxFullMarketQuotesV3Tests(SimpleTestCase):
+    def test_full_market_quotes_uses_v3_snapshot_endpoint_and_deduplicates_keys(self):
+        provider = UpstoxMarketDataProvider()
+        provider.access_token = 'test-token'
+        keys = ['NSE_FO|CALL1', 'NSE_FO|PUT1', 'NSE_FO|CALL1']
+        response_payload = {'NSE_FO:CALL1': {'instrument_token': 'NSE_FO|CALL1'}}
+
+        with patch.object(provider, '_request', return_value=response_payload) as request:
+            result = provider.full_market_quotes(keys)
+
+        self.assertEqual(result, response_payload)
+        request.assert_called_once_with(
+            'https://api.upstox.com/v3/market-quote/quotes',
+            {'instrument_key': 'NSE_FO|CALL1,NSE_FO|PUT1'},
+        )
+
+    def test_full_market_quotes_rejects_more_than_500_contracts(self):
+        provider = UpstoxMarketDataProvider()
+        provider.access_token = 'test-token'
+        with self.assertRaisesMessage(MarketDataError, 'at most 500 instrument keys'):
+            provider.full_market_quotes([f'NSE_FO|{index}' for index in range(501)])
+
+    def test_full_market_quotes_empty_list_does_not_call_upstox(self):
+        provider = UpstoxMarketDataProvider()
+        provider.access_token = 'test-token'
+        with patch.object(provider, '_request') as request:
+            self.assertEqual(provider.full_market_quotes([]), {})
+        request.assert_not_called()
+
+    def test_exchange_wide_breadth_batches_all_nse_equities_and_calculates_volume(self):
+        cache.clear()
+        provider = UpstoxMarketDataProvider()
+        provider.access_token = 'test-token'
+        universe = {f'STOCK{index:04d}': f'NSE_EQ|STOCK{index:04d}' for index in range(501)}
+        provider._instruments = lambda: universe
+        batches = []
+
+        def quotes(keys):
+            batches.append(keys)
+            return {
+                key.replace('|', ':'): {
+                    'instrument_token': key,
+                    'last_price': 101,
+                    'volume': 10,
+                    'ohlc': {'close': 100, 'high': 101, 'low': 99},
+                }
+                for key in keys
+            }
+
+        provider.full_market_quotes = quotes
+        result = provider.exchange_wide_breadth()
+
+        self.assertEqual([len(batch) for batch in batches], [500, 1])
+        self.assertEqual(result['scope'], 'FULL_NSE_CASH_EQUITY')
+        self.assertEqual(result['universe_size'], 501)
+        self.assertEqual(result['received_instruments'], 501)
+        self.assertEqual(result['advancers'], 501)
+        self.assertEqual(result['decliners'], 0)
+        self.assertEqual(result['at_day_high'], 501)
+        self.assertEqual(result['advancing_volume'], 5010)
+        self.assertEqual(result['coverage_percent'], 100)
+        self.assertIsNone(result['new_52_week_highs'])
+
+    def test_exchange_wide_breadth_reports_failed_batches_as_missing_coverage(self):
+        cache.clear()
+        provider = UpstoxMarketDataProvider()
+        provider.access_token = 'test-token'
+        universe = {f'STOCK{index:04d}': f'NSE_EQ|STOCK{index:04d}' for index in range(501)}
+        provider._instruments = lambda: universe
+        calls = []
+
+        def quotes(keys):
+            calls.append(keys)
+            if len(calls) == 1:
+                raise MarketDataError('temporary quote batch failure')
+            return {
+                keys[0].replace('|', ':'): {
+                    'instrument_token': keys[0],
+                    'last_price': 99,
+                    'volume': 5,
+                    'ohlc': {'close': 100, 'high': 100, 'low': 98},
+                },
+            }
+
+        provider.full_market_quotes = quotes
+        result = provider.exchange_wide_breadth()
+
+        self.assertEqual(result['status'], 'PARTIAL')
+        self.assertEqual(result['failed_quote_batches'], 1)
+        self.assertEqual(result['received_instruments'], 1)
+        self.assertEqual(result['missing_instruments'], 500)
+        self.assertLess(result['coverage_percent'], 1)
+
+
+
+
+class YahooRetryAndCircuitBreakerTests(SimpleTestCase):
+    def test_transient_history_failure_retries_then_recovers(self):
+        provider = YahooFinanceProvider()
+        provider.retry_attempts = 3
+        provider.retry_backoff = 0
+        frame = pd.DataFrame({'Close': [100.0]})
+        ticker = Mock()
+        ticker.history.side_effect = [TimeoutError('temporary timeout'), frame]
+        yf = Mock()
+        yf.Ticker.return_value = ticker
+        provider._yf = lambda: yf
+
+        with patch('market.services.time.sleep'):
+            returned_ticker, returned_frame = provider._history('SBIN.NS')
+
+        self.assertIs(returned_ticker, ticker)
+        self.assertIs(returned_frame, frame)
+        self.assertEqual(ticker.history.call_count, 2)
+        self.assertEqual(provider._failure_count, 0)
+
+    def test_repeated_failures_open_circuit_and_prevent_extra_requests(self):
+        provider = YahooFinanceProvider()
+        provider.retry_attempts = 1
+        provider.circuit_threshold = 2
+        provider.circuit_cooldown = 30
+        ticker = Mock()
+        ticker.history.side_effect = TimeoutError('network timeout')
+        yf = Mock()
+        yf.Ticker.return_value = ticker
+        provider._yf = lambda: yf
+
+        with self.assertRaisesMessage(MarketDataError, 'bounded retries'):
+            provider._history('SBIN.NS')
+        with self.assertRaisesMessage(MarketDataError, 'bounded retries'):
+            provider._history('SBIN.NS')
+        calls_after_open = ticker.history.call_count
+        with self.assertRaisesMessage(MarketDataError, 'circuit is open'):
+            provider._history('SBIN.NS')
+
+        self.assertEqual(calls_after_open, 2)
+        self.assertEqual(ticker.history.call_count, calls_after_open)
+
+    def test_successful_request_resets_failure_counter(self):
+        provider = YahooFinanceProvider()
+        provider._failure_count = 3
+        provider._circuit_open_until = 0
+        ticker = Mock()
+        frame = pd.DataFrame({'Close': [101.0]})
+        ticker.history.return_value = frame
+        yf = Mock()
+        yf.Ticker.return_value = ticker
+        provider._yf = lambda: yf
+
+        provider._history('SBIN.NS')
+
+        self.assertEqual(provider._failure_count, 0)
+        self.assertEqual(provider._circuit_open_until, 0)
+
+
+    def test_half_open_circuit_allows_only_one_recovery_probe(self):
+        provider = YahooFinanceProvider()
+        provider._circuit_open_until = 1.0
+        provider._circuit_probe_in_flight = True
+        with self.assertRaisesMessage(MarketDataError, 'recovery probe is already running'):
+            provider._history('SBIN.NS')
+
+
+import json
+import logging
+from django.test import RequestFactory
+
+
+class StructuredRequestLoggingTests(SimpleTestCase):
+    def test_request_logs_json_metadata_and_never_query_string(self):
+        middleware = __import__('market.observability', fromlist=['StructuredRequestLogMiddleware']).StructuredRequestLogMiddleware(
+            lambda request: __import__('django.http', fromlist=['HttpResponse']).HttpResponse('ok')
+        )
+        request = RequestFactory().get('/api/market/overview/?access_token=do-not-log')
+        with self.assertLogs('tradex.request', level='INFO') as captured:
+            response = middleware(request)
+        self.assertIn('request_completed', captured.output[0])
+        self.assertEqual(response['X-Request-ID'], request.tradex_request_id)
+        self.assertNotIn('access_token', captured.output[0])
+        self.assertNotIn('do-not-log', captured.output[0])
+
+    def test_json_formatter_includes_safe_exception_type_only(self):
+        from .observability import JsonLogFormatter
+        record = logging.LogRecord('tradex.request', logging.ERROR, __file__, 1, 'request_failed', (), None)
+        record.exception_type = 'TimeoutError'
+        record.request_id = 'safe-id'
+        rendered = JsonLogFormatter().format(record)
+        event = json.loads(rendered)
+        self.assertEqual(event['exception_type'], 'TimeoutError')
+        self.assertEqual(event['request_id'], 'safe-id')
+
+
+from django.test import TestCase
+
+
+class ReadinessProbeTests(TestCase):
+    def test_readiness_checks_database_and_cache_without_calling_market_provider(self):
+        with patch('market.views.get_provider') as provider:
+            response = APIClient().get('/api/health/ready/')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['status'], 'READY')
+        self.assertTrue(response.data['components']['database'])
+        self.assertTrue(response.data['components']['cache'])
+        provider.assert_not_called()
+
+    def test_readiness_returns_503_when_cache_is_unavailable(self):
+        with patch('market.views.cache.add', side_effect=RuntimeError('cache unavailable')):
+            response = APIClient().get('/api/health/ready/')
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.data['status'], 'NOT_READY')
+        self.assertFalse(response.data['components']['cache'])
+        self.assertTrue(response.data['components']['database'])
+
+
+class UpstoxMarginEstimateAdapterTests(SimpleTestCase):
+    def test_margin_estimate_calls_official_read_only_margin_endpoint(self):
+        provider = UpstoxMarketDataProvider()
+        provider.access_token = 'test-token'
+        response = Mock()
+        response.json.return_value = {
+            'status': 'success',
+            'data': {'required_margin': 12345.0, 'final_margin': 12000.0, 'margins': []},
+        }
+        provider.session.post = Mock(return_value=response)
+        instruments = [{
+            'instrument_key': 'NSE_FO|NIFTYCE',
+            'quantity': 50,
+            'transaction_type': 'SELL',
+            'product': 'I',
+        }]
+
+        result = provider.margin_estimate(instruments)
+
+        self.assertEqual(result['required_margin'], 12345.0)
+        provider.session.post.assert_called_once()
+        args, kwargs = provider.session.post.call_args
+        self.assertEqual(args[0], 'https://api.upstox.com/v2/charges/margin')
+        self.assertEqual(kwargs['json'], {'instruments': instruments})
+        self.assertEqual(kwargs['headers']['Authorization'], 'Bearer test-token')
+
+    def test_margin_estimate_requires_token(self):
+        provider = UpstoxMarketDataProvider()
+        provider.access_token = ''
+        with self.assertRaisesMessage(MarketDataError, 'UPSTOX_ACCESS_TOKEN is not configured'):
+            provider.margin_estimate([])
+
+
+class UpstoxMalformedMarginResponseTests(SimpleTestCase):
+    def test_non_object_margin_response_becomes_provider_error(self):
+        provider = UpstoxMarketDataProvider()
+        provider.access_token = 'test-token'
+        response = Mock()
+        response.json.return_value = ['unexpected']
+        provider.session.post = Mock(return_value=response)
+        with self.assertRaisesMessage(MarketDataError, 'valid margin estimate'):
+            provider.margin_estimate([])
+
+
+class UpstoxPortfolioSnapshotAdapterTests(SimpleTestCase):
+    def test_portfolio_snapshot_reads_positions_and_holdings_without_writes(self):
+        provider = UpstoxMarketDataProvider()
+        provider.access_token = 'test-token'
+        provider._request = Mock(side_effect=[
+            [{'instrument_token': 'NSE_FO|NIFTYCE', 'quantity': 50, 'pnl': 100}],
+            [{'instrument_token': 'NSE_EQ|SBIN', 'quantity': 10, 'pnl': 20}],
+        ])
+        result = provider.portfolio_snapshot()
+        self.assertEqual(len(result['positions']), 1)
+        self.assertEqual(len(result['holdings']), 1)
+        self.assertEqual(result['source'], 'upstox')
+        self.assertEqual(provider._request.call_count, 2)
+        self.assertEqual(provider._request.call_args_list[0].args[0], 'https://api.upstox.com/v2/portfolio/short-term-positions')
+        self.assertEqual(provider._request.call_args_list[1].args[0], 'https://api.upstox.com/v2/portfolio/long-term-holdings')
+
+
+
+class UpstoxFODerivativesAdapterTests(SimpleTestCase):
+    def setUp(self):
+        cache.clear()
+
+    def tearDown(self):
+        cache.clear()
+
+    def test_option_contract_master_filters_supported_equity_and_index_derivatives(self):
+        import gzip
+        import json
+        provider = UpstoxMarketDataProvider()
+        provider.access_token = 'test-token'
+        rows = [
+            {
+                'segment': 'NSE_FO', 'instrument_type': 'CE', 'instrument_key': 'NSE_FO|OPT1',
+                'underlying_type': 'EQUITY', 'underlying_key': 'NSE_EQ|RELIANCE',
+                'underlying_symbol': 'RELIANCE', 'trading_symbol': 'RELIANCE 3000 CE',
+                'expiry': '2027-01-28', 'strike_price': 3000, 'lot_size': 250,
+            },
+            {
+                'segment': 'NSE_FO', 'instrument_type': 'FUT', 'instrument_key': 'NSE_FO|FUT1',
+                'underlying_type': 'INDEX', 'underlying_key': 'NSE_INDEX|Nifty Bank',
+                'underlying_symbol': 'BANKNIFTY', 'trading_symbol': 'BANKNIFTY FUT',
+                'expiry': '2027-01-28',
+            },
+            {
+                'segment': 'MCX_FO', 'instrument_type': 'FUT', 'instrument_key': 'MCX_FO|GOLD',
+                'underlying_type': 'COM', 'underlying_key': 'MCX_COM|GOLD',
+                'underlying_symbol': 'GOLD', 'expiry': '2027-01-28',
+            },
+        ]
+        response = Mock()
+        response.content = gzip.compress(json.dumps(rows).encode())
+        response.raise_for_status = Mock()
+        provider.session.get = Mock(return_value=response)
+
+        result = provider.option_contracts_for_keys(['NSE_FO|OPT1', 'NSE_FO|FUT1', 'MCX_FO|GOLD'])
+
+        self.assertEqual(set(result), {'NSE_FO|OPT1', 'NSE_FO|FUT1'})
+        self.assertEqual(result['NSE_FO|OPT1']['expiry'], '2027-01-28')
+        provider.session.get.assert_called_once()
+
+    def test_option_greeks_are_requested_in_batches_of_fifty(self):
+        provider = UpstoxMarketDataProvider()
+        provider.access_token = 'test-token'
+        keys = [f'NSE_FO|{index}' for index in range(51)]
+        provider._request = Mock(side_effect=[
+            {f'NSE_FO:{index}': {'instrument_token': f'NSE_FO|{index}', 'delta': 0.5} for index in range(50)},
+            {'NSE_FO:50': {'instrument_token': 'NSE_FO|50', 'delta': 0.25}},
+        ])
+
+        result = provider.option_greeks(keys)
+
+        self.assertEqual(len(result), 51)
+        self.assertEqual(provider._request.call_count, 2)
+        self.assertEqual(provider._request.call_args_list[0].args[0], 'https://api.upstox.com/v3/market-quote/option-greek')
+        self.assertEqual(len(provider._request.call_args_list[0].args[1]['instrument_key'].split(',')), 50)
+        self.assertEqual(len(provider._request.call_args_list[1].args[1]['instrument_key'].split(',')), 1)
+
+    def test_option_greeks_enforces_safety_limit(self):
+        provider = UpstoxMarketDataProvider()
+        provider.access_token = 'test-token'
+        with self.assertRaisesMessage(MarketDataError, '500-contract safety limit'):
+            provider.option_greeks([f'NSE_FO|{index}' for index in range(501)])
+
+class ExchangeWideBreadthAPITests(SimpleTestCase):
+    @patch('market.views.get_provider')
+    def test_exchange_scope_returns_upstox_full_universe_payload(self, get_provider_mock):
+        provider = get_provider_mock.return_value
+        provider.name = 'upstox'
+        provider.exchange_wide_breadth.return_value = {
+            'status': 'AVAILABLE',
+            'scope': 'FULL_NSE_CASH_EQUITY',
+            'universe_size': 1800,
+            'received_instruments': 1790,
+            'missing_instruments': 10,
+            'coverage_percent': 99.44,
+            'advancers': 1000,
+            'decliners': 700,
+            'unchanged': 90,
+            'scope_note': 'Full NSE cash-equity snapshot.',
+        }
+
+        response = APIClient().get('/api/market/breadth/?provider=upstox&scope=exchange')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['scope'], 'FULL_NSE_CASH_EQUITY')
+        self.assertEqual(response.data['coverage_percent'], 99.44)
+        provider.exchange_wide_breadth.assert_called_once_with()
+        provider.overview.assert_not_called()
+
+    @patch('market.views.get_provider')
+    def test_yahoo_cannot_claim_full_exchange_breadth(self, get_provider_mock):
+        provider = get_provider_mock.return_value
+        provider.name = 'yahoo'
+
+        response = APIClient().get('/api/market/breadth/?provider=yahoo&scope=exchange')
+
+        self.assertEqual(response.status_code, 501)
+        self.assertIn('Upstox', response.data['detail'])
+        provider.overview.assert_not_called()
+
+class LiveUpstoxSmokeCommandTests(SimpleTestCase):
+    @patch.dict(os.environ, {'TRADEX_LIVE_SMOKE': '0'})
+    @patch('market.management.commands.smoke_upstox_live.get_provider')
+    def test_live_smoke_command_requires_explicit_opt_in(self, get_provider_mock):
+        from django.core.management import call_command
+        from django.core.management.base import CommandError
+
+        with self.assertRaisesMessage(CommandError, 'Set TRADEX_LIVE_SMOKE=1'):
+            call_command('smoke_upstox_live')
+        get_provider_mock.assert_not_called())
+
+    def test_reconnect_backoff_grows_exponentially_and_is_bounded(self):
+        self.assertEqual([reconnect_delay(i) for i in range(1, 8)], [1, 2, 4, 8, 16, 30, 30])
+
+    def test_reconnect_backoff_handles_invalid_attempt_values(self):
+        self.assertEqual(reconnect_delay(0), 1)
+        self.assertEqual(reconnect_delay('invalid'), 1)
+
+    def test_short_connection_does_not_clear_retry_history(self):
+        self.assertFalse(connection_was_stable(10.0, 39.9))
+        self.assertTrue(connection_was_stable(10.0, 40.0))
+        self.assertFalse(connection_was_stable(None, 40.0))
+        self.assertFalse(connection_was_stable('invalid', 40.0))
 
 
     def test_upstox_websocket_headers_include_bearer_and_accept(self):
