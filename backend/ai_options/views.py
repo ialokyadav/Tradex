@@ -1523,8 +1523,8 @@ class BrokerPortfolioAggregateRiskView(APIView):
             stress = build_cross_asset_stress(equity, derivatives)
             snapshot_record = (
                 record_broker_equity_snapshot(equity, captured_at=snapshot.get('captured_at'), derivatives_result=derivatives)
-                if equity.get('status') == 'AVAILABLE'
-                else {'status': 'NOT_RECORDED_NO_ELIGIBLE_EQUITY_POSITIONS'}
+                if equity.get('positions') or derivatives.get('positions')
+                else {'status': 'NOT_RECORDED_NO_ELIGIBLE_POSITIONS'}
             )
             historical_holdings_var = broker_equity_historical_var()
             return Response({
