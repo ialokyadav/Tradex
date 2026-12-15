@@ -71,12 +71,13 @@ function MarketStateSync({ stocks, setStocks, selected, setSelected, provider })
       const change = Number.isFinite(previousClose) && previousClose > 0
         ? Number(((price - previousClose) / previousClose * 100).toFixed(2))
         : item.change;
-      if (item.price === price && item.last_price_updated_at === tick.exchange_timestamp) return item;
+      const tickTimestamp = tick.exchange_timestamp || tick.received_at;
+      if (item.price === price && item.last_price_updated_at === tickTimestamp) return item;
       return {
         ...item,
         price,
         change,
-        last_price_updated_at: tick.exchange_timestamp || tick.received_at,
+        last_price_updated_at: tickTimestamp,
         price_source: 'UPSTOX_V3_LIVE',
       };
     };
