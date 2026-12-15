@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 
 function candleTimeKey(candle) {
   const value = candle?.time ?? candle?.timestamp ?? candle?.ts;
@@ -68,6 +68,11 @@ export default function PriceChart({ stock, provider, linkedRange, onLinkedRange
   const setRange = value => { setLocalRange(value); onLinkedRangeChange?.(value); };
   const [showZones, setShowZones] = useState(true);
   const [candles, setCandles] = useState([]);
+  const [nextBefore, setNextBefore] = useState(null);
+  const [hasMoreCandles, setHasMoreCandles] = useState(false);
+  const [isLoadingOlder, setIsLoadingOlder] = useState(false);
+  const [olderCandlesError, setOlderCandlesError] = useState('');
+  const historyExpandedRef = useRef(false);
   const [chartSource, setChartSource] = useState('loading');
   const [orderBlocks, setOrderBlocks] = useState([]);
   const [structure, setStructure] = useState(null);
@@ -104,7 +109,11 @@ export default function PriceChart({ stock, provider, linkedRange, onLinkedRange
   useEffect(() => {
     let alive = true;
     const interval = ({ '5m': '5min', '15m': '15min', '1H': '1h', '4H': '4h', '1D': '1day' })[range] || '15min';
+    historyExpandedRef.current = false;
     setCandles([]);
+    setNextBefore(null);
+    setHasMoreCandles(false);
+    setOlderCandlesError('');
     setChartSource('loading');
     setStructure(null);
     setOrderBlocks([]);
@@ -166,10 +175,20 @@ export default function PriceChart({ stock, provider, linkedRange, onLinkedRange
       }
 
       if (candleResult.status === 'fulfilled' && candleResult.value.candles?.length > 5) {
-        setCandles(candleResult.value.candles);
+        setCandles(current => {
+          const byTime = new Map(current.map(item => [candleTimeKey(item), item]));
+          candleResult.value.candles.forEach(item => byTime.set(candleTimeKey(item), item));
+          return [...byTime.values()].sort((a, b) => Date.parse(a.time) - Date.parse(b.time));
+        });
+        if (!historyExpandedRef.current) {
+          setNextBefore(current => current || candleResult.value.next_before || null);
+          setHasMoreCandles(current => current || Boolean(candleResult.value.has_more));
+        }
         setChartSource(candleResult.value.source || provider);
       } else {
         setCandles([]);
+        setNextBefore(null);
+        setHasMoreCandles(false);
         setChartSource('unavailable');
       }
       });
@@ -183,6 +202,39 @@ export default function PriceChart({ stock, provider, linkedRange, onLinkedRange
     };
   }, [stock.symbol, range, provider, API]);
   
+  async function loadOlderCandles() {
+    if (!nextBefore || !hasMoreCandles || isLoadingOlder) return;
+    const interval = ({ '5m': '5min', '15m': '15min', '1H': '1h', '4H': '4h', '1D': '1day' })[range] || '15min';
+    setIsLoadingOlder(true);
+    setOlderCandlesError('');
+    try {
+      const url = API + '/api/market/candles/' + encodeURIComponent(stock.symbol)
+        + '/?interval=' + interval + '&outputsize=180&provider=' + encodeURIComponent(provider)
+        + '&before=' + encodeURIComponent(nextBefore);
+      const response = await fetch(url);
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Unable to load older candles.');
+      const older = Array.isArray(data.candles) ? data.candles : [];
+      historyExpandedRef.current = true;
+      if (!older.length || data.next_before === nextBefore) {
+        setHasMoreCandles(false);
+        setNextBefore(null);
+        return;
+      }
+      setCandles(current => {
+        const byTime = new Map(current.map(item => [candleTimeKey(item), item]));
+        older.forEach(item => byTime.set(candleTimeKey(item), item));
+        return [...byTime.values()].sort((a, b) => Date.parse(a.time) - Date.parse(b.time));
+      });
+      setNextBefore(data.next_before || null);
+      setHasMoreCandles(Boolean(data.has_more && data.next_before));
+    } catch (error) {
+      setOlderCandlesError(error.message || 'Unable to load older candles.');
+    } finally {
+      setIsLoadingOlder(false);
+    }
+  }
+
   useEffect(() => {
     if (indicatorsSymbol !== stock.symbol) return;
     try {
@@ -489,5 +541,7 @@ export default function PriceChart({ stock, provider, linkedRange, onLinkedRange
       </>}
     </svg>
     <div className="chart-foot"><span>{chartSource.toUpperCase()} OHLC DATA · {range} view · {structure?.summary?.trend || 'structure pending'}</span><span>{stock.price_source === 'UPSTOX_V3_LIVE' ? 'Live LTP' : 'Last close'} <b>₹{Number(last).toLocaleString('en-IN', { maximumFractionDigits: 2 })}</b></span></div>
+    {(hasMoreCandles || isLoadingOlder) && <div className="chart-pagination"><button onClick={loadOlderCandles} disabled={isLoadingOlder || !hasMoreCandles}>{isLoadingOlder ? 'Loading older candles…' : 'Load older candles'}</button><span>{candles.length.toLocaleString('en-IN')} candles loaded</span></div>}
+    {olderCandlesError && <p className="chart-pagination-error">{olderCandlesError}</p>}
   </div>;
 }
