@@ -552,7 +552,7 @@ from django.test import TransactionTestCase, override_settings
 from rest_framework.authtoken.models import Token
 
 from config.asgi import application
-from .streaming import authorize_upstox_market_feed, market_tick_group_name, subscription_message, upstox_websocket_headers
+from .streaming import authorize_upstox_market_feed, connection_was_stable, market_tick_group_name, reconnect_delay, subscription_message, upstox_websocket_headers
 
 
 class MarketStreamingProtocolTests(SimpleTestCase):
@@ -573,6 +573,19 @@ class MarketStreamingProtocolTests(SimpleTestCase):
         second = market_tick_group_name('NSE_INDEX|Nifty 50')
         self.assertEqual(first, second)
         self.assertRegex(first, r'^tradex_market_tick_[a-f0-9]{32}$')
+
+    def test_reconnect_backoff_grows_exponentially_and_is_bounded(self):
+        self.assertEqual([reconnect_delay(i) for i in range(1, 8)], [1, 2, 4, 8, 16, 30, 30])
+
+    def test_reconnect_backoff_handles_invalid_attempt_values(self):
+        self.assertEqual(reconnect_delay(0), 1)
+        self.assertEqual(reconnect_delay('invalid'), 1)
+
+    def test_short_connection_does_not_clear_retry_history(self):
+        self.assertFalse(connection_was_stable(10.0, 39.9))
+        self.assertTrue(connection_was_stable(10.0, 40.0))
+        self.assertFalse(connection_was_stable(None, 40.0))
+        self.assertFalse(connection_was_stable('invalid', 40.0))
 
 
     def test_upstox_websocket_headers_include_bearer_and_accept(self):

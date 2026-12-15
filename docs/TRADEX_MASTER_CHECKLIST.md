@@ -49,7 +49,7 @@ Legend:
 - [x] Add optional Upstox V3 Protobuf streaming worker, Redis Channels fanout, reconnect/backoff, heartbeats, authenticated ASGI browser subscriptions and a server-side instrument allowlist.
 - [x] Overview stream panel shows only received ticks, last-tick freshness, worker heartbeat and explicit not-running/unsupported-provider states.
 - [x] One authenticated browser WebSocket connection is shared through a React market-data context; dashboard equities, the selected chart's live LTP and options-chain rows consume exact-instrument V3 ticks only while their received timestamps are within 30 seconds, otherwise retaining the provider snapshot.
-- [~] The opt-in Upstox smoke command covers REST, V3 authorization and optional one-contract WebSocket tick checks; owner-side live entitlement/Redis run, full option-contract subscription coverage, multi-worker connection orchestration, and load/backpressure testing remain pending; Yahoo remains REST-only.
+- [~] The opt-in Upstox smoke command covers REST, V3 authorization and optional one-contract WebSocket tick checks; bounded exponential reconnect backoff now retains retry history until a 30-second stable connection; owner-side live entitlement/Redis run, full option-contract subscription coverage, multi-worker connection orchestration, and load/backpressure testing remain pending; Yahoo remains REST-only.
 
 ## 4. Smart Money Concepts (SMC)
 - [x] Modular SMC engine with validated OHLCV, confirmed pivots, ATR displacement, order-block lifecycle, BOS/CHoCH, FVG and liquidity sweeps.

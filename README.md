@@ -423,3 +423,7 @@ TRADEX_LIVE_SMOKE=1 python manage.py smoke_upstox_live --stream-seconds 15
 The stream probe requires `requirements-streaming.txt` dependencies and a valid market-data entitlement. A closed market may produce no tick; rerun during market hours. If `REDIS_URL` is configured, the command also pings Redis. No token or authorized URI is written to CI, logs or the repository. The command is disabled unless `TRADEX_LIVE_SMOKE=1` is explicitly set in the local environment.
 
 Official provider docs: [V3 feed authorization](https://upstox.com/developer/api-documentation/get-market-data-feed-authorize-v3/) and [V3 market data feed](https://upstox.com/developer/api-documentation/v3/get-market-data-feed/).
+
+#### Stream reconnect behavior
+
+The Upstox V3 worker uses bounded exponential reconnect backoff (1, 2, 4, 8, 16, then 30 seconds). Repeated short-lived connections do not reset retry history; it resets only after a connection remains open for at least 30 seconds. This protects the private workstation from rapid reconnect loops during upstream or local Redis/network instability.
