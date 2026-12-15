@@ -3,7 +3,7 @@ import {
   Activity, ArrowDownRight, ArrowUpRight, BarChart3, Bell, BookOpen, Bookmark,
   ChevronDown, CircleHelp, Clock3, Crosshair, LayoutDashboard, LogIn, Menu, Search,
   Settings2, ShieldCheck, SlidersHorizontal, Sparkles, X, Zap, Home, TrendingUp,
-  Users, BrainCircuit, CalendarDays
+  Users, BrainCircuit, CalendarDays, LayoutGrid
 } from 'lucide-react';
 import PriceChart from './components/PriceChart';
 import StockTable from './components/StockTable';
@@ -58,6 +58,61 @@ function MarketStreamPanel({ provider, user }) {
   </section>;
 }
 
+function MultiChartWorkspace({ stocks, provider }) {
+  const [layout, setLayout] = useState(() => localStorage.getItem('tradex_multi_chart_layout') === '4' ? 4 : 2);
+  const [symbols, setSymbols] = useState(() => {
+    try { return JSON.parse(localStorage.getItem('tradex_multi_chart_symbols') || '[]'); }
+    catch { return []; }
+  });
+
+  useEffect(() => {
+    if (!stocks.length) return;
+    setSymbols(current => {
+      const available = new Set(stocks.map(item => item.symbol));
+      const retained = current.filter(symbol => available.has(symbol));
+      const defaults = stocks.slice(0, 4).map(item => item.symbol);
+      const next = [...retained, ...defaults.filter(symbol => !retained.includes(symbol))].slice(0, 4);
+      return next.length === current.length && next.every((value, index) => value === current[index]) ? current : next;
+    });
+  }, [stocks]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('tradex_multi_chart_layout', String(layout));
+      localStorage.setItem('tradex_multi_chart_symbols', JSON.stringify(symbols));
+    } catch { /* Browser storage may be disabled. */ }
+  }, [layout, symbols]);
+
+  const visibleSymbols = symbols.slice(0, layout);
+  return <section className="workspace-section multi-chart-workspace">
+    <div className="section-row">
+      <div className="section-caption"><span className="section-number">01</span><div><h2>Multi-chart workspace</h2><p>Compare provider-backed instruments side by side. Each chart retains its own timeframe, indicators and drawings.</p></div></div>
+      <div className="filter-pills">
+        <button className={layout === 2 ? 'active' : ''} onClick={() => setLayout(2)}>2 charts</button>
+        <button className={layout === 4 ? 'active' : ''} onClick={() => setLayout(4)}>4 charts</button>
+      </div>
+    </div>
+    {!stocks.length ? <div className="empty-state">No provider-backed instruments are available for charting.</div> :
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 16 }}>
+        {Array.from({ length: layout }, (_, index) => {
+          const symbol = visibleSymbols[index] || stocks[index % stocks.length]?.symbol;
+          const stock = stocks.find(item => item.symbol === symbol) || stocks[0];
+          return <section className="panel chart-panel" key={'multi-chart-' + index}>
+            <div className="panel-heading"><div><h3>Chart {index + 1}</h3><p>{stock.symbol} · {provider.toUpperCase()}</p></div>
+              <select className="select-dark" value={stock.symbol} onChange={event => setSymbols(current => {
+                const next = [...current];
+                next[index] = event.target.value;
+                return next;
+              })}>{stocks.map(item => <option key={item.symbol} value={item.symbol}>{item.symbol}</option>)}</select>
+            </div>
+            <PriceChart stock={stock} provider={provider}/>
+          </section>;
+        })}
+      </div>}
+    <p className="local-note">Chart selections and layout are saved in this browser. Data remains tied to the selected Upstox or Yahoo provider; no synthetic candles are used.</p>
+  </section>;
+}
+
 function MarketStateSync({ stocks, setStocks, selected, setSelected, provider }) {
   const { ticks, tickAgeSeconds } = useMarketData();
   useEffect(() => {
@@ -87,6 +142,7 @@ const navItems = [
   { id: 'landing', label: 'Website home', icon: Home, group: 'WEBSITE' },
   { id: 'overview', label: 'Overview', icon: LayoutDashboard, group: 'WORKSPACE' },
   { id: 'marketbreadth', label: 'Market Breadth', icon: BarChart3, group: 'WORKSPACE' },
+  { id: 'multicharts', label: 'Multi-chart', icon: LayoutGrid, group: 'WORKSPACE' },
   { id: 'marketcalendar', label: 'Market Calendar', icon: CalendarDays, group: 'WORKSPACE' },
   { id: 'orderblocks', label: 'Order blocks', icon: Crosshair, group: 'WORKSPACE' },
   { id: 'smc', label: 'Smart Money Engine', icon: BrainCircuit, group: 'WORKSPACE' },
@@ -614,6 +670,7 @@ function App() {
         {page === 'options' && <OptionsTerminal provider={provider}/>}
 
         {page === 'marketbreadth' && <MarketBreadth provider={provider}/>}
+        {page === 'multicharts' && <MultiChartWorkspace stocks={stocks} provider={provider}/>}
 
         {page === 'smc' && <SmartMoneyScanner provider={provider} stocks={stocks} onOpenChart={symbol => { setSelected(stocks.find(item => item.symbol === symbol) || selected); setPage('orderblocks'); }}/>}
 
