@@ -2624,3 +2624,45 @@ class BrokerPortfolioAggregateRiskAPITests(TestCase):
         response = self.client.get('/api/options/portfolio/broker/aggregate-risk/?provider=yahoo')
         self.assertEqual(response.status_code, 400)
         get_provider_mock.assert_not_called()
+
+from .portfolio import build_cross_asset_stress
+
+
+class CrossAssetStressTests(SimpleTestCase):
+    def test_parallel_shock_combines_cash_equity_delta_and_gamma(self):
+        equity = {
+            'status': 'AVAILABLE',
+            'summary': {'gross_market_value': 10000},
+            'positions': [{'trading_symbol': 'INFY', 'market_value': 10000}],
+        }
+        derivatives = {
+            'status': 'AVAILABLE',
+            'summary': {'gross_delta_notional': 2000},
+            'positions': [{
+                'trading_symbol': 'RELIANCE CE',
+                'underlying_price': 1000,
+                'exposure': {'delta_units': 2, 'gamma_units': 0.1},
+            }],
+        }
+        result = build_cross_asset_stress(equity, derivatives)
+        down = next(item for item in result['scenarios'] if item['underlying_shock_percent'] == -10)
+        up = next(item for item in result['scenarios'] if item['underlying_shock_percent'] == 10)
+        self.assertEqual(down['cash_equity_pnl'], -1000)
+        self.assertEqual(down['derivatives_delta_pnl'], -200)
+        self.assertEqual(down['derivatives_gamma_pnl'], 500)
+        self.assertEqual(down['combined_estimated_pnl'], -700)
+        self.assertEqual(up['combined_estimated_pnl'], 1700)
+        self.assertEqual(result['summary']['gross_exposure_denominator'], 12000)
+
+    def test_invalid_derivative_marks_are_reported_as_skipped(self):
+        result = build_cross_asset_stress(
+            {'status': 'NO_ELIGIBLE_EQUITY_HOLDINGS', 'summary': {'gross_market_value': 0}, 'positions': []},
+            {'status': 'PARTIAL', 'summary': {'gross_delta_notional': 0}, 'positions': [{
+                'trading_symbol': 'UNKNOWN FUT',
+                'underlying_price': None,
+                'exposure': {'delta_units': 1},
+            }]},
+        )
+        self.assertEqual(result['status'], 'NO_ELIGIBLE_EXPOSURES')
+        self.assertEqual(result['summary']['skipped_positions'], 1)
+        self.assertEqual(result['skipped_positions'][0]['instrument'], 'UNKNOWN FUT')
