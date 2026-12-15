@@ -68,6 +68,7 @@ export default function PriceChart({ stock, provider }) {
       return { ema20: false, ema50: false, vwap: false, bollinger: false };
     }
   });
+  const [levelsSymbol, setLevelsSymbol] = useState(stock.symbol);
   const [manualLevels, setManualLevels] = useState(() => {
     try { return JSON.parse(localStorage.getItem('tradex_chart_levels_' + stock.symbol) || '[]'); }
     catch { return []; }
@@ -75,6 +76,7 @@ export default function PriceChart({ stock, provider }) {
   const [drawingMode, setDrawingMode] = useState(false);
   const [drawingType, setDrawingType] = useState('level');
   const [drawingStart, setDrawingStart] = useState(null);
+  const [drawingsSymbol, setDrawingsSymbol] = useState(stock.symbol);
   const [drawings, setDrawings] = useState(() => { try { return JSON.parse(localStorage.getItem('tradex_chart_drawings_' + stock.symbol) || '[]'); } catch { return []; } });
   const [reviewAnnotations, setReviewAnnotations] = useState([]);
   const [crosshair, setCrosshair] = useState(null);
@@ -169,24 +171,29 @@ export default function PriceChart({ stock, provider }) {
   useEffect(() => {
     try {
       setManualLevels(JSON.parse(localStorage.getItem('tradex_chart_levels_' + stock.symbol) || '[]'));
+      setLevelsSymbol(stock.symbol);
     } catch {
       setManualLevels([]);
+      setLevelsSymbol(stock.symbol);
     }
     setCrosshair(null);
     setDrawingMode(false);
     setDrawingStart(null);
     try { setDrawings(JSON.parse(localStorage.getItem('tradex_chart_drawings_' + stock.symbol) || '[]')); } catch { setDrawings([]); }
+    setDrawingsSymbol(stock.symbol);
   }, [stock.symbol]);
 
   useEffect(() => {
+    if (levelsSymbol !== stock.symbol) return;
     try { localStorage.setItem('tradex_chart_levels_' + stock.symbol, JSON.stringify(manualLevels)); }
     catch { /* Browser storage may be disabled. */ }
-  }, [manualLevels, stock.symbol]);
+  }, [manualLevels, stock.symbol, levelsSymbol]);
 
   useEffect(() => {
+    if (drawingsSymbol !== stock.symbol) return;
     try { localStorage.setItem('tradex_chart_drawings_' + stock.symbol, JSON.stringify(drawings)); }
     catch { /* Browser storage may be disabled. */ }
-  }, [drawings, stock.symbol]);
+  }, [drawings, stock.symbol, drawingsSymbol]);
 
   const indicatorButtons = [
     ['ema20', 'EMA 20'],
