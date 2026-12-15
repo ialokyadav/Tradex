@@ -11,12 +11,15 @@ export function MarketDataProvider({ provider, user, children }) {
   const [error, setError] = useState('');
   const socketRef = useRef(null);
   const connectingRef = useRef(false);
+  const pendingTicksRef = useRef({});
   const activeRef = useRef(true);
 
   useEffect(() => {
     activeRef.current = true;
     let pollTimer;
+    let tickFlushTimer;
     let currentSocket = null;
+    pendingTicksRef.current = {};
     const token = localStorage.getItem('tradex_token');
 
     setWorker(null);
@@ -74,7 +77,7 @@ export function MarketDataProvider({ provider, user, children }) {
           return;
         }
         if (message.type === 'tick' && message.instrument_key) {
-          setTicks(current => ({ ...current, [message.instrument_key]: message }));
+          pendingTicksRef.current[message.instrument_key] = message;
           setConnectionStatus('LIVE');
           return;
         }
@@ -110,9 +113,17 @@ export function MarketDataProvider({ provider, user, children }) {
 
     refreshStatus();
     pollTimer = setInterval(refreshStatus, 5000);
+    tickFlushTimer = setInterval(() => {
+      const batch = pendingTicksRef.current;
+      if (!Object.keys(batch).length) return;
+      pendingTicksRef.current = {};
+      setTicks(current => ({ ...current, ...batch }));
+    }, 250);
     return () => {
       activeRef.current = false;
       if (pollTimer) clearInterval(pollTimer);
+      if (tickFlushTimer) clearInterval(tickFlushTimer);
+      pendingTicksRef.current = {};
       if (currentSocket) currentSocket.close(1000, 'Market data provider changed');
       if (socketRef.current) socketRef.current.close(1000, 'Market data provider changed');
       socketRef.current = null;
