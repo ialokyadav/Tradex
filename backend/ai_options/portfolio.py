@@ -1,6 +1,6 @@
 """Provider-returned daily-return correlation for manually selected market symbols."""
 from datetime import date, datetime, timezone as dt_timezone
-from math import isfinite, sqrt
+from math import ceil, isfinite, sqrt
 from zoneinfo import ZoneInfo
 
 
@@ -152,7 +152,7 @@ def historical_var_metrics(portfolio_returns):
                 'expected_shortfall_loss_percent': None,
             }
             continue
-        tail_count = max(1, math.ceil((1 - confidence) * len(ordered)))
+        tail_count = max(1, ceil((1 - confidence) * len(ordered)))
         tail = ordered[:tail_count]
         result['confidence_levels'][key] = {
             'status': 'AVAILABLE',
