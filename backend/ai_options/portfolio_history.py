@@ -44,25 +44,25 @@ def record_broker_equity_snapshot(equity_result, captured_at=None, derivatives_r
         ('EQUITY_INDEX_DERIVATIVE', derivatives_result),
     )
     for asset_class, result in position_sources:
-      for item in (result or {}).get('positions') or []:
-        try:
-            instrument_key = str(item.get('instrument_key') or '').strip()
-            quantity = float(item.get('quantity_units'))
-            price = float(item.get('last_price'))
-            market_value = quantity * price
-            if not instrument_key or not all(isfinite(value) for value in (quantity, price, market_value)) or quantity == 0 or price <= 0:
+        for item in (result or {}).get('positions') or []:
+            try:
+                instrument_key = str(item.get('instrument_key') or '').strip()
+                quantity = float(item.get('quantity_units'))
+                price = float(item.get('last_price'))
+                market_value = quantity * price
+                if not instrument_key or not all(isfinite(value) for value in (quantity, price, market_value)) or quantity == 0 or price <= 0:
+                    continue
+            except (TypeError, ValueError, OverflowError):
                 continue
-        except (TypeError, ValueError, OverflowError):
-            continue
-        positions.append({
-            'instrument_key': instrument_key,
-            'trading_symbol': str(item.get('trading_symbol') or instrument_key),
-            'segment': str(item.get('segment') or ''),
-            'asset_class': asset_class,
-            'quantity_units': quantity,
-            'last_price': price,
-            'market_value': round(market_value, 2),
-        })
+            positions.append({
+                'instrument_key': instrument_key,
+                'trading_symbol': str(item.get('trading_symbol') or instrument_key),
+                'segment': str(item.get('segment') or ''),
+                'asset_class': asset_class,
+                'quantity_units': quantity,
+                'last_price': price,
+                'market_value': round(market_value, 2),
+            })
 
     payload = {
         'session_date': captured.date().isoformat(),
@@ -220,7 +220,7 @@ def broker_equity_historical_var():
         'historical_var': metrics,
         'recent_intervals': intervals[-10:],
         'limitations': [
-            'This estimate covers only supported NSE/BSE cash-equity and ETF holdings; derivatives, cash balance, leverage, external deposits/withdrawals and account NAV are not included.',
+            'This includes supported NSE/BSE cash-equity/ETF holdings and matched equity/index F&O contracts only; cash balance, leverage, external deposits/withdrawals, commodity/currency/debt instruments and account NAV are excluded.',
             'Returns mark prior-session signed quantities using instruments present in both snapshots. Trades during the interval, missing marks and position changes can make the result incomplete.',
             'Snapshots are captured only when the broker portfolio risk view is requested. Missing sessions and gaps longer than four calendar days are excluded; 95% requires 60 usable intervals and 99% requires 100.',
             'VaR and Expected Shortfall are empirical historical estimates, not forecasts, maximum-loss guarantees, broker margin or liquidation estimates.',
