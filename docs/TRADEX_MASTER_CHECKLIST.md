@@ -41,7 +41,8 @@ Legend:
 - [x] Multi-timeframe SMC context across supported candle intervals.
 - [x] Configurable EMA 20/50, session VWAP and Bollinger (20,2) overlays; visibility preferences persist in browser storage.
 - [x] Hover crosshair reports selected candle OHLC and cursor price; user-drawn horizontal price levels persist per symbol.
-- [~] Advanced drawing tools (trendlines, Fibonacci, rectangles), multi-chart layouts, synchronized multi-symbol crosshair and custom indicator parameters remain pending.
+- [x] Persistent user chart drawings: horizontal levels, two-point trendlines, Fibonacci retracement levels and price/time rectangles.
+- [~] Multi-chart layouts, synchronized multi-symbol crosshair and custom indicator parameters remain pending.
 - [~] Add multi-chart layouts, synchronized multi-symbol crosshair and advanced drawing tools.
 - [~] Add full chart-template presets and custom indicator parameters; current indicator visibility and horizontal levels are saved locally.
 - [ ] Add historical candle pagination and documented corporate-action adjustment behavior.
@@ -171,7 +172,7 @@ Legend:
 - [x] Add SMC review-journal API tests for provider snapshot capture, user scoping, manual outcome updates, and bullish/bearish/neutral candle follow-through.
 - [x] Deterministic tests cover provider behavior, SMC analytics, options analytics/risk, journal/alerts, market internals calculations and Upstox retry policy.
 - [x] Latest-head backend/frontend CI and security workflows pass, including the private journal screenshot evidence changes.
-- [ ] Add frontend component/integration tests and browser-based end-to-end workflows.
+- [~] Add frontend unit coverage for shared market tick batching, freshness validation and provider-snapshot-preserving quote overlays; broader component/integration tests and browser-based end-to-end workflows remain pending.
 - [ ] Add opt-in live Upstox smoke tests that never store credentials in CI.
 - [ ] Add load, timeout, retry, concurrency, reconnect and stale-data tests.
 - [ ] Complete manual QA for Upstox and Yahoo modes, including market-hours and closed-market behavior.
