@@ -49,7 +49,7 @@ Legend:
 - [x] Add optional Upstox V3 Protobuf streaming worker, Redis Channels fanout, reconnect/backoff, heartbeats, authenticated ASGI browser subscriptions and a server-side instrument allowlist.
 - [x] Overview stream panel shows only received ticks, last-tick freshness, worker heartbeat and explicit not-running/unsupported-provider states.
 - [x] One authenticated browser WebSocket connection is shared through a React market-data context; dashboard equities, the selected chart's live LTP and options-chain rows consume exact-instrument V3 ticks only while their received timestamps are within 30 seconds, otherwise retaining the provider snapshot.
-- [~] Live Upstox credential/entitlement/Redis smoke test, option-contract subscriptions, connection orchestration across multiple workers, and load/backpressure testing remain pending; Yahoo remains REST-only.
+- [~] The opt-in Upstox smoke command covers REST, V3 authorization and optional one-contract WebSocket tick checks; owner-side live entitlement/Redis run, full option-contract subscription coverage, multi-worker connection orchestration, and load/backpressure testing remain pending; Yahoo remains REST-only.
 
 ## 4. Smart Money Concepts (SMC)
 - [x] Modular SMC engine with validated OHLCV, confirmed pivots, ATR displacement, order-block lifecycle, BOS/CHoCH, FVG and liquidity sweeps.
@@ -173,7 +173,7 @@ Legend:
 - [x] Deterministic tests cover provider behavior, SMC analytics, options analytics/risk, journal/alerts, market internals calculations and Upstox retry policy.
 - [x] Latest-head backend/frontend CI and security workflows pass, including the private journal screenshot evidence changes.
 - [~] Add frontend unit coverage for shared market tick batching, freshness validation and provider-snapshot-preserving quote overlays; broader component/integration tests and browser-based end-to-end workflows remain pending.
-- [ ] Add opt-in live Upstox smoke tests that never store credentials in CI.
+- [~] Add local opt-in `smoke_upstox_live` command for REST, instrument-master, NIFTY quote/candle, V3 authorization and optional decoded WebSocket tick checks; command is disabled by default and no credentials/one-time URLs are logged or stored in CI. Actual entitlement and market-hours execution remains an owner-side check.
 - [ ] Add load, timeout, retry, concurrency, reconnect and stale-data tests.
 - [ ] Complete manual QA for Upstox and Yahoo modes, including market-hours and closed-market behavior.
 - [ ] Complete local security review, personal Upstox entitlement verification and performance testing on the target MacBook.
