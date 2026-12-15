@@ -293,7 +293,7 @@ class YahooFinanceProviderTests(SimpleTestCase):
         ])
         self.assertEqual(captured['start'], '2026-11-27')
         self.assertEqual(captured['end'], '2026-12-15')
-        self.assertNotIn('period', captured)
+        self.assertEqual(captured['period'], '60d')
 
     def test_yahoo_order_flow_endpoint_says_depth_is_not_supported(self):
         response = APIClient().get('/api/market/order-flow/SBIN/?provider=yahoo')
