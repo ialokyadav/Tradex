@@ -13,7 +13,7 @@ import MarketBreadth from './features/market/MarketBreadth';
 import { MarketDataProvider, useMarketData } from './features/market/MarketDataContext';
 import { applyLiveTickToSnapshot } from './features/market/marketDataUtils.js';
 import { DASHBOARD_REFRESH_OPTIONS, getDashboardSnapshotFreshness, normalizeDashboardRefreshInterval } from './features/market/dashboardRefreshPolicy.js';
-import { shouldTriggerWatchlistAlert, sortWatchlistStocks } from './features/market/watchlistUtils.js';
+import { hasFreshWatchlistAlertPrice, shouldTriggerWatchlistAlert, sortWatchlistStocks } from './features/market/watchlistUtils.js';
 
 
 function MarketStreamPanel({ provider, user }) {
@@ -605,10 +605,7 @@ function App() {
     const triggered = watchlistAlerts.filter(alert => {
       const stock = stockBySymbol.get(alert.symbol);
       const tick = stock?.instrument_key ? ticks[stock.instrument_key] : null;
-      const tickReceivedAt = tick?.received_at ? Date.parse(tick.received_at) : NaN;
-      const tickAgeForSymbol = Number.isFinite(tickReceivedAt) ? Math.max(0, (Date.now() - tickReceivedAt) / 1000) : Infinity;
-      const freshSymbolTick = provider === 'upstox' && tickAgeForSymbol <= 30;
-      if (!snapshotFresh && !freshSymbolTick) return false;
+      if (!hasFreshWatchlistAlertPrice({ provider, snapshotFresh, receivedAt: tick?.received_at })) return false;
       return shouldTriggerWatchlistAlert(alert, currentPrices.get(alert.symbol));
     });
     if (!triggered.length) return;
