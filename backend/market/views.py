@@ -99,7 +99,7 @@ class CandleView(APIView):
             candles = provider.candles(symbol, interval, outputsize, before=before)
         except (MarketDataError, ValueError) as exc:
             return Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST if 'cursor' in str(exc).lower() else status.HTTP_502_BAD_GATEWAY)
-        has_more = len(candles) >= outputsize
+        has_more = bool(candles)
         return Response({
             'symbol': symbol.upper(),
             'interval': interval,
