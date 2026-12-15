@@ -13,6 +13,7 @@ import MarketBreadth from './features/market/MarketBreadth';
 import { MarketDataProvider, useMarketData } from './features/market/MarketDataContext';
 import { applyLiveTickToSnapshot } from './features/market/marketDataUtils.js';
 import { DASHBOARD_REFRESH_OPTIONS, getDashboardSnapshotFreshness, normalizeDashboardRefreshInterval } from './features/market/dashboardRefreshPolicy.js';
+import { shouldTriggerWatchlistAlert, sortWatchlistStocks } from './features/market/watchlistUtils.js';
 
 
 function MarketStreamPanel({ provider, user }) {
@@ -598,10 +599,7 @@ function App() {
   useEffect(() => {
     const currentPrices = new Map(stocks.map(stock => [stock.symbol, Number(stock.price)]));
     const triggered = watchlistAlerts.filter(alert => {
-      if (alert.triggeredAt || !alert.enabled) return false;
-      const price = currentPrices.get(alert.symbol);
-      if (!Number.isFinite(price) || !Number.isFinite(Number(alert.targetPrice))) return false;
-      return alert.direction === 'above' ? price >= Number(alert.targetPrice) : price <= Number(alert.targetPrice);
+      return shouldTriggerWatchlistAlert(alert, currentPrices.get(alert.symbol));
     });
     if (!triggered.length) return;
     const triggeredAt = new Date().toISOString();
@@ -637,16 +635,11 @@ function App() {
   const bullish = useMemo(() => stocks.filter(s => s.side === 'bullish').sort((a, b) => b.strength - a.strength), [stocks]);
   const bearish = useMemo(() => stocks.filter(s => s.side === 'bearish').sort((a, b) => b.strength - a.strength), [stocks]);
   const filteredStocks = useMemo(() => stocks.filter(s => (filter === 'all' || s.side === filter) && `${s.symbol} ${s.name} ${s.sector}`.toLowerCase().includes(query.toLowerCase())), [stocks, filter, query]);
-  const watchStocks = useMemo(() => {
-    const rows = stocks.filter(stock => watchlist.includes(stock.symbol));
-    const direction = watchlistSortDirection === 'desc' ? -1 : 1;
-    return rows.sort((a, b) => {
-      const left = a[watchlistSort];
-      const right = b[watchlistSort];
-      if (typeof left === 'number' && typeof right === 'number') return (left - right) * direction;
-      return String(left ?? '').localeCompare(String(right ?? ''), undefined, { numeric: true, sensitivity: 'base' }) * direction;
-    });
-  }, [stocks, watchlist, watchlistSort, watchlistSortDirection]);
+  const watchStocks = useMemo(() => sortWatchlistStocks(
+    stocks.filter(stock => watchlist.includes(stock.symbol)),
+    watchlistSort,
+    watchlistSortDirection,
+  ), [stocks, watchlist, watchlistSort, watchlistSortDirection]);
   const visibleWatchStocks = useMemo(() => watchStocks.filter(stock => `${stock.symbol} ${stock.name}`.toLowerCase().includes(query.toLowerCase())), [watchStocks, query]);
   const positiveCount = stocks.filter(s => s.change > 0).length;
 
