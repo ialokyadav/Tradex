@@ -1,4 +1,4 @@
-"""Private local daily snapshots for broker cash-equity holdings risk."""
+"""Private local daily snapshots for supported broker equity and F&O holdings risk."""
 import json
 import os
 import tempfile
@@ -35,11 +35,16 @@ def _snapshot_directory():
     return Path(settings.BASE_DIR) / 'private_data' / 'broker_portfolio_snapshots'
 
 
-def record_broker_equity_snapshot(equity_result, captured_at=None):
-    """Atomically persist one sanitized broker cash-equity/ETF snapshot per local date."""
+def record_broker_equity_snapshot(equity_result, captured_at=None, derivatives_result=None):
+    """Atomically persist one sanitized supported broker holdings snapshot per local date."""
     captured = _as_market_datetime(captured_at or datetime.now(dt_timezone.utc))
     positions = []
-    for item in (equity_result or {}).get('positions') or []:
+    position_sources = (
+        ('CASH_EQUITY_ETF', equity_result),
+        ('EQUITY_INDEX_DERIVATIVE', derivatives_result),
+    )
+    for asset_class, result in position_sources:
+      for item in (result or {}).get('positions') or []:
         try:
             instrument_key = str(item.get('instrument_key') or '').strip()
             quantity = float(item.get('quantity_units'))
@@ -53,6 +58,7 @@ def record_broker_equity_snapshot(equity_result, captured_at=None):
             'instrument_key': instrument_key,
             'trading_symbol': str(item.get('trading_symbol') or instrument_key),
             'segment': str(item.get('segment') or ''),
+            'asset_class': asset_class,
             'quantity_units': quantity,
             'last_price': price,
             'market_value': round(market_value, 2),
@@ -62,7 +68,7 @@ def record_broker_equity_snapshot(equity_result, captured_at=None):
         'session_date': captured.date().isoformat(),
         'captured_at': captured.isoformat(),
         'provider': 'upstox',
-        'scope': 'CASH_EQUITY_ETF_ONLY',
+        'scope': 'CASH_EQUITY_ETF_AND_EQUITY_INDEX_FO',
         'positions': positions,
         'gross_exposure': round(sum(abs(item['market_value']) for item in positions), 2),
     }
@@ -114,7 +120,7 @@ def _load_snapshots():
         try:
             with path.open('r', encoding='utf-8') as handle:
                 item = json.load(handle)
-            if item.get('scope') == 'CASH_EQUITY_ETF_ONLY' and item.get('session_date'):
+            if item.get('scope') in ('CASH_EQUITY_ETF_ONLY', 'CASH_EQUITY_ETF_AND_EQUITY_INDEX_FO') and item.get('session_date'):
                 snapshots.append(item)
         except (OSError, ValueError, TypeError):
             continue
@@ -194,16 +200,16 @@ def broker_equity_historical_var():
         })
 
     metrics = historical_var_metrics(returns)
-    metrics['denominator'] = 'prior-session gross cash-equity/ETF exposure'
+    metrics['denominator'] = 'prior-session gross marked cash-equity/ETF plus supported equity/index F&O exposure'
     metrics['limitations'] = [
-        'This is cash-equity/ETF-only historical P&L; derivatives, cash balance, leverage, external deposits/withdrawals and account NAV are excluded.',
-        'Each interval marks prior-session signed quantities using matching current broker marks. Intraday trades, dividends, corporate actions and missing marks can make returns incomplete.',
+        'This includes supported NSE/BSE cash-equity/ETF holdings and matched equity/index F&O contracts only; cash balance, leverage, external deposits/withdrawals, commodity/currency/debt instruments and account NAV are excluded.',
+        'Each interval marks prior-session signed quantities using matching current broker marks. Intraday trades, dividends, corporate actions, expired or missing contracts and position changes can make returns incomplete.',
         'Only intervals with at least 80% gross-notional mark coverage and no more than three calendar days between snapshots are included.',
         'Empirical VaR and Expected Shortfall are historical estimates, not forecasts, maximum-loss guarantees, broker margin or liquidation estimates.',
     ]
     return {
         'status': 'AVAILABLE' if metrics['confidence_levels']['95']['status'] == 'AVAILABLE' else 'INSUFFICIENT_HISTORY',
-        'scope': 'CASH_EQUITY_ETF_ONLY',
+        'scope': 'CASH_EQUITY_ETF_AND_EQUITY_INDEX_FO',
         'source': 'UPSTOX_BROKER_SNAPSHOTS',
         'storage': 'PRIVATE_LOCAL_FILES',
         'snapshot_count': len(snapshots),
