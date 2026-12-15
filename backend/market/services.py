@@ -874,7 +874,7 @@ class YahooFinanceProvider:
                 'volume': int(float(row.get('Volume') or 0)),
             })
         result = result[-min(max(int(outputsize), 10), 500):]
-        if not result:
+        if not result and not cursor:
             raise MarketDataError(f'Yahoo Finance returned no candles for {symbol.upper()}.')
         cache.set(cache_key, result, timeout=60)
         return result
