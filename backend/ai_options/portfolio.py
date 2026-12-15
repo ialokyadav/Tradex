@@ -112,6 +112,59 @@ def build_correlation_matrix(return_series, min_observations=20):
     }
 
 
+def historical_var_metrics(portfolio_returns):
+    """Estimate empirical one-session VaR/expected shortfall on gross exposure.
+
+    The input is a chronological series of portfolio returns already normalized
+    by gross exposure. No parametric distribution or missing-return imputation
+    is used. 95% requires at least 60 observations; 99% requires at least 100.
+    """
+    values = []
+    for value in portfolio_returns or []:
+        try:
+            parsed = float(value)
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if isfinite(parsed):
+            values.append(parsed)
+
+    ordered = sorted(values)
+    result = {
+        'method': 'EMPIRICAL_HISTORICAL',
+        'horizon': '1 trading session',
+        'denominator': 'gross-normalized portfolio exposure',
+        'observations': len(ordered),
+        'confidence_levels': {},
+        'limitations': [
+            'Historical tail losses are not forecasts or maximum-loss bounds.',
+            'The estimate is only as representative as the supplied return window.',
+            'No broker holdings, leverage, margin, liquidity, transaction costs or intraday gaps are inferred.',
+        ],
+    }
+    for confidence, minimum in ((0.95, 60), (0.99, 100)):
+        key = f'{int(confidence * 100)}'
+        if len(ordered) < minimum:
+            result['confidence_levels'][key] = {
+                'status': 'INSUFFICIENT_HISTORY',
+                'minimum_observations': minimum,
+                'observations': len(ordered),
+                'var_loss_percent': None,
+                'expected_shortfall_loss_percent': None,
+            }
+            continue
+        tail_count = max(1, math.ceil((1 - confidence) * len(ordered)))
+        tail = ordered[:tail_count]
+        result['confidence_levels'][key] = {
+            'status': 'AVAILABLE',
+            'minimum_observations': minimum,
+            'observations': len(ordered),
+            'tail_observations': tail_count,
+            'var_loss_percent': round(max(0.0, -tail[-1]) * 100, 4),
+            'expected_shortfall_loss_percent': round(max(0.0, -sum(tail) / len(tail)) * 100, 4),
+        }
+    return result
+
+
 def weighted_portfolio_metrics(return_series, raw_weights, min_observations=20):
     """Compute gross-normalized weighted portfolio risk on complete aligned dates only.
 
@@ -220,6 +273,7 @@ def weighted_portfolio_metrics(return_series, raw_weights, min_observations=20):
         'concentration_hhi': round(hhi, 6),
         'effective_number_of_positions': round(1 / hhi, 4) if hhi > 0 else None,
         'risk_contributions': contributions,
+        'historical_var': historical_var_metrics(portfolio_returns),
         'gross_normalized_weights': weights,
         'method': 'Signed user-entered weights normalized by gross absolute exposure; sample covariance and weighted daily returns use only dates present for every symbol; annualization uses 252 sessions.',
         'scope_note': 'Historical model of the supplied weights, not broker holdings, future portfolio risk, margin, or guaranteed diversification. Short weights can produce negative variance contributions because they hedge other exposures.',
