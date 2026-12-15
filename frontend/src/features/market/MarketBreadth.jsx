@@ -1,5 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import './market-breadth.css';
+import { MARKET_WIDGET_REFRESH_OPTIONS, getMarketWidgetFreshness, normalizeMarketWidgetRefreshInterval } from './marketWidgetRefreshPolicy.js';
 
 const API = import.meta.env.VITE_API_BASE || '';
 const fmt = value => value == null ? '—' : Number(value).toLocaleString('en-IN', { maximumFractionDigits: 2 });
@@ -12,10 +13,12 @@ export default function MarketBreadth({ provider = 'upstox' }) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [breadthScope, setBreadthScope] = useState('tracked');
+  const [refreshSeconds, setRefreshSeconds] = useState(() => normalizeMarketWidgetRefreshInterval(localStorage.getItem('tradex_market_breadth_refresh_seconds'), provider));
+  const [lastUpdatedAt, setLastUpdatedAt] = useState(null);
+  const [freshnessNow, setFreshnessNow] = useState(Date.now());
 
-  async function refresh() {
+  const refresh = useCallback(async () => {
     setLoading(true);
-    setError('');
     const requests = [
       fetch(`${API}/api/market/breadth/?provider=${encodeURIComponent(provider)}&scope=${encodeURIComponent(breadthScope)}`).then(async response => {
         const data = await response.json();
@@ -38,18 +41,57 @@ export default function MarketBreadth({ provider = 'upstox' }) {
       }),
     ];
     const [breadthResult, sectorResult, healthResult, internalsResult] = await Promise.allSettled(requests);
+    const successes = [breadthResult, sectorResult, healthResult, internalsResult].filter(item => item.status === 'fulfilled');
     if (breadthResult.status === 'fulfilled') setBreadth(breadthResult.value);
-    else setBreadth(null);
     if (sectorResult.status === 'fulfilled') setSectors(sectorResult.value);
-    else setSectors(null);
     if (healthResult.status === 'fulfilled') setHealth(healthResult.value);
-    else setHealth({ status: 'UNAVAILABLE', detail: healthResult.reason?.message || 'Provider health probe failed.' });
     if (internalsResult.status === 'fulfilled') setInternals(internalsResult.value);
-    else setInternals(null);
     const failures = [breadthResult, sectorResult, internalsResult].filter(item => item.status === 'rejected');
     if (failures.length) setError(failures.map(item => item.reason?.message).join(' · '));
+    else setError('');
+    if (successes.length) {
+      setLastUpdatedAt(new Date());
+      setFreshnessNow(Date.now());
+    }
     setLoading(false);
-  }
+  }, [provider, breadthScope]);
+
+  useEffect(() => {
+    if (provider === 'yahoo' && breadthScope === 'exchange') {
+      setBreadthScope('tracked');
+      return;
+    }
+    setBreadth(null);
+    setSectors(null);
+    setHealth(null);
+    setInternals(null);
+    setLastUpdatedAt(null);
+    refresh();
+  }, [provider, breadthScope, refresh]);
+
+  useEffect(() => {
+    setRefreshSeconds(current => normalizeMarketWidgetRefreshInterval(current, provider));
+  }, [provider]);
+
+  useEffect(() => {
+    localStorage.setItem('tradex_market_breadth_refresh_seconds', String(refreshSeconds));
+  }, [refreshSeconds]);
+
+  useEffect(() => {
+    const interval = normalizeMarketWidgetRefreshInterval(refreshSeconds, provider);
+    if (interval === 0) return undefined;
+    const timer = window.setInterval(() => refresh(), interval * 1000);
+    return () => window.clearInterval(timer);
+  }, [provider, refreshSeconds, refresh]);
+
+  useEffect(() => {
+    if (!lastUpdatedAt) return undefined;
+    const timer = window.setInterval(() => setFreshnessNow(Date.now()), 10000);
+    return () => window.clearInterval(timer);
+  }, [lastUpdatedAt]);
+
+  const freshness = getMarketWidgetFreshness(lastUpdatedAt, freshnessNow, provider, Boolean(lastUpdatedAt));
+
 
   useEffect(() => {
     if (provider === 'yahoo' && breadthScope === 'exchange') setBreadthScope('tracked');
@@ -78,7 +120,7 @@ export default function MarketBreadth({ provider = 'upstox' }) {
   return <div className="breadth-workspace">
     <div className="breadth-heading">
       <div><span>MARKET INTERNALS</span><h2>Market Breadth & Sector Heatmap</h2><p>Provider-backed tracked breadth or full NSE cash-equity breadth where supported.</p></div>
-      <div className="breadth-actions"><select className="select-dark" aria-label="Breadth universe" value={breadthScope} onChange={event => setBreadthScope(event.target.value)}><option value="tracked">Tracked universe</option><option value="exchange" disabled={provider === 'yahoo'}>Full NSE cash equities</option></select><button onClick={refresh} disabled={loading}>{loading ? 'Refreshing…' : 'Refresh data'}</button></div>
+      <div className="breadth-actions"><select className="select-dark" aria-label="Breadth universe" value={breadthScope} onChange={event => setBreadthScope(event.target.value)}><option value="tracked">Tracked universe</option><option value="exchange" disabled={provider === 'yahoo'}>Full NSE cash equities</option></select><select className="select-dark" aria-label="Market breadth auto refresh" value={refreshSeconds} onChange={event => setRefreshSeconds(normalizeMarketWidgetRefreshInterval(event.target.value, provider))}>{MARKET_WIDGET_REFRESH_OPTIONS.map(value => <option key={value} value={value} disabled={provider === 'yahoo' && value > 0 && value < 300}>{value === 0 ? 'Auto off' : value / 60 + ' min'}</option>)}</select><button onClick={() => refresh()} disabled={loading}>{loading ? 'Refreshing…' : 'Refresh data'}</button></div>
     </div>
     {error && <div className="breadth-error">{error}</div>}
     <section className="breadth-health panel">
@@ -89,6 +131,7 @@ export default function MarketBreadth({ provider = 'upstox' }) {
     <section className="breadth-grid">
       {tiles.map(([label, value]) => <article className="panel breadth-stat" key={label}><small>{label}</small><strong>{value == null ? '—' : typeof value === 'number' ? fmt(value) : value}</strong></article>)}
     </section>
+    {lastUpdatedAt && <p className={'breadth-freshness ' + (freshness.isStale ? 'stale' : '')}>{freshness.isStale ? 'STALE SNAPSHOT' : 'SNAPSHOT UPDATED'} · {freshness.ageSeconds ?? '—'}s ago · {lastUpdatedAt.toLocaleTimeString('en-IN')}</p>}
     {breadth && <p className="breadth-note">{breadth.scope_note}{breadth.scope === 'FULL_NSE_CASH_EQUITY' ? ' 52-week high/low levels are not provided by this quote snapshot; day-high/day-low counts are shown instead.' : ''}</p>}
     <section className="panel breadth-heatmap">
       <div className="breadth-panel-heading"><div><h3>Sector performance</h3><p>Equal-weighted average of available tracked stocks; not an official sector index.</p></div><small>{sectors?.source || provider}</small></div>
