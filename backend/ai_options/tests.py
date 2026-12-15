@@ -2592,6 +2592,9 @@ class BrokerPortfolioAggregateRiskAPITests(TestCase):
                 self.assertEqual(response.data['stress']['status'], 'AVAILABLE')
                 self.assertEqual(response.data['stress']['summary']['cash_equity_positions'], 1)
                 self.assertEqual(response.data['stress']['summary']['derivative_positions'], 1)
+                self.assertEqual(response.data['volatility_time_stress']['status'], 'AVAILABLE')
+                self.assertEqual(response.data['volatility_time_stress']['summary']['option_positions'], 1)
+                self.assertEqual(response.data['volatility_time_stress']['summary']['scenario_count'], 25)
                 self.assertEqual(response.data['snapshot_record']['status'], 'RECORDED')
                 self.assertEqual(response.data['historical_holdings_var']['status'], 'INSUFFICIENT_HISTORY')
                 self.assertEqual(response.data['historical_holdings_var']['snapshot_count'], 1)
@@ -2637,7 +2640,7 @@ class BrokerPortfolioAggregateRiskAPITests(TestCase):
         self.assertEqual(response.status_code, 400)
         get_provider_mock.assert_not_called()
 
-from .portfolio import build_cross_asset_stress
+from .portfolio import build_cross_asset_stress, build_cross_asset_volatility_time_stress
 
 
 class CrossAssetStressTests(SimpleTestCase):
@@ -2678,6 +2681,69 @@ class CrossAssetStressTests(SimpleTestCase):
         self.assertEqual(result['status'], 'NO_ELIGIBLE_EXPOSURES')
         self.assertEqual(result['summary']['skipped_positions'], 1)
         self.assertEqual(result['skipped_positions'][0]['instrument'], 'UNKNOWN FUT')
+
+    def test_volatility_and_time_stress_combines_signed_vega_and_theta(self):
+        derivatives = {
+            'summary': {'gross_delta_notional': 999999},
+            'positions': [
+                {
+                    'trading_symbol': 'LONG CE',
+                    'instrument_type': 'CE',
+                    'iv_decimal': 0.20,
+                    'exposure': {'vega_provider_units': 100, 'theta_provider_units': -20, 'delta_notional': 50000},
+                },
+                {
+                    'trading_symbol': 'SHORT PE',
+                    'instrument_type': 'PE',
+                    'iv_decimal': 0.05,
+                    'exposure': {'vega_provider_units': -40, 'theta_provider_units': 10, 'delta_notional': -10000},
+                },
+                {
+                    'trading_symbol': 'INDEX FUT',
+                    'instrument_type': 'FUT',
+                    'iv_decimal': None,
+                    'exposure': {'vega_provider_units': None, 'theta_provider_units': None, 'delta_notional': 500000},
+                },
+            ],
+        }
+        result = build_cross_asset_volatility_time_stress(derivatives)
+        self.assertEqual(result['status'], 'AVAILABLE')
+        self.assertEqual(result['summary']['option_positions'], 2)
+        self.assertEqual(result['summary']['gross_delta_denominator'], 60000)
+        self.assertEqual(result['summary']['scenario_count'], 25)
+        scenario = next(
+            item for item in result['scenarios']
+            if item['volatility_shock_points'] == 5 and item['time_decay_sessions'] == 1
+        )
+        self.assertEqual(scenario['vega_estimated_pnl'], 300)
+        self.assertEqual(scenario['theta_estimated_pnl'], -10)
+        self.assertEqual(scenario['combined_estimated_pnl'], 290)
+
+    def test_negative_iv_scenarios_exclude_options_that_would_cross_zero(self):
+        derivatives = {
+            'summary': {'gross_delta_notional': 1000},
+            'positions': [{
+                'trading_symbol': 'LOW IV PE',
+                'instrument_type': 'PE',
+                'iv_decimal': 0.04,
+                'exposure': {'vega_provider_units': 20, 'theta_provider_units': -5, 'delta_notional': 1000},
+            }],
+        }
+        result = build_cross_asset_volatility_time_stress(derivatives)
+        scenario = next(
+            item for item in result['scenarios']
+            if item['volatility_shock_points'] == -10 and item['time_decay_sessions'] == 1
+        )
+        self.assertEqual(scenario['eligible_option_positions'], 0)
+        self.assertEqual(scenario['excluded_negative_iv_positions'], 1)
+        self.assertEqual(scenario['combined_estimated_pnl'], 0)
+
+    def test_volatility_time_stress_abstains_without_valid_option_greeks(self):
+        result = build_cross_asset_volatility_time_stress({
+            'positions': [{'trading_symbol': 'FUT', 'instrument_type': 'FUT', 'exposure': {}}],
+        })
+        self.assertEqual(result['status'], 'NO_ELIGIBLE_OPTION_GREEKS')
+        self.assertEqual(result['summary']['option_positions'], 0)
 
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
