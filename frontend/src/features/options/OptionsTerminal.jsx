@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { useMarketData } from '../market/MarketDataContext';
 
 const API = import.meta.env.VITE_API_BASE || '';
 const fmt = value => value == null ? '—' : Number(value).toLocaleString('en-IN', { maximumFractionDigits: 2 });
@@ -16,6 +17,7 @@ const premiumAttributionLabel = item => {
 };
 
 export default function OptionsTerminal({ provider = 'upstox' }) {
+  const { ticks: liveTicks, status: liveFeedStatus } = useMarketData();
   const [chain, setChain] = useState(null);
   const [scannerData, setScannerData] = useState(null);
   const [scannerLoading, setScannerLoading] = useState(false);
@@ -1131,7 +1133,36 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
     const radius = Number(chainWindow);
     return rows.slice(Math.max(0, atmIndex - radius), atmIndex + radius + 1);
   }, [rows, chain, chainWindow]);
-  const active = provider === 'upstox' ? 'UPSTOX BROKER SNAPSHOT' : 'YAHOO FINANCE · OPTIONS UNAVAILABLE';
+  const liveRows = useMemo(() => filteredRows.map(row => {
+    const overlay = quote => {
+      if (!quote?.instrument_key) return quote;
+      const tick = liveTicks[quote.instrument_key];
+      if (!tick?.received_at) return quote;
+      const age = Date.now() - new Date(tick.received_at).getTime();
+      if (!Number.isFinite(age) || age < -5000 || age > 30000) return quote;
+      const depth = Array.isArray(tick.market_depth) ? tick.market_depth[0] : null;
+      return {
+        ...quote,
+        ltp: tick.ltp ?? quote.ltp,
+        bid: depth?.bid_price ?? quote.bid,
+        ask: depth?.ask_price ?? quote.ask,
+        volume: tick.total_traded_volume ?? quote.volume,
+        oi: tick.open_interest ?? quote.oi,
+        iv: tick.implied_volatility ?? quote.iv,
+        delta: tick.greeks?.delta ?? quote.delta,
+        gamma: tick.greeks?.gamma ?? quote.gamma,
+        theta: tick.greeks?.theta ?? quote.theta,
+        vega: tick.greeks?.vega ?? quote.vega,
+        live_timestamp: tick.exchange_timestamp,
+        live_source: 'UPSTOX_V3',
+      };
+    };
+    return { ...row, call: overlay(row.call), put: overlay(row.put) };
+  }), [filteredRows, liveTicks]);
+  const liveOptionTickCount = Object.values(liveTicks).filter(tick => tick?.mode === 'full').length;
+  const active = provider === 'upstox'
+    ? (liveFeedStatus === 'LIVE' && liveOptionTickCount ? 'UPSTOX V3 LIVE · REST SNAPSHOT FALLBACK' : 'UPSTOX BROKER SNAPSHOT')
+    : 'YAHOO FINANCE · OPTIONS UNAVAILABLE';
 
   return <div className="options-terminal">
     <div className="options-hero">
@@ -1217,8 +1248,8 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
           <div><small>MAX PAIN</small><b>{fmt(chain.analytics?.max_pain)}</b></div>
           <div><small>EXPIRY</small><b>{chain.expiry}</b></div>
         </div>
-        <div className="options-table-wrap"><table className="options-table"><thead><tr><th colSpan="12">CALL OPTIONS</th><th className="strike-col">STRIKE</th><th colSpan="12">PUT OPTIONS</th></tr><tr><th>LTP</th><th>CHG</th><th>BID</th><th>ASK</th><th>VOL</th><th>OI</th><th>OI Δ</th><th>IV</th><th>DELTA</th><th>GAMMA</th><th>THETA</th><th>VEGA</th><th className="strike-col">PRICE</th><th>VEGA</th><th>THETA</th><th>GAMMA</th><th>DELTA</th><th>IV</th><th>OI</th><th>OI Δ</th><th>VOL</th><th>BID</th><th>ASK</th><th>CHG</th><th>LTP</th></tr></thead><tbody>{filteredRows.map(row => <tr key={row.strike} className={row.strike === chain.atm_strike ? 'atm' : ''}><td>{fmt(row.call.ltp)}</td><td>{fmt(row.call.change)}</td><td>{fmt(row.call.bid)}</td><td>{fmt(row.call.ask)}</td><td>{fmt(row.call.volume)}</td><td>{fmt(row.call.oi)}</td><td>{fmt(row.call.change_oi)}</td><td>{fmt(row.call.iv)}</td><td>{fmt(row.call.delta)}</td><td>{fmt(row.call.gamma)}</td><td>{fmt(row.call.theta)}</td><td>{fmt(row.call.vega)}</td><td className="strike-col">{fmt(row.strike)}</td><td>{fmt(row.put.vega)}</td><td>{fmt(row.put.theta)}</td><td>{fmt(row.put.gamma)}</td><td>{fmt(row.put.delta)}</td><td>{fmt(row.put.iv)}</td><td>{fmt(row.put.oi)}</td><td>{fmt(row.put.change_oi)}</td><td>{fmt(row.put.volume)}</td><td>{fmt(row.put.bid)}</td><td>{fmt(row.put.ask)}</td><td>{fmt(row.put.change)}</td><td>{fmt(row.put.ltp)}</td></tr>)}</tbody></table></div>
-        <p className="options-footnote">Highest call OI: {fmt(chain.analytics?.highest_call_oi_strike)} · Highest put OI: {fmt(chain.analytics?.highest_put_oi_strike)}. Data is shown only when the selected provider returns it.</p>
+        <div className="options-table-wrap"><table className="options-table"><thead><tr><th colSpan="12">CALL OPTIONS</th><th className="strike-col">STRIKE</th><th colSpan="12">PUT OPTIONS</th></tr><tr><th>LTP</th><th>CHG</th><th>BID</th><th>ASK</th><th>VOL</th><th>OI</th><th>OI Δ</th><th>IV</th><th>DELTA</th><th>GAMMA</th><th>THETA</th><th>VEGA</th><th className="strike-col">PRICE</th><th>VEGA</th><th>THETA</th><th>GAMMA</th><th>DELTA</th><th>IV</th><th>OI</th><th>OI Δ</th><th>VOL</th><th>BID</th><th>ASK</th><th>CHG</th><th>LTP</th></tr></thead><tbody>{liveRows.map(row => <tr key={row.strike} className={row.strike === chain.atm_strike ? 'atm' : ''}><td>{fmt(row.call.ltp)}</td><td>{fmt(row.call.change)}</td><td>{fmt(row.call.bid)}</td><td>{fmt(row.call.ask)}</td><td>{fmt(row.call.volume)}</td><td>{fmt(row.call.oi)}</td><td>{fmt(row.call.change_oi)}</td><td>{fmt(row.call.iv)}</td><td>{fmt(row.call.delta)}</td><td>{fmt(row.call.gamma)}</td><td>{fmt(row.call.theta)}</td><td>{fmt(row.call.vega)}</td><td className="strike-col">{fmt(row.strike)}</td><td>{fmt(row.put.vega)}</td><td>{fmt(row.put.theta)}</td><td>{fmt(row.put.gamma)}</td><td>{fmt(row.put.delta)}</td><td>{fmt(row.put.iv)}</td><td>{fmt(row.put.oi)}</td><td>{fmt(row.put.change_oi)}</td><td>{fmt(row.put.volume)}</td><td>{fmt(row.put.bid)}</td><td>{fmt(row.put.ask)}</td><td>{fmt(row.put.change)}</td><td>{fmt(row.put.ltp)}</td></tr>)}</tbody></table></div>
+        <p className="options-footnote">Highest call OI: {fmt(chain.analytics?.highest_call_oi_strike)} · Highest put OI: {fmt(chain.analytics?.highest_put_oi_strike)}. Live V3 fields override the REST chain only when the exact contract tick is received within 30 seconds; otherwise the broker snapshot remains visible. Data is never fabricated.</p>
       </>}
       {!chain && !loading && <div className="options-empty">No option-chain data is available from this provider. Yahoo Finance does not provide this supported NIFTY chain integration.</div>}
     </>}
