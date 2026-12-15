@@ -365,3 +365,9 @@ The Options Terminal **Correlation** workspace lets a signed-in user compare two
 ### Strategy-specific risk budgets
 
 Strategy-specific budgets apply a saved maximum risk percentage, daily realized-loss cap and maximum open journal-entry count to a selected preset. A matching journal entry must select that preset ID; arbitrary free-text setup notes do not count as a match. Legacy rows whose setup text exactly equals the preset ID remain compatible. These controls affect new position sizing only and use journaled trades, not broker-synced orders or positions.
+
+### Broker holdings historical VaR
+
+The broker aggregate-risk endpoint stores one sanitized snapshot per Asia/Kolkata calendar date when the user opens the broker risk view. Snapshots are written atomically under `backend/private_data/broker_portfolio_snapshots/` with restrictive local file permissions; the directory is excluded from Git. Back up this private directory with the local database and `.env` backup, and do not upload it to a public repository or shared storage.
+
+Historical broker VaR and Expected Shortfall currently cover supported NSE/BSE cash-equity and ETF holdings only. Each interval marks prior-session signed quantities using matching next-session broker marks, requires at least 80% gross-notional coverage, and skips gaps longer than three calendar days. The 95% estimate requires 60 valid intervals and the 99% estimate requires 100. Open the broker aggregate-risk workspace at least once on each trading session to accumulate snapshots. Missing sessions, corporate actions, dividends, intraday trades, external cash flows and derivatives can make this estimate incomplete; it is not account-NAV VaR, margin or a loss guarantee.
