@@ -13,7 +13,7 @@ class Command(BaseCommand):
             provider = get_provider('upstox')
             snapshot = provider.portfolio_snapshot()
             equity = build_broker_equity_exposure(snapshot)
-            derivatives = build_broker_derivatives_exposure(snapshot, provider)
+            derivatives = build_broker_derivatives_exposure(snapshot, provider, max_quote_age_seconds=18 * 60 * 60)
         except (MarketDataError, ValueError, TypeError) as exc:
             raise CommandError(f'Unable to capture a valid Upstox broker portfolio snapshot: {exc}') from exc
 
