@@ -81,6 +81,7 @@ export default function PriceChart({ stock, provider, linkedRange, onLinkedRange
     }
   });
   const [chartTemplate, setChartTemplate] = useState(() => { try { return localStorage.getItem('tradex_chart_template_' + stock.symbol) || 'custom'; } catch { return 'custom'; } });
+  const [indicatorsSymbol, setIndicatorsSymbol] = useState(stock.symbol);
   const [levelsSymbol, setLevelsSymbol] = useState(stock.symbol);
   const [manualLevels, setManualLevels] = useState(() => {
     try { return JSON.parse(localStorage.getItem('tradex_chart_levels_' + stock.symbol) || '[]'); }
@@ -178,10 +179,24 @@ export default function PriceChart({ stock, provider, linkedRange, onLinkedRange
   }, [stock.symbol, range, provider, API]);
   
   useEffect(() => {
-    try { localStorage.setItem('tradex_chart_indicators', JSON.stringify(indicators)); } catch { /* Browser storage may be disabled. */ }
-  }, [indicators]);
+    if (indicatorsSymbol !== stock.symbol) return;
+    try {
+      localStorage.setItem('tradex_chart_indicators_' + stock.symbol, JSON.stringify(indicators));
+      localStorage.setItem('tradex_chart_template_' + stock.symbol, chartTemplate);
+    } catch { /* Browser storage may be disabled. */ }
+  }, [indicators, chartTemplate, stock.symbol, indicatorsSymbol]);
   
   useEffect(() => {
+    try {
+      const savedIndicators = JSON.parse(localStorage.getItem('tradex_chart_indicators_' + stock.symbol) || '{}');
+      setIndicators({ ema20: false, ema50: false, vwap: false, bollinger: false, ...savedIndicators });
+      setChartTemplate(localStorage.getItem('tradex_chart_template_' + stock.symbol) || 'custom');
+      setIndicatorsSymbol(stock.symbol);
+    } catch {
+      setIndicators({ ema20: false, ema50: false, vwap: false, bollinger: false });
+      setChartTemplate('custom');
+      setIndicatorsSymbol(stock.symbol);
+    }
     try {
       setManualLevels(JSON.parse(localStorage.getItem('tradex_chart_levels_' + stock.symbol) || '[]'));
       setLevelsSymbol(stock.symbol);
