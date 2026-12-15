@@ -46,7 +46,7 @@ def _secure_directory(path):
 
 def _copy_private_tree(source, destination):
     source = Path(source)
-    if any(path.is_symlink() for path in source.rglob('*')):
+    if source.is_symlink() or any(path.is_symlink() for path in source.rglob('*')):
         raise ValueError(f'Symlinks are not allowed in private backup sources: {source}')
     shutil.copytree(
         source,
