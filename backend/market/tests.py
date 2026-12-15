@@ -768,6 +768,7 @@ class UpstoxFullMarketQuotesV3Tests(SimpleTestCase):
 
     def test_exchange_wide_breadth_batches_all_nse_equities_and_calculates_volume(self):
         provider = UpstoxMarketDataProvider()
+        provider.access_token = 'test-token'
         universe = {f'STOCK{index:04d}': f'NSE_EQ|STOCK{index:04d}' for index in range(501)}
         provider._instruments = lambda: universe
         batches = []
@@ -800,6 +801,7 @@ class UpstoxFullMarketQuotesV3Tests(SimpleTestCase):
 
     def test_exchange_wide_breadth_reports_failed_batches_as_missing_coverage(self):
         provider = UpstoxMarketDataProvider()
+        provider.access_token = 'test-token'
         universe = {f'STOCK{index:04d}': f'NSE_EQ|STOCK{index:04d}' for index in range(501)}
         provider._instruments = lambda: universe
         calls = []
