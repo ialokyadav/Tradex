@@ -677,12 +677,7 @@ class YahooFinanceProvider:
                     history_args.update({'start': start, 'end': end})
                 else:
                     history_args['period'] = period
-                frame = ticker.history(
-                    **history_args,
-                    auto_adjust=False,
-                    actions=False,
-                    timeout=self.timeout,
-                )
+                frame = ticker.history(**history_args)
                 if frame is None or frame.empty:
                     raise MarketDataError(f'Yahoo Finance returned no data for {ticker_symbol}.')
                 with self._circuit_lock:
