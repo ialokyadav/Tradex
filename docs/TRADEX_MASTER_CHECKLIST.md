@@ -42,8 +42,8 @@ Legend:
 - [x] Configurable EMA 20/50, session VWAP and Bollinger (20,2) overlays; visibility preferences persist in browser storage.
 - [x] Hover crosshair reports selected candle OHLC and cursor price; user-drawn horizontal price levels persist per symbol.
 - [x] Persistent user chart drawings: horizontal levels, two-point trendlines, Fibonacci retracement levels and price/time rectangles.
-- [~] Multi-chart layouts, synchronized multi-symbol crosshair and custom indicator parameters remain pending.
-- [~] Multi-chart layouts and synchronized multi-symbol crosshair remain pending; horizontal levels, trendlines, Fibonacci retracements and rectangles are implemented.
+- [~] Persistent two-up/four-up multi-chart layouts are implemented; synchronized multi-symbol crosshair and custom indicator parameters remain pending.
+- [~] Horizontal levels, trendlines, Fibonacci retracements, rectangles and persistent two-up/four-up layouts are implemented; synchronized multi-symbol crosshair remains pending.
 - [~] Add full chart-template presets and custom indicator parameters; current indicator visibility and horizontal levels are saved locally.
 - [ ] Add historical candle pagination and documented corporate-action adjustment behavior.
 - [x] Add optional Upstox V3 Protobuf streaming worker, Redis Channels fanout, reconnect/backoff, heartbeats, authenticated ASGI browser subscriptions and a server-side instrument allowlist.
