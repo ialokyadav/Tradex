@@ -594,8 +594,8 @@ function App() {
   useEffect(() => { localStorage.setItem('tradex_watchlist_columns', JSON.stringify(watchlistColumns)); }, [watchlistColumns]);
   useEffect(() => { localStorage.setItem('tradex_watchlist_alerts', JSON.stringify(watchlistAlerts)); }, [watchlistAlerts]);
   useEffect(() => {
-    if (!alertDraftSymbol && watchlist.length) setAlertDraftSymbol(watchlist[0]);
-  }, [watchlist, alertDraftSymbol]);
+    if (watchStocks.length && !watchStocks.some(stock => stock.symbol === alertDraftSymbol)) setAlertDraftSymbol(watchStocks[0].symbol);
+  }, [watchStocks, alertDraftSymbol]);
 
   useEffect(() => {
     const snapshotAgeSecondsForAlerts = Math.max(0, Math.floor((Date.now() - updatedAt.getTime()) / 1000));
@@ -664,8 +664,8 @@ function App() {
   async function saveWatchlistAlert(event) {
     event.preventDefault();
     const targetPrice = Number(alertDraftPrice);
-    if (!watchlist.includes(alertDraftSymbol)) {
-      setAlertDraftError('Choose a symbol already in your watchlist.');
+    if (!watchStocks.some(stock => stock.symbol === alertDraftSymbol)) {
+      setAlertDraftError('Choose a symbol with a current provider quote from your watchlist.');
       return;
     }
     if (!Number.isFinite(targetPrice) || targetPrice <= 0) {
@@ -857,7 +857,7 @@ function App() {
           <section className="panel watchlist-alert-panel">
             <div className="panel-heading"><div><h3>Watchlist price alerts</h3><p>Local browser alerts evaluated against fresh provider prices and live ticks.</p></div><span className="watchlist-alert-count">{watchlistAlerts.length} saved</span></div>
             {watchStocks.length > 0 ? <form className="watchlist-alert-form" onSubmit={saveWatchlistAlert}>
-              <label>Symbol<select value={alertDraftSymbol || watchStocks[0].symbol} onChange={e => setAlertDraftSymbol(e.target.value)}>{watchStocks.map(stock => <option key={stock.symbol} value={stock.symbol}>{stock.symbol}</option>)}</select></label>
+              <label>Symbol<select value={watchStocks.some(stock => stock.symbol === alertDraftSymbol) ? alertDraftSymbol : watchStocks[0].symbol} onChange={e => setAlertDraftSymbol(e.target.value)}>{watchStocks.map(stock => <option key={stock.symbol} value={stock.symbol}>{stock.symbol}</option>)}</select></label>
               <label>Condition<select value={alertDraftDirection} onChange={e => setAlertDraftDirection(e.target.value)}><option value="above">Price rises to / above</option><option value="below">Price falls to / below</option></select></label>
               <label>Target price (₹)<input type="number" min="0.01" step="0.05" value={alertDraftPrice} onChange={e => setAlertDraftPrice(e.target.value)} placeholder="e.g. 1250.00" required/></label>
               <button type="submit" className="refresh-btn"><Bell size={14}/> Save alert</button>
