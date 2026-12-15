@@ -125,8 +125,8 @@ def _safe_archive_members(archive):
         path = PurePosixPath(member.name)
         if path.is_absolute() or '..' in path.parts or not path.parts or path.parts[0] not in allowed_roots:
             raise ValueError(f'Unsafe path in backup archive: {member.name}')
-        if member.issym() or member.islnk() or member.isdev():
-            raise ValueError(f'Links and device files are not allowed in backup archives: {member.name}')
+        if member.issym() or member.islnk() or member.isdev() or (not member.isdir() and not member.isfile()):
+            raise ValueError(f'Only regular files and directories are allowed in backup archives: {member.name}')
     return members
 
 
