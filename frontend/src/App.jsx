@@ -507,6 +507,7 @@ function App() {
   const [updatedAt, setUpdatedAt] = useState(new Date());
   const [refreshInterval, setRefreshInterval] = useState(() => normalizeDashboardRefreshInterval(localStorage.getItem('tradex_dashboard_refresh_seconds'), provider));
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [freshnessNow, setFreshnessNow] = useState(Date.now());
   const [showLogin, setShowLogin] = useState(false);
   const [user, setUser] = useState(localStorage.getItem('tradex_user') || '');
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -544,6 +545,7 @@ function App() {
         setSectors(data.sectors || []);
         setMarketSource(data.source || provider);
         setUpdatedAt(new Date(data.updated_at || Date.now()));
+        setFreshnessNow(Date.now());
       })
       .catch(error => {
         if (!alive) return;
@@ -602,6 +604,7 @@ function App() {
       setSectors(data.sectors || []);
       setMarketSource(data.source || provider);
       setUpdatedAt(new Date(data.updated_at || Date.now()));
+      setFreshnessNow(Date.now());
       setMarketError('');
       if (!silent) setNotice(`${provider === 'upstox' ? 'Upstox' : 'Yahoo Finance'} data refreshed`);
     } catch (error) {
@@ -629,7 +632,13 @@ function App() {
     return () => window.clearInterval(timer);
   }, [page, provider, refreshInterval, refreshMarket]);
 
-  const snapshotFreshness = getDashboardSnapshotFreshness(updatedAt, Date.now(), provider, stocks.length > 0);
+  useEffect(() => {
+    if (!stocks.length) return undefined;
+    const timer = window.setInterval(() => setFreshnessNow(Date.now()), 10000);
+    return () => window.clearInterval(timer);
+  }, [stocks.length]);
+
+  const snapshotFreshness = getDashboardSnapshotFreshness(updatedAt, freshnessNow, provider, stocks.length > 0);
   const snapshotAgeSeconds = snapshotFreshness.ageSeconds ?? 0;
   const snapshotIsStale = snapshotFreshness.isStale;
 
