@@ -17,3 +17,11 @@ export function shouldTriggerWatchlistAlert(alert, currentPrice) {
   if (alert.direction === 'below') return price <= target;
   return false;
 }
+
+export function hasFreshWatchlistAlertPrice({ provider, snapshotFresh = false, receivedAt = null, now = Date.now() } = {}) {
+  if (snapshotFresh) return true;
+  if (provider !== 'upstox' || !receivedAt) return false;
+  const timestamp = Date.parse(receivedAt);
+  if (!Number.isFinite(timestamp)) return false;
+  return Math.max(0, (now - timestamp) / 1000) <= 30;
+}
