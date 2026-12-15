@@ -74,8 +74,19 @@ class StockListView(APIView):
     permission_classes = [AllowAny]
     authentication_classes = []
     def get(self, request):
+        scope = str(request.query_params.get('scope', 'tracked')).lower()
         try:
-            data = get_provider(request.query_params.get('provider')).overview()
+            provider = get_provider(request.query_params.get('provider'))
+            if scope in {'exchange', 'full_nse'}:
+                if provider.name != 'upstox':
+                    return Response({
+                        'status': 'UNAVAILABLE',
+                        'detail': 'Full NSE cash-equity breadth requires the Upstox instrument master and V3 market quotes. Yahoo Finance only supports the tracked symbol list here.',
+                    }, status=status.HTTP_501_NOT_IMPLEMENTED)
+                return Response(provider.exchange_wide_breadth())
+            if scope != 'tracked':
+                return Response({'detail': 'scope must be tracked or exchange.'}, status=status.HTTP_400_BAD_REQUEST)
+            data = provider.overview()
         except (MarketDataError, ValueError) as exc:
             return Response({'detail': str(exc)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
         stocks = data.get('stocks', [])
