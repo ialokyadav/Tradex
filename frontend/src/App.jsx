@@ -10,121 +10,12 @@ import StockTable from './components/StockTable';
 import SmartMoneyScanner from './features/smc/SmartMoneyScanner';
 import OptionsTerminal from './features/options/OptionsTerminal';
 import MarketBreadth from './features/market/MarketBreadth';
+import { MarketDataProvider, useMarketData } from './features/market/MarketDataContext';
 
 
 function MarketStreamPanel({ provider, user }) {
-  const [worker, setWorker] = useState(null);
-  const [socketState, setSocketState] = useState('CHECKING');
-  const [ticks, setTicks] = useState({});
-  const [socketError, setSocketError] = useState('');
-
-  useEffect(() => {
-    let active = true;
-    let socket = null;
-    let pollTimer = null;
-    let connecting = false;
-    let allowedInstruments = [];
-
-    setWorker(null);
-    setTicks({});
-    setSocketError('');
-
-    if (provider !== 'upstox') {
-      setSocketState('UNSUPPORTED_PROVIDER');
-      return undefined;
-    }
-    const token = localStorage.getItem('tradex_token');
-    if (!user || !token) {
-      setSocketState('SIGN_IN_REQUIRED');
-      return undefined;
-    }
-
-    function connect(instruments) {
-      if (!active || socket || connecting || !instruments?.length) return;
-      connecting = true;
-      const scheme = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      try {
-        socket = new WebSocket(scheme + '//' + window.location.host + '/ws/market/');
-      } catch (err) {
-        connecting = false;
-        setSocketError(err.message);
-        setSocketState('DISCONNECTED');
-        return;
-      }
-      socket.onopen = () => {
-        connecting = false;
-        if (!active) return;
-        setSocketState('AUTHENTICATING');
-        socket.send(JSON.stringify({ action: 'authenticate', token }));
-      };
-      socket.onmessage = event => {
-        if (!active) return;
-        let message;
-        try { message = JSON.parse(event.data); }
-        catch { setSocketError('Invalid stream gateway message.'); return; }
-        if (message.type === 'auth') {
-          if (message.status === 'AUTHENTICATED') {
-            socket.send(JSON.stringify({ action: 'subscribe', instruments }));
-            setSocketState('SUBSCRIBING');
-          } else {
-            setSocketError(message.detail || 'Stream authentication rejected.');
-          }
-          return;
-        }
-        if (message.type === 'subscription') {
-          setSocketState('SUBSCRIBED');
-          return;
-        }
-        if (message.type === 'tick') {
-          setTicks(current => ({ ...current, [message.instrument_key]: message }));
-          setSocketState('LIVE');
-          return;
-        }
-        if (message.type === 'error') setSocketError(message.detail || 'Stream request failed.');
-      };
-      socket.onerror = () => {
-        if (active) setSocketError('Browser WebSocket connection failed. Check Daphne/ASGI and the /ws proxy.');
-      };
-      socket.onclose = () => {
-        socket = null;
-        connecting = false;
-        if (active) setSocketState('DISCONNECTED');
-      };
-    }
-
-    async function refreshWorkerStatus() {
-      try {
-        const response = await fetch(API + '/api/market/stream/status/');
-        const data = await response.json();
-        if (!active) return;
-        setWorker(data);
-        allowedInstruments = data.instrument_keys || [];
-        if (data.status === 'CONNECTED') connect(allowedInstruments);
-        else if (!socket && !connecting) setSocketState(data.status || 'NOT_RUNNING');
-      } catch (err) {
-        if (active) {
-          setSocketError(err.message);
-          setSocketState('STATUS_UNAVAILABLE');
-        }
-      }
-    }
-
-    refreshWorkerStatus();
-    pollTimer = setInterval(refreshWorkerStatus, 5000);
-    return () => {
-      active = false;
-      if (pollTimer) clearInterval(pollTimer);
-      if (socket) socket.close(1000, 'Workspace closed');
-    };
-  }, [provider, user]);
-
-  const lastTickDate = worker?.last_tick_at ? new Date(worker.last_tick_at) : null;
-  const tickAgeSeconds = lastTickDate && Number.isFinite(lastTickDate.getTime())
-    ? Math.max(0, Math.floor((Date.now() - lastTickDate.getTime()) / 1000))
-    : null;
-  const tickFreshness = tickAgeSeconds == null ? 'NO TICK YET' : tickAgeSeconds <= 30 ? 'RECENT TICK' : 'NO RECENT TICK';
+  const { worker, status, ticks, error, freshness, tickAgeSeconds } = useMarketData();
   const heartbeatDate = worker?.last_heartbeat_at ? new Date(worker.last_heartbeat_at) : null;
-
   const statusLabel = {
     LIVE: 'LIVE TICKS RECEIVED',
     SUBSCRIBED: 'SUBSCRIBED · WAITING FOR TICKS',
@@ -138,32 +29,33 @@ function MarketStreamPanel({ provider, user }) {
     SIGN_IN_REQUIRED: 'SIGN IN REQUIRED',
     UNSUPPORTED_PROVIDER: 'UPSTOX ONLY',
     STATUS_UNAVAILABLE: 'STATUS UNAVAILABLE',
-  }[socketState] || socketState;
+    AUTH_FAILED: 'AUTHENTICATION FAILED',
+  }[status] || status;
 
+  const visibleTicks = Object.values(ticks).slice(0, 20);
   return <section className="panel institution-panel market-stream-panel">
     <div className="panel-heading">
-      <div><h3>Upstox live market stream</h3><p>Read-only V3 ticks shared through the authenticated TradeX gateway</p></div>
-      <span className={socketState === 'LIVE' ? 'side-pill bullish' : 'side-pill'}>{statusLabel}</span>
+      <div><h3>Upstox live market stream</h3><p>One shared, authenticated V3 feed for TradeX workspaces</p></div>
+      <span className={status === 'LIVE' && freshness === 'RECENT TICK' ? 'side-pill bullish' : 'side-pill'}>{statusLabel}</span>
     </div>
-    {provider !== 'upstox' ? <div className="options-empty">Select Upstox as the active market-data provider to use this stream. Yahoo Finance does not provide this WebSocket feed through TradeX.</div>
+    {provider !== 'upstox' ? <div className="options-empty">Yahoo Finance is the selected REST/snapshot provider. Switch to Upstox to receive the V3 WebSocket feed.</div>
       : !user || !localStorage.getItem('tradex_token') ? <div className="options-empty">Sign in to TradeX to subscribe to the allow-listed market stream.</div>
       : <div className="options-empty">
-        {worker?.status === 'CONNECTED' ? 'Upstream worker connected. Browser subscription is authenticated and restricted to the server allowlist.' : 'Start the Redis-backed Upstox worker to receive real-time ticks. The regular REST candle feed remains separate.'}
-        {socketError && <p>{socketError}</p>}
+        {worker?.status === 'CONNECTED' ? 'Upstream worker connected. All subscribed TradeX workspaces share this browser connection.' : 'Start the Redis-backed Upstox worker to receive real-time ticks. REST market data remains separately labelled.'}
+        {error && <p>{error}</p>}
         {worker?.last_error && <small>Worker: {worker.last_error}</small>}
       </div>}
-    {Object.keys(ticks).length > 0 && <div className="options-kpis">
-      {Object.values(ticks).map(tick => <div key={tick.instrument_key}>
+    {visibleTicks.length > 0 && <div className="options-kpis">
+      {visibleTicks.map(tick => <div key={tick.instrument_key}>
         <small>{tick.instrument_key.split('|').slice(-1)[0]}</small>
         <b>{tick.ltp == null ? '—' : '₹' + Number(tick.ltp).toLocaleString('en-IN', { maximumFractionDigits: 2 })}</b>
         <small>{tick.exchange_timestamp ? new Date(tick.exchange_timestamp).toLocaleTimeString('en-IN') : 'Timestamp unavailable'}</small>
         {tick.open_interest != null && <small>OI {Number(tick.open_interest).toLocaleString('en-IN')}</small>}
       </div>)}
     </div>}
-    <small className="local-note">Feed freshness: {tickFreshness}{tickAgeSeconds == null ? '' : ' · ' + tickAgeSeconds + 's ago'} · Last heartbeat: {heartbeatDate && Number.isFinite(heartbeatDate.getTime()) ? heartbeatDate.toLocaleTimeString('en-IN') : 'Unavailable'} · Count: {worker?.tick_count ?? 0}. A quiet stream can be normal outside the active market; a connected socket is not proof of a recent tick. No market values are fabricated.</small>
+    <small className="local-note">Feed freshness: {freshness}{tickAgeSeconds == null ? '' : ' · ' + tickAgeSeconds + 's ago'} · Last heartbeat: {heartbeatDate && Number.isFinite(heartbeatDate.getTime()) ? heartbeatDate.toLocaleTimeString('en-IN') : 'Unavailable'} · Count: {worker?.tick_count ?? 0}. A connected socket is not proof of a recent tick. No market values are fabricated.</small>
   </section>;
 }
-
 
 
 const API = import.meta.env.VITE_API_BASE || '';
@@ -668,7 +560,7 @@ function App() {
 
   if (page === 'landing') return <LandingPage onOpenDashboard={() => setPage('overview')} onSignIn={() => { setPage('overview'); setShowLogin(true); }} indices={indices} stocks={stocks} sectors={sectors} provider={provider}/>;
 
-  return <div className="app-shell">
+  return <MarketDataProvider provider={provider} user={user}><div className="app-shell">
     <aside className={`sidebar ${sidebarOpen ? 'open' : ''}`}>
       <div className="brand-row"><span className="brand-mark">T</span><span className="brand-name">Trade<span>X</span><small>MARKET INTELLIGENCE</small></span><button className="sidebar-close" onClick={() => setSidebarOpen(false)}><X size={18}/></button></div>
       <div className="workspace-select"><div className="workspace-avatar">A</div><div><b>Alpha workspace</b><small>Personal terminal</small></div><ChevronDown size={15}/></div>
@@ -719,7 +611,7 @@ function App() {
     </main>
     {showLogin && <LoginModal onClose={() => setShowLogin(false)} onLogin={setUser}/>}
     {notice && <div className="toast"><span className="toast-check">✓</span>{notice}</div>}
-  </div>;
+  </div></MarketDataProvider>;
 }
 
 export default App;
