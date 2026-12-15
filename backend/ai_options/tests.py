@@ -2541,7 +2541,7 @@ class BrokerPortfolioAggregateRiskAPITests(TestCase):
         self.user = get_user_model().objects.create_user(username='aggregate-risk', password='test-password-123', is_staff=True)
         self.client = APIClient()
         self.client.force_authenticate(user=self.user)
-        self.quote_time = timezone.now().isoformat()
+        self.quote_time = '2026-12-16T10:00:00+05:30'
 
     @patch('ai_options.views.get_provider')
     def test_combines_sector_equity_and_non_nifty_option_delta_exposure(self, get_provider_mock):
@@ -2686,8 +2686,12 @@ class BrokerPortfolioHistoryTests(SimpleTestCase):
     def test_daily_private_snapshots_build_cash_equity_historical_var(self):
         with TemporaryDirectory() as temporary_directory:
             with override_settings(BASE_DIR=Path(temporary_directory)):
-                for index in range(62):
-                    captured_at = datetime(2026, 1, 1, tzinfo=timezone.utc) + timedelta(days=index)
+                captured_at = datetime(2026, 1, 1, tzinfo=timezone.utc)
+                index = 0
+                while index < 62:
+                    if captured_at.weekday() >= 5:
+                        captured_at += timedelta(days=1)
+                        continue
                     price = 100 - index * 0.1
                     recorded = record_broker_equity_snapshot({
                         'status': 'AVAILABLE',
@@ -2708,6 +2712,8 @@ class BrokerPortfolioHistoryTests(SimpleTestCase):
                         }],
                     })
                     self.assertEqual(recorded['status'], 'RECORDED')
+                    captured_at += timedelta(days=1)
+                    index += 1
 
                 result = broker_equity_historical_var()
                 self.assertEqual(result['status'], 'AVAILABLE')
@@ -2720,7 +2726,7 @@ class BrokerPortfolioHistoryTests(SimpleTestCase):
     def test_incomplete_mark_coverage_skips_interval(self):
         with TemporaryDirectory() as temporary_directory:
             with override_settings(BASE_DIR=Path(temporary_directory)):
-                day_one = datetime(2026, 3, 1, tzinfo=timezone.utc)
+                day_one = datetime(2026, 3, 2, tzinfo=timezone.utc)
                 day_two = day_one + timedelta(days=1)
                 record_broker_equity_snapshot({
                     'positions': [
