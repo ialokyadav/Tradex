@@ -935,6 +935,33 @@ function App() {
           <p className="local-note"><ShieldCheck size={14}/> Watchlist is stored locally in this browser. Sign-in sync remains available for watchlist symbols; price alerts are local-only.</p>
         </>}
         
+{page === 'activity' && <>
+          <div className="section-row activity-heading">
+            <div className="section-caption"><span className="section-number">01</span><div><h2>Local activity & diagnostics</h2><p>{activityEvents.length} recent events · newest first · this browser only</p></div></div>
+            <div className="activity-actions"><button className="refresh-btn" onClick={exportActivityHistory} disabled={!activityEvents.length}><ArrowDownRight size={14}/> Export JSON</button><button className="row-save" onClick={clearActivityHistory} disabled={!activityEvents.length}>Clear history</button></div>
+          </div>
+          <section className="panel activity-panel">
+            <div className="activity-filters">
+              <div className="search-box"><Search size={14}/><input value={activitySearch} onChange={e => setActivitySearch(e.target.value)} placeholder="Search events or metadata…"/></div>
+              <select className="select-dark" value={activityFilter} onChange={e => setActivityFilter(e.target.value)} aria-label="Filter activity events">
+                <option value="all">All event types</option><option value="provider">Provider</option><option value="market_data">Market data</option><option value="watchlist">Watchlist</option><option value="alert">Price alerts</option><option value="journal">Journal</option><option value="system">System</option>
+              </select>
+            </div>
+            <div className="activity-event-list">
+              {visibleActivityEvents.length ? visibleActivityEvents.map(event => {
+                const date = new Date(event.timestamp);
+                const metadata = Object.entries(event.metadata || {}).map(([key,value]) => key.replaceAll('_',' ') + ': ' + String(value)).join(' · ');
+                return <article className="activity-event" key={event.id}>
+                  <span className={'activity-event-type type-' + event.type}>{event.type.replaceAll('_',' ').toUpperCase()}</span>
+                  <div className="activity-event-main"><b>{event.message}</b>{metadata && <small>{metadata}</small>}</div>
+                  <time dateTime={event.timestamp}>{Number.isFinite(date.getTime()) ? date.toLocaleString('en-IN') : event.timestamp}</time>
+                </article>;
+              }) : <div className="empty-state">No matching activity. Provider changes, manual refreshes, watchlist changes and alert triggers appear here.</div>}
+            </div>
+          </section>
+          <p className="local-note"><ShieldCheck size={14}/> Activity history is stored locally in this browser, capped at 500 events, and excludes credential-like metadata. Exported JSON may still contain private symbols and workflow details; keep it private.</p>
+        </>}
+        
 {page === 'journal' && <><div className="journal-layout"><section className="panel journal-form-panel"><div className="panel-heading"><div><h3>Log a trade</h3><p>Capture the plan, not just the outcome.</p></div><span className="journal-icon"><BookOpen size={17}/></span></div><form className="journal-form" onSubmit={submitJournal}><label>Symbol<select value={journalForm.symbol} onChange={e => setJournalForm({...journalForm,symbol:e.target.value})}>{stocks.map(s => <option key={s.symbol}>{s.symbol}</option>)}</select></label><label>Direction<select value={journalForm.side} onChange={e => setJournalForm({...journalForm,side:e.target.value})}><option>Long</option><option>Short</option></select></label><div className="form-two"><label>Entry price<input type="number" step="0.01" required value={journalForm.entry} onChange={e => setJournalForm({...journalForm,entry:e.target.value})} placeholder="0.00"/></label><label>Exit price<input type="number" step="0.01" required value={journalForm.exit} onChange={e => setJournalForm({...journalForm,exit:e.target.value})} placeholder="0.00"/></label></div><label>Trade notes<textarea value={journalForm.notes} onChange={e => setJournalForm({...journalForm,notes:e.target.value})} placeholder="What was the setup? What went well? What would you change?" rows="4"/></label><button className="primary-btn full-btn">Save trade <ArrowUpRight size={15}/></button></form></section><section className="panel journal-history"><div className="panel-heading"><div><h3>Trade history</h3><p>Your recent decisions and outcomes</p></div><span className="count-pill">{journal.length} logged</span></div>{journal.length ? <div className="journal-list">{journal.map(j => <div className="journal-entry" key={j.id}><div className="journal-symbol"><b>{j.symbol}</b><small>{j.created} · {j.side}</small></div><div className="journal-detail"><small>ENTRY → EXIT</small><b>{money(j.entry)} → {money(j.exit)}</b></div><div className={`journal-pnl ${j.pnl >= 0 ? 'up' : 'down'}`}>{j.pnl >= 0 ? '+' : ''}{money(j.pnl)}</div><button className="row-save" onClick={() => removeJournalEntry(j)}><X size={15}/></button>{j.notes && <p>{j.notes}</p>}</div>)}</div> : <div className="journal-empty"><div><BookOpen size={24}/></div><b>No trades logged yet</b><p>Your trade history will appear here after you save your first entry.</p></div>}</section></div><p className="local-note"><ShieldCheck size={14}/> Journal entries are saved in your browser's local storage. This is not a broker-connected execution record.</p></>}
 
         <footer className="app-footer"><span>© 2026 TradeX Analytics</span><span><ShieldCheck size={13}/> Market intelligence, not investment advice.</span><span>Built for focused decisions <span className="footer-heart">✦</span></span></footer>
