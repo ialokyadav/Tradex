@@ -19,7 +19,7 @@ Legend:
 - [~] Yahoo Finance now has bounded retries, explicit unavailable errors and a process-local circuit breaker with a single half-open recovery probe; provider-wide request budgets remain a possible local resilience improvement; distributed circuit state is unnecessary for the single-process personal install.
 - [x] Add environment-driven PostgreSQL DATABASE_URL and Redis cache configuration; SQLite and LocMem remain local defaults.
 - [x] Local configuration uses environment variables for secrets; local SQLite/LocMem defaults are supported. PostgreSQL/Redis remain optional upgrades, not requirements for personal use.
-- [~] Structured JSON request logs include request ID, method, path, status and duration without query strings or request bodies; database/cache readiness endpoint is implemented. A useful local activity/audit history and UI diagnostics remain potential improvements; distributed tracing and multi-host observability are intentionally out of scope.
+- [~] Structured JSON request logs include request ID, method, path, status and duration without query strings or request bodies; database/cache readiness endpoint is implemented. A local activity/audit history now records provider changes, manual market refreshes, watchlist changes, local price-alert lifecycle and journal entries; it is searchable, filterable, exportable, capped at 500 events and redacts credential-like metadata. Distributed tracing and multi-host observability remain intentionally out of scope.
 
 ## 2. Market overview and market breadth
 - [x] Provider-backed index and equity quotes, historical OHLCV candles, sector averages and watchlist.
