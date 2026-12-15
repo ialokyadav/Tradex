@@ -220,6 +220,7 @@ export default function PriceChart({ stock, provider }) {
     ...manualLevels.map(level => Number(level.price)),
     ...drawings.flatMap(item => [Number(item.startPrice), Number(item.endPrice)]),
     ...reviewAnnotations.map(annotation => Number(annotation.price)),
+    ...(stock.price_source === 'UPSTOX_V3_LIVE' ? [Number(stock.price)] : []),
   ].filter(Number.isFinite);
   const ema20 = emaSeries(candles, 20);
   const ema50 = emaSeries(candles, 50);
@@ -236,7 +237,9 @@ export default function PriceChart({ stock, provider }) {
   const y = value => top + (max - value) / (max - min) * (h - top - bottom);
   const x = index => left + index * ((w - left - right) / candles.length) + 3;
   const candleW = Math.max(4, (w - left - right) / candles.length * 0.48);
-  const last = candles[candles.length - 1].close;
+  const last = stock.price_source === 'UPSTOX_V3_LIVE' && Number.isFinite(Number(stock.price))
+    ? Number(stock.price)
+    : candles[candles.length - 1].close;
   const priceLineY = y(last);
   const labels = Array.from({ length: 5 }, (_, index) => max - (max - min) * index / 4);
 
@@ -405,6 +408,6 @@ export default function PriceChart({ stock, provider }) {
         <circle cx={x(crosshair.index) + candleW / 2} cy={y(crosshairCandle.close)} r="3" fill="#d5deeb" stroke="#172033" strokeWidth="1"/>
       </>}
     </svg>
-    <div className="chart-foot"><span>{chartSource.toUpperCase()} OHLC DATA · {range} view · {structure?.summary?.trend || 'structure pending'}</span><span>Last close <b>₹{Number(last).toLocaleString('en-IN', { maximumFractionDigits: 2 })}</b></span></div>
+    <div className="chart-foot"><span>{chartSource.toUpperCase()} OHLC DATA · {range} view · {structure?.summary?.trend || 'structure pending'}</span><span>{stock.price_source === 'UPSTOX_V3_LIVE' ? 'Live LTP' : 'Last close'} <b>₹{Number(last).toLocaleString('en-IN', { maximumFractionDigits: 2 })}</b></span></div>
   </div>;
 }
