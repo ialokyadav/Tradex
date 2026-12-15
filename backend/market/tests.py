@@ -574,6 +574,7 @@ class MarketStreamingProtocolTests(SimpleTestCase):
         self.assertEqual(first, second)
         self.assertRegex(first, r'^tradex_market_tick_[a-f0-9]{32}
 
+
     def test_upstox_websocket_headers_include_bearer_and_accept(self):
         headers = upstox_websocket_headers('read-only-test-token')
         self.assertIn('Authorization: Bearer read-only-test-token', headers)
