@@ -286,7 +286,11 @@ class YahooFinanceProviderTests(SimpleTestCase):
 
         candles = provider.candles('SBIN', '15min', 10, before='2026-12-14T10:00:00+05:30')
 
-        self.assertEqual([item['time'] for item in candles], ['2026-12-14T09:15:00+05:30'])
+        self.assertEqual([item['time'] for item in candles], [
+            '2026-12-14T09:15:00+05:30',
+            '2026-12-14T09:30:00+05:30',
+            '2026-12-14T09:45:00+05:30',
+        ])
         self.assertEqual(captured['start'], '2026-11-27')
         self.assertEqual(captured['end'], '2026-12-15')
         self.assertNotIn('period', captured)
