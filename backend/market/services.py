@@ -1,5 +1,6 @@
 import gzip
 import json
+import math
 import os
 import threading
 import time
@@ -16,18 +17,6 @@ from .data import INDEX_UNIVERSE, STOCK_UNIVERSE
 
 class MarketDataError(RuntimeError):
     pass
-
-
-def _parse_candle_cursor(value):
-    if value in (None, ''):
-        return None
-    try:
-        parsed = datetime.fromisoformat(str(value).strip().replace('Z', '+00:00'))
-    except (TypeError, ValueError) as exc:
-        raise MarketDataError('Candle pagination cursor must be an ISO-8601 timestamp.') from exc
-    if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=ZoneInfo('Asia/Kolkata'))
-    return parsed.astimezone(timezone.utc)
 
 
 class UpstoxMarketDataProvider:
@@ -574,30 +563,150 @@ class UpstoxMarketDataProvider:
             {'instrument_key': ','.join(keys)},
         )
 
-    def candles(self, symbol, interval='15min', outputsize=60, before=None):
+    def exchange_wide_breadth(self):
+        """Aggregate a bounded full-NSE cash-equity quote snapshot using Upstox V3."""
+        from django.core.cache import cache
+
+        self._require_token()
+        cache_key = 'tradex_upstox_exchange_wide_breadth_v1'
+        cached = cache.get(cache_key)
+        if cached is not None:
+            return cached
+
+        instruments = self._instruments()
+        universe = sorted(
+            (symbol, key)
+            for symbol, key in instruments.items()
+            if str(key).startswith('NSE_EQ|')
+        )
+        if not universe:
+            raise MarketDataError('The Upstox instrument master returned no NSE cash-equity instruments.')
+        master_universe_size = len(universe)
+        if master_universe_size > 10000:
+            universe = universe[:10000]
+
+        advancers = decliners = unchanged = 0
+        advancing_volume = declining_volume = unchanged_volume = 0.0
+        volume_instruments = 0
+        at_day_high = at_day_low = 0
+        received = 0
+        missing = master_universe_size - len(universe)
+        quote_timestamp = None
+
+        for offset in range(0, len(universe), 500):
+            batch = universe[offset:offset + 500]
+            quote_payload = self.full_market_quotes([key for _, key in batch])
+            for symbol, key in batch:
+                quote = self._quote_for(quote_payload, key)
+                if not isinstance(quote, dict):
+                    missing += 1
+                    continue
+                try:
+                    last_price = float(quote.get('last_price'))
+                    ohlc = quote.get('ohlc') or {}
+                    previous_close = float(ohlc.get('close'))
+                    if not all(math.isfinite(value) for value in (last_price, previous_close)) or last_price <= 0 or previous_close <= 0:
+                        raise ValueError
+                except (TypeError, ValueError, OverflowError):
+                    missing += 1
+                    continue
+
+                received += 1
+                change_percent = (last_price - previous_close) / previous_close * 100
+                try:
+                    volume = float(quote.get('volume') or quote.get('volume_traded') or 0)
+                    if not math.isfinite(volume) or volume < 0:
+                        volume = 0.0
+                except (TypeError, ValueError, OverflowError):
+                    volume = 0.0
+                if volume > 0:
+                    volume_instruments += 1
+
+                if change_percent > 0.01:
+                    advancers += 1
+                    advancing_volume += volume
+                elif change_percent < -0.01:
+                    decliners += 1
+                    declining_volume += volume
+                else:
+                    unchanged += 1
+                    unchanged_volume += volume
+
+                try:
+                    day_high = float(ohlc.get('high') or 0)
+                    if day_high > 0 and last_price >= day_high - max(0.01, day_high * 1e-6):
+                        at_day_high += 1
+                except (TypeError, ValueError, OverflowError):
+                    pass
+                try:
+                    day_low = float(ohlc.get('low') or 0)
+                    if day_low > 0 and last_price <= day_low + max(0.01, day_low * 1e-6):
+                        at_day_low += 1
+                except (TypeError, ValueError, OverflowError):
+                    pass
+                quote_timestamp = quote.get('timestamp') or quote.get('last_trade_time') or quote_timestamp
+
+        if received == 0:
+            raise MarketDataError('Upstox returned no valid NSE cash-equity quotes for exchange-wide breadth.')
+        total_volume = advancing_volume + declining_volume + unchanged_volume
+        payload = {
+            'status': 'AVAILABLE' if missing == 0 else 'PARTIAL',
+            'source': self.name,
+            'scope': 'FULL_NSE_CASH_EQUITY',
+            'universe_size': master_universe_size,
+            'requested_instruments': len(universe),
+            'received_instruments': received,
+            'missing_instruments': missing,
+            'coverage_percent': round(received / master_universe_size * 100, 2),
+            'advancers': advancers,
+            'decliners': decliners,
+            'unchanged': unchanged,
+            'net_advances': advancers - decliners,
+            'advance_decline_ratio': round(advancers / decliners, 3) if decliners else None,
+            'advance_share_percent': round(advancers / received * 100, 2),
+            'at_day_high': at_day_high,
+            'at_day_low': at_day_low,
+            'volume_instruments': volume_instruments,
+            'advancing_volume': round(advancing_volume, 2),
+            'declining_volume': round(declining_volume, 2),
+            'unchanged_volume': round(unchanged_volume, 2),
+            'total_traded_volume': round(total_volume, 2),
+            'up_down_volume_ratio': round(advancing_volume / declining_volume, 3) if declining_volume else None,
+            'quote_timestamp': quote_timestamp,
+            'updated_at': datetime.now(ZoneInfo('Asia/Kolkata')).isoformat(),
+            'new_52_week_highs': None,
+            'new_52_week_lows': None,
+            'scope_note': (
+                'Full NSE cash-equity instrument-master snapshot. Day-high/day-low counts mean the latest quote is at the current session high/low; '
+                'they are not 52-week breakouts. 52-week levels are not included in this V3 quote snapshot.'
+            ),
+        }
+        cache.set(cache_key, payload, timeout=60)
+        return payload
+
+    def candles(self, symbol, interval='15min', outputsize=60):
         self._require_token()
         instruments = self._instruments()
         instrument_key = instruments.get(symbol.upper())
         if not instrument_key:
             raise MarketDataError(f'No Upstox instrument key found for {symbol.upper()}.')
         interval_parts = {
-            '1min': ('minutes', 1, 30, 1),
-            '5min': ('minutes', 5, 30, 6),
-            '15min': ('minutes', 15, 30, 18),
-            '30min': ('minutes', 30, 90, 30),
-            '1h': ('hours', 1, 90, 60),
-            '4h': ('hours', 4, 90, 90),
-            '1day': ('days', 1, 365, 365),
+            '1min': ('minutes', 1, 30),
+            '5min': ('minutes', 5, 30),
+            '15min': ('minutes', 15, 30),
+            '30min': ('minutes', 30, 90),
+            '1h': ('hours', 1, 90),
+            '4h': ('hours', 4, 90),
+            '1day': ('days', 1, 365),
         }
-        unit, value, max_lookback_days, page_window_days = interval_parts.get(interval, ('minutes', 15, 30, 18))
-        cursor = _parse_candle_cursor(before)
-        market_today = datetime.now(ZoneInfo('Asia/Kolkata')).date()
-        to_date = cursor.astimezone(ZoneInfo('Asia/Kolkata')).date() if cursor else market_today
-        from_date = to_date - timedelta(days=min(max_lookback_days, page_window_days))
+        unit, value, lookback_days = interval_parts.get(interval, ('minutes', 15, 30))
         encoded_key = requests.utils.quote(instrument_key, safe='')
-        url = f'{self.base_url}/v3/historical-candle/{encoded_key}/{unit}/{value}/{to_date}/{from_date}'
+        today = datetime.now(ZoneInfo('Asia/Kolkata')).date()
+        from_date = today - timedelta(days=lookback_days)
+        url = f'{self.base_url}/v3/historical-candle/{encoded_key}/{unit}/{value}/{today}/{from_date}'
         payload = self._request(url)
-        candles = [
+        candles = payload.get('candles', [])
+        result = [
             {
                 'time': row[0],
                 'open': float(row[1]),
@@ -606,11 +715,9 @@ class UpstoxMarketDataProvider:
                 'close': float(row[4]),
                 'volume': int(row[5] or 0),
             }
-            for row in reversed(payload.get('candles', []))
+            for row in reversed(candles)
         ]
-        if cursor:
-            candles = [item for item in candles if _parse_candle_cursor(item['time']) < cursor]
-        return candles[-min(max(int(outputsize), 10), 500):]
+        return result[-min(max(int(outputsize), 10), 500):]
 
 
 class YahooFinanceProvider:
@@ -652,7 +759,7 @@ class YahooFinanceProvider:
             raise MarketDataError('Yahoo Finance provider requires yfinance. Install backend requirements.') from exc
         return yf
 
-    def _history(self, ticker_symbol, period='5d', interval='1d', start=None, end=None):
+    def _history(self, ticker_symbol, period='5d', interval='1d'):
         with self._circuit_lock:
             now = time.monotonic()
             remaining = self._circuit_open_until - now
@@ -672,12 +779,13 @@ class YahooFinanceProvider:
         for attempt in range(self.retry_attempts):
             try:
                 ticker = self._yf().Ticker(ticker_symbol)
-                history_args = {'interval': interval, 'auto_adjust': False, 'actions': False, 'timeout': self.timeout}
-                if start is not None and end is not None:
-                    history_args.update({'start': start, 'end': end})
-                else:
-                    history_args['period'] = period
-                frame = ticker.history(**history_args)
+                frame = ticker.history(
+                    period=period,
+                    interval=interval,
+                    auto_adjust=False,
+                    actions=False,
+                    timeout=self.timeout,
+                )
                 if frame is None or frame.empty:
                     raise MarketDataError(f'Yahoo Finance returned no data for {ticker_symbol}.')
                 with self._circuit_lock:
@@ -819,34 +927,29 @@ class YahooFinanceProvider:
         cache.set(cache_key, payload, timeout=30)
         return payload
 
-    def candles(self, symbol, interval='15min', outputsize=60, before=None):
+    def candles(self, symbol, interval='15min', outputsize=60):
         from django.core.cache import cache
 
         interval_map = {
-            '1min': ('1m', '7d', 1),
-            '5min': ('5m', '60d', 6),
-            '15min': ('15m', '60d', 18),
-            '30min': ('30m', '60d', 30),
-            '1h': ('60m', '60d', 60),
-            '4h': ('60m', '60d', 60),
-            '1day': ('1d', '1y', 365),
+            '1min': ('1m', '7d'),
+            '5min': ('5m', '60d'),
+            '15min': ('15m', '60d'),
+            '30min': ('30m', '60d'),
+            '1h': ('60m', '60d'),
+            '4h': ('60m', '60d'),
+            '1day': ('1d', '1y'),
         }
-        yahoo_interval, period, page_window_days = interval_map.get(interval, ('15m', '60d', 18))
-        cursor = _parse_candle_cursor(before)
-        cursor_key = cursor.isoformat() if cursor else 'latest'
-        cache_key = f'tradex_yahoo_candles_{symbol.upper()}_{interval}_{outputsize}_{cursor_key}'
+        yahoo_interval, period = interval_map.get(interval, ('15m', '60d'))
+        cache_key = f'tradex_yahoo_candles_{symbol.upper()}_{interval}_{outputsize}'
         cached = cache.get(cache_key)
         if cached is not None:
             return cached
 
-        history_kwargs = {'interval': yahoo_interval}
-        if cursor:
-            end_date = cursor.astimezone(ZoneInfo('Asia/Kolkata')).date() + timedelta(days=1)
-            start_date = end_date - timedelta(days=page_window_days)
-            history_kwargs.update({'start': start_date.isoformat(), 'end': end_date.isoformat()})
-        else:
-            history_kwargs['period'] = period
-        _, frame = self._history(self._ticker_symbol(symbol), **history_kwargs)
+        _, frame = self._history(
+            self._ticker_symbol(symbol),
+            period=period,
+            interval=yahoo_interval,
+        )
 
         if interval == '4h':
             frame = frame.resample('4h').agg({
@@ -858,10 +961,7 @@ class YahooFinanceProvider:
             }).dropna(subset=['Open', 'High', 'Low', 'Close'])
 
         result = []
-        for timestamp, row in frame.iterrows():
-            candle_time = timestamp.to_pydatetime() if hasattr(timestamp, 'to_pydatetime') else timestamp
-            if cursor and _parse_candle_cursor(candle_time.isoformat()) >= cursor:
-                continue
+        for timestamp, row in frame.tail(min(max(int(outputsize), 10), 500)).iterrows():
             result.append({
                 'time': timestamp.isoformat(),
                 'open': float(row['Open']),
@@ -870,8 +970,7 @@ class YahooFinanceProvider:
                 'close': float(row['Close']),
                 'volume': int(float(row.get('Volume') or 0)),
             })
-        result = result[-min(max(int(outputsize), 10), 500):]
-        if not result and not cursor:
+        if not result:
             raise MarketDataError(f'Yahoo Finance returned no candles for {symbol.upper()}.')
         cache.set(cache_key, result, timeout=60)
         return result
