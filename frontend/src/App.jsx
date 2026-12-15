@@ -59,7 +59,8 @@ function MarketStreamPanel({ provider, user }) {
 }
 
 function MultiChartWorkspace({ stocks, provider }) {
-  const [layout, setLayout] = useState(() => localStorage.getItem('tradex_multi_chart_layout') === '4' ? 4 : 2);
+  const [linkedRange, setLinkedRange] = useState('15m');
+  const [layout, setLayout = useState(() => localStorage.getItem('tradex_multi_chart_layout') === '4' ? 4 : 2);
   const [symbols, setSymbols] = useState(() => {
     try { return JSON.parse(localStorage.getItem('tradex_multi_chart_symbols') || '[]'); }
     catch { return []; }
@@ -86,8 +87,9 @@ function MultiChartWorkspace({ stocks, provider }) {
   const visibleSymbols = symbols.slice(0, layout);
   return <section className="workspace-section multi-chart-workspace">
     <div className="section-row">
-      <div className="section-caption"><span className="section-number">01</span><div><h2>Multi-chart workspace</h2><p>Compare provider-backed instruments side by side. Each chart retains its own timeframe, indicators and drawings.</p></div></div>
+      <div className="section-caption"><span className="section-number">01</span><div><h2>Multi-chart workspace</h2><p>Compare provider-backed instruments side by side. Timeframe changes are synchronized; drawings and indicators remain symbol-specific.</p></div></div>
       <div className="filter-pills">
+        {['5m', '15m', '1H', '4H', '1D'].map(value => <button key={value} className={linkedRange === value ? 'active' : ''} onClick={() => setLinkedRange(value)}>{value}</button>)}
         <button className={layout === 2 ? 'active' : ''} onClick={() => setLayout(2)}>2 charts</button>
         <button className={layout === 4 ? 'active' : ''} onClick={() => setLayout(4)}>4 charts</button>
       </div>
@@ -105,7 +107,7 @@ function MultiChartWorkspace({ stocks, provider }) {
                 return next;
               })}>{stocks.map(item => <option key={item.symbol} value={item.symbol}>{item.symbol}</option>)}</select>
             </div>
-            <PriceChart stock={stock} provider={provider}/>
+            <PriceChart stock={stock} provider={provider} linkedRange={linkedRange} onLinkedRangeChange={setLinkedRange}/>
           </section>;
         })}
       </div>}
