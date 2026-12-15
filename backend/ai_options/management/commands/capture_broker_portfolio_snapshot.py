@@ -21,6 +21,8 @@ class Command(BaseCommand):
             raise CommandError('No eligible NSE/BSE cash-equity/ETF or equity/index F&O positions were returned; no snapshot was written.')
 
         recorded = record_broker_equity_snapshot(equity, captured_at=snapshot.get('captured_at'), derivatives_result=derivatives)
+        if recorded.get('status') == 'NOT_A_TRADING_DAY':
+            raise CommandError('Weekend dates are skipped; schedule this command on weekdays after the market session.')
         if recorded.get('status') != 'RECORDED':
             raise CommandError(f'Private snapshot persistence failed: {recorded.get("detail", recorded.get("status"))}')
 
