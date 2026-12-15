@@ -792,7 +792,10 @@ def build_cross_asset_volatility_time_stress(
             continue
         for raw_sessions in time_decay_sessions:
             try:
-                sessions = int(raw_sessions)
+                sessions_value = float(raw_sessions)
+                if not isfinite(sessions_value) or not sessions_value.is_integer():
+                    continue
+                sessions = int(sessions_value)
             except (TypeError, ValueError, OverflowError):
                 continue
             if sessions < 0 or sessions > 30:
