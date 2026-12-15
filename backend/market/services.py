@@ -562,6 +562,124 @@ class UpstoxMarketDataProvider:
             {'instrument_key': ','.join(keys)},
         )
 
+    def exchange_wide_breadth(self):
+        """Aggregate a bounded full-NSE cash-equity quote snapshot using Upstox V3."""
+        from django.core.cache import cache
+
+        self._require_token()
+        cache_key = 'tradex_upstox_exchange_wide_breadth_v1'
+        cached = cache.get(cache_key)
+        if cached is not None:
+            return cached
+
+        instruments = self._instruments()
+        universe = sorted(
+            (symbol, key)
+            for symbol, key in instruments.items()
+            if str(key).startswith('NSE_EQ|')
+        )
+        if not universe:
+            raise MarketDataError('The Upstox instrument master returned no NSE cash-equity instruments.')
+        if len(universe) > 10000:
+            universe = universe[:10000]
+
+        advancers = decliners = unchanged = 0
+        advancing_volume = declining_volume = unchanged_volume = 0.0
+        volume_instruments = 0
+        at_day_high = at_day_low = 0
+        received = missing = 0
+        quote_timestamp = None
+
+        for offset in range(0, len(universe), 500):
+            batch = universe[offset:offset + 500]
+            quote_payload = self.full_market_quotes([key for _, key in batch])
+            for symbol, key in batch:
+                quote = self._quote_for(quote_payload, key)
+                if not isinstance(quote, dict):
+                    missing += 1
+                    continue
+                try:
+                    last_price = float(quote.get('last_price'))
+                    ohlc = quote.get('ohlc') or {}
+                    previous_close = float(ohlc.get('close'))
+                    if not all(math.isfinite(value) for value in (last_price, previous_close)) or last_price <= 0 or previous_close <= 0:
+                        raise ValueError
+                except (TypeError, ValueError, OverflowError):
+                    missing += 1
+                    continue
+
+                received += 1
+                change_percent = (last_price - previous_close) / previous_close * 100
+                try:
+                    volume = float(quote.get('volume') or quote.get('volume_traded') or 0)
+                    if not math.isfinite(volume) or volume < 0:
+                        volume = 0.0
+                except (TypeError, ValueError, OverflowError):
+                    volume = 0.0
+                if volume > 0:
+                    volume_instruments += 1
+
+                if change_percent > 0.01:
+                    advancers += 1
+                    advancing_volume += volume
+                elif change_percent < -0.01:
+                    decliners += 1
+                    declining_volume += volume
+                else:
+                    unchanged += 1
+                    unchanged_volume += volume
+
+                try:
+                    day_high = float(ohlc.get('high') or 0)
+                    if day_high > 0 and last_price >= day_high - max(0.01, day_high * 1e-6):
+                        at_day_high += 1
+                except (TypeError, ValueError, OverflowError):
+                    pass
+                try:
+                    day_low = float(ohlc.get('low') or 0)
+                    if day_low > 0 and last_price <= day_low + max(0.01, day_low * 1e-6):
+                        at_day_low += 1
+                except (TypeError, ValueError, OverflowError):
+                    pass
+                quote_timestamp = quote.get('timestamp') or quote.get('last_trade_time') or quote_timestamp
+
+        if received == 0:
+            raise MarketDataError('Upstox returned no valid NSE cash-equity quotes for exchange-wide breadth.')
+        total_volume = advancing_volume + declining_volume + unchanged_volume
+        payload = {
+            'status': 'AVAILABLE' if missing == 0 else 'PARTIAL',
+            'source': self.name,
+            'scope': 'FULL_NSE_CASH_EQUITY',
+            'universe_size': len(universe),
+            'received_instruments': received,
+            'missing_instruments': missing,
+            'coverage_percent': round(received / len(universe) * 100, 2),
+            'advancers': advancers,
+            'decliners': decliners,
+            'unchanged': unchanged,
+            'net_advances': advancers - decliners,
+            'advance_decline_ratio': round(advancers / decliners, 3) if decliners else None,
+            'advance_share_percent': round(advancers / received * 100, 2),
+            'at_day_high': at_day_high,
+            'at_day_low': at_day_low,
+            'volume_instruments': volume_instruments,
+            'advancing_volume': round(advancing_volume, 2),
+            'declining_volume': round(declining_volume, 2),
+            'unchanged_volume': round(unchanged_volume, 2),
+            'total_traded_volume': round(total_volume, 2),
+            'up_down_volume_ratio': round(advancing_volume / declining_volume, 3) if declining_volume else None,
+            'quote_timestamp': quote_timestamp,
+            'updated_at': datetime.now(ZoneInfo('Asia/Kolkata')).isoformat(),
+            'new_52_week_highs': None,
+            'new_52_week_lows': None,
+            'scope_note': (
+                'Full NSE cash-equity instrument-master snapshot. Day-high/day-low counts mean the latest quote is at the current session high/low; '
+                'they are not 52-week breakouts. 52-week levels are not included in this V3 quote snapshot.'
+            ),
+        }
+        cache.set(cache_key, payload, timeout=60)
+        return payload
+
     def candles(self, symbol, interval='15min', outputsize=60):
         self._require_token()
         instruments = self._instruments()
