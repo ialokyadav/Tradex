@@ -28,7 +28,7 @@ Legend:
 - [x] Extended 20-session internals: new highs/lows, latest-bar volume versus prior 20-session average, up-volume share and relative strength versus NIFTY 50.
 - [x] Internals report requested/received/eligible/failed coverage and do not estimate missing symbols.
 - [~] Index board includes NIFTY 50, BANK NIFTY, SENSEX, INDIA VIX and a provider-resolved GIFT/global-index feed where available; complete FINNIFTY/MIDCPNIFTY/global coverage remains dependent on provider instrument support.
-- [ ] Add exchange-wide official breadth, new highs/lows and volume breadth across the full NSE universe.
+- [~] Full-NSE cash-equity quote breadth is implemented for Upstox with 500-key batching, coverage reporting, advancers/decliners, up/down traded volume and current-session day-high/day-low counts. Yahoo remains tracked-universe only; official exchange breadth and genuine 52-week new highs/lows still require a separate historical/reference source.
 - [x] Add official 2026 NSE equity/F&O holiday list, Muhurat special-session marker, and timezone-aware calendar-based session estimate.
 - [x] Apply NSE/CMTR/72260 cash-equity-only 15 January 2026 addendum and report cash-equity versus F&O session estimates independently.
 - [~] Future years are shown unavailable until their official NSE circular is incorporated; automatic holiday updates, F&O expiry calendar and broader event calendar remain pending.
