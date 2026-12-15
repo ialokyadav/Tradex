@@ -2578,20 +2578,22 @@ class BrokerPortfolioAggregateRiskAPITests(TestCase):
             'NSE_EQ:RELIANCE': {'instrument_token': 'NSE_EQ|RELIANCE', 'timestamp': self.quote_time, 'last_price': 1000},
         }
 
-        response = self.client.get('/api/options/portfolio/broker/aggregate-risk/')
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.data['equity']['sector_breakdown'][0]['sector'], 'IT')
-        self.assertEqual(response.data['equity']['summary']['gross_market_value'], 15000)
-        self.assertEqual(response.data['derivatives']['summary']['delta_notional'], 25000)
-        self.assertEqual(response.data['combined']['summary']['combined_gross_delta_adjusted_exposure'], 40000)
-        self.assertEqual(response.data['stress']['status'], 'AVAILABLE')
-        self.assertEqual(response.data['stress']['summary']['cash_equity_positions'], 1)
-        self.assertEqual(response.data['stress']['summary']['derivative_positions'], 1)
-        self.assertEqual(response.data['snapshot_record']['status'], 'RECORDED')
-        self.assertEqual(response.data['historical_holdings_var']['status'], 'INSUFFICIENT_HISTORY')
-        self.assertEqual(response.data['historical_holdings_var']['snapshot_count'], 1)
-        self.assertEqual(response.data['derivatives']['positions'][0]['greeks_source'], 'UPSTOX_V3_OPTION_GREEK')
-        provider.option_greeks.assert_called_once_with(['NSE_FO|OPTION1'])
+        with TemporaryDirectory() as temporary_directory:
+            with override_settings(BASE_DIR=Path(temporary_directory)):
+                response = self.client.get('/api/options/portfolio/broker/aggregate-risk/')
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.data['equity']['sector_breakdown'][0]['sector'], 'IT')
+                self.assertEqual(response.data['equity']['summary']['gross_market_value'], 15000)
+                self.assertEqual(response.data['derivatives']['summary']['delta_notional'], 25000)
+                self.assertEqual(response.data['combined']['summary']['combined_gross_delta_adjusted_exposure'], 40000)
+                self.assertEqual(response.data['stress']['status'], 'AVAILABLE')
+                self.assertEqual(response.data['stress']['summary']['cash_equity_positions'], 1)
+                self.assertEqual(response.data['stress']['summary']['derivative_positions'], 1)
+                self.assertEqual(response.data['snapshot_record']['status'], 'RECORDED')
+                self.assertEqual(response.data['historical_holdings_var']['status'], 'INSUFFICIENT_HISTORY')
+                self.assertEqual(response.data['historical_holdings_var']['snapshot_count'], 1)
+                self.assertEqual(response.data['derivatives']['positions'][0]['greeks_source'], 'UPSTOX_V3_OPTION_GREEK')
+                provider.option_greeks.assert_called_once_with(['NSE_FO|OPTION1'])
 
     @patch('ai_options.views.get_provider')
     def test_stale_option_or_underlying_quote_is_excluded(self, get_provider_mock):
