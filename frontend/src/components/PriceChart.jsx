@@ -53,8 +53,10 @@ function sessionVwapSeries(candles) {
   });
 }
 
-export default function PriceChart({ stock, provider }) {
-  const [range, setRange] = useState('15m');
+export default function PriceChart({ stock, provider, linkedRange, onLinkedRangeChange }) {
+  const [localRange, setLocalRange] = useState('15m');
+  const range = linkedRange || localRange;
+  const setRange = value => { setLocalRange(value); onLinkedRangeChange?.(value); };
   const [showZones, setShowZones] = useState(true);
   const [candles, setCandles] = useState([]);
   const [chartSource, setChartSource] = useState('loading');
