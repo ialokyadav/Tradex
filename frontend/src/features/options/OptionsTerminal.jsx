@@ -1381,7 +1381,7 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
           <p className="options-footnote">{brokerAggregateRisk.stress.method} {brokerAggregateRisk.stress.limitations?.join(' ')}</p>
         </>}
         {brokerAggregateRisk.historical_holdings_var && <><h4>Historical broker holdings VaR · Cash + supported equity/index F&O</h4>
-          <p className="options-footnote">Daily snapshots are stored locally when this broker risk view is opened. Only prior-session signed quantities with matching next-session broker marks are used; derivatives and account NAV are excluded.</p>
+          <p className="options-footnote">Daily snapshots are stored locally when this broker risk view is opened. Prior-session signed quantities are marked using matching next-session broker prices for supported cash holdings and equity/index F&O contracts; cash balance and account NAV are excluded.</p>
           <div className="options-kpis">
             <div><small>95% HISTORICAL VaR</small><b>{brokerAggregateRisk.historical_holdings_var.historical_var?.confidence_levels?.['95']?.status === 'AVAILABLE' ? fmt(brokerAggregateRisk.historical_holdings_var.historical_var.confidence_levels['95'].var_loss_percent) + '%' : 'Need 60 intervals'}</b></div>
             <div><small>95% EXPECTED SHORTFALL</small><b>{brokerAggregateRisk.historical_holdings_var.historical_var?.confidence_levels?.['95']?.status === 'AVAILABLE' ? fmt(brokerAggregateRisk.historical_holdings_var.historical_var.confidence_levels['95'].expected_shortfall_loss_percent) + '%' : 'Insufficient history'}</b></div>
