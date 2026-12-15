@@ -423,3 +423,11 @@ TRADEX_LIVE_SMOKE=1 python manage.py smoke_upstox_live --stream-seconds 15
 The stream probe requires `requirements-streaming.txt` dependencies and a valid market-data entitlement. A closed market may produce no tick; rerun during market hours. If `REDIS_URL` is configured, the command also pings Redis. No token or authorized URI is written to CI, logs or the repository. The command is disabled unless `TRADEX_LIVE_SMOKE=1` is explicitly set in the local environment.
 
 Official provider docs: [V3 feed authorization](https://upstox.com/developer/api-documentation/get-market-data-feed-authorize-v3/) and [V3 market data feed](https://upstox.com/developer/api-documentation/v3/get-market-data-feed/).
+
+### Broker portfolio volatility and time-decay stress
+
+The broker aggregate-risk workspace now includes a separate option-only vega/theta scenario grid for supported NSE/BSE equity and index CE/PE positions with fresh Upstox Greeks. It combines signed provider vega with absolute implied-volatility shocks of -10, -5, 0, +5 and +10 volatility points and signed provider theta over 0, 1, 2, 3 and 5 trading sessions. Scenarios that would push an option's implied volatility below zero exclude that option from that scenario.
+
+This is a local linear sensitivity, not a full option repricing model. It assumes provider vega is applied per one absolute IV percentage point and provider theta per trading session. It does not reprice changes in gamma/delta/vega/theta, volatility skew/term structure, weekends/holidays, financing, margin or liquidation. The separate price-shock panel continues to show underlying delta/gamma sensitivity. No orders are placed.
+
+Upstox's Option Greeks endpoint returns IV, vega, theta, gamma and delta for requested contracts; see the [official Option Greeks API documentation](https://upstox.com/developer/api-documentation/option-greek/).
