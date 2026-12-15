@@ -57,6 +57,44 @@ function MarketStreamPanel({ provider, user }) {
   </section>;
 }
 
+function MarketStateSync({ stocks, setStocks, selected, setSelected, provider }) {
+  const { ticks } = useMarketData();
+  useEffect(() => {
+    if (provider !== 'upstox') return;
+    const applyTick = item => {
+      const tick = item?.instrument_key ? ticks[item.instrument_key] : null;
+      if (!tick?.received_at || tick.ltp == null) return item;
+      const age = Date.now() - new Date(tick.received_at).getTime();
+      const price = Number(tick.ltp);
+      if (!Number.isFinite(age) || age < -5000 || age > 30000 || !Number.isFinite(price) || price <= 0) return item;
+      const previousClose = Number(item.previous_close);
+      const change = Number.isFinite(previousClose) && previousClose > 0
+        ? Number(((price - previousClose) / previousClose * 100).toFixed(2))
+        : item.change;
+      if (item.price === price && item.last_price_updated_at === tick.exchange_timestamp) return item;
+      return {
+        ...item,
+        price,
+        change,
+        last_price_updated_at: tick.exchange_timestamp || tick.received_at,
+        price_source: 'UPSTOX_V3_LIVE',
+      };
+    };
+    setStocks(current => {
+      let changed = false;
+      const next = current.map(item => {
+        const updated = applyTick(item);
+        if (updated !== item) changed = true;
+        return updated;
+      });
+      return changed ? next : current;
+    });
+    setSelected(current => current ? applyTick(current) : current);
+  }, [ticks, stocks, selected, provider, setStocks, setSelected]);
+  return null;
+}
+
+
 
 const API = import.meta.env.VITE_API_BASE || '';
 const navItems = [
@@ -560,7 +598,7 @@ function App() {
 
   if (page === 'landing') return <LandingPage onOpenDashboard={() => setPage('overview')} onSignIn={() => { setPage('overview'); setShowLogin(true); }} indices={indices} stocks={stocks} sectors={sectors} provider={provider}/>;
 
-  return <MarketDataProvider provider={provider} user={user}><div className="app-shell">
+  return <MarketDataProvider provider={provider} user={user}><div className="app-shell"><MarketStateSync stocks={stocks} setStocks={setStocks} selected={selected} setSelected={setSelected} provider={provider} />
     <aside className={`sidebar ${sidebarOpen ? 'open' : ''}`}>
       <div className="brand-row"><span className="brand-mark">T</span><span className="brand-name">Trade<span>X</span><small>MARKET INTELLIGENCE</small></span><button className="sidebar-close" onClick={() => setSidebarOpen(false)}><X size={18}/></button></div>
       <div className="workspace-select"><div className="workspace-avatar">A</div><div><b>Alpha workspace</b><small>Personal terminal</small></div><ChevronDown size={15}/></div>
