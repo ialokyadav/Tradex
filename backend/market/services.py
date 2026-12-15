@@ -592,10 +592,16 @@ class UpstoxMarketDataProvider:
         received = 0
         missing = master_universe_size - len(universe)
         quote_timestamp = None
+        failed_batches = 0
 
         for offset in range(0, len(universe), 500):
             batch = universe[offset:offset + 500]
-            quote_payload = self.full_market_quotes([key for _, key in batch])
+            try:
+                quote_payload = self.full_market_quotes([key for _, key in batch])
+            except MarketDataError:
+                failed_batches += 1
+                missing += len(batch)
+                continue
             for symbol, key in batch:
                 quote = self._quote_for(quote_payload, key)
                 if not isinstance(quote, dict):
@@ -604,6 +610,8 @@ class UpstoxMarketDataProvider:
                 try:
                     last_price = float(quote.get('last_price'))
                     ohlc = quote.get('ohlc') or {}
+                    if not isinstance(ohlc, dict):
+                        raise ValueError
                     previous_close = float(ohlc.get('close'))
                     if not all(math.isfinite(value) for value in (last_price, previous_close)) or last_price <= 0 or previous_close <= 0:
                         raise ValueError
@@ -657,6 +665,7 @@ class UpstoxMarketDataProvider:
             'requested_instruments': len(universe),
             'received_instruments': received,
             'missing_instruments': missing,
+            'failed_quote_batches': failed_batches,
             'coverage_percent': round(received / master_universe_size * 100, 2),
             'advancers': advancers,
             'decliners': decliners,
