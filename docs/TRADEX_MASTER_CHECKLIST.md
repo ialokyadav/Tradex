@@ -32,7 +32,7 @@ Legend:
 - [x] Add official 2026 NSE equity/F&O holiday list, Muhurat special-session marker, and timezone-aware calendar-based session estimate.
 - [x] Apply NSE/CMTR/72260 cash-equity-only 15 January 2026 addendum and report cash-equity versus F&O session estimates independently.
 - [~] Future years are shown unavailable until their official NSE circular is incorporated; automatic holiday updates, F&O expiry calendar and broader event calendar remain pending.
-- [~] Watchlist CRUD and symbol-price alert foundation exist; configurable sorting, columns and dedicated watchlist alert workflow remain.
+- [x] Watchlist CRUD, persisted sorting/column preferences and local one-shot above/below price alerts with optional browser notifications are implemented; alerts evaluate only on fresh provider snapshots or fresh per-instrument Upstox ticks.
 - [~] Overview market snapshot has configurable 0/15/30/60/120/300-second refresh policy (Yahoo is rate-limited to at least 60 seconds), preserves last-known provider data on refresh failure, and shows age-based stale warnings; Market Breadth now has its own persisted Off/1m/5m/15m refresh policy, Yahoo minimum 5m, last-success retention and provider-aware stale status; other independently fetched feature workspaces still need their own policies.
 
 ## 3. Charts and technical analysis
