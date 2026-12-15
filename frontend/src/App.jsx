@@ -93,7 +93,7 @@ function MultiChartWorkspace({ stocks, provider }) {
       </div>
     </div>
     {!stocks.length ? <div className="empty-state">No provider-backed instruments are available for charting.</div> :
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 16 }}>
+      <div className="multi-chart-grid">
         {Array.from({ length: layout }, (_, index) => {
           const symbol = visibleSymbols[index] || stocks[index % stocks.length]?.symbol;
           const stock = stocks.find(item => item.symbol === symbol) || stocks[0];
