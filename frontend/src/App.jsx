@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity, ArrowDownRight, ArrowUpRight, BarChart3, Bell, BookOpen, Bookmark,
   ChevronDown, CircleHelp, Clock3, Crosshair, LayoutDashboard, LogIn, Menu, Search,
@@ -500,6 +500,32 @@ function App() {
   const [sectors, setSectors] = useState([]);
   const [selected, setSelected] = useState(null);
   const [watchlist, setWatchlist] = useState(() => JSON.parse(localStorage.getItem('tradex_watchlist') || '[]'));
+  const [watchlistSort, setWatchlistSort] = useState(() => {
+    const saved = localStorage.getItem('tradex_watchlist_sort');
+    return ['symbol', 'price', 'change', 'strength', 'sector', 'side'].includes(saved) ? saved : 'symbol';
+  });
+  const [watchlistSortDirection, setWatchlistSortDirection] = useState(() => localStorage.getItem('tradex_watchlist_sort_direction') === 'desc' ? 'desc' : 'asc');
+  const [watchlistColumns, setWatchlistColumns] = useState(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem('tradex_watchlist_columns') || 'null');
+      const allowed = ['price', 'change', 'side', 'strength', 'sector'];
+      return Array.isArray(saved) ? allowed.filter(column => saved.includes(column)) : allowed;
+    } catch { return ['price', 'change', 'side', 'strength', 'sector']; }
+  });
+  const [watchlistAlerts, setWatchlistAlerts] = useState(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem('tradex_watchlist_alerts') || '[]');
+      return Array.isArray(saved) ? saved : [];
+    } catch { return []; }
+  });
+  const [alertDraftSymbol, setAlertDraftSymbol] = useState(() => {
+    try { return JSON.parse(localStorage.getItem('tradex_watchlist') || '[]')[0] || ''; }
+    catch { return ''; }
+  });
+  const [alertDraftDirection, setAlertDraftDirection] = useState('above');
+  const [alertDraftPrice, setAlertDraftPrice] = useState('');
+  const [alertDraftError, setAlertDraftError] = useState('');
+  const notifiedWatchlistAlertsRef = useRef(new Set());
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState('all');
   const [marketSource, setMarketSource] = useState('loading');
@@ -561,6 +587,42 @@ function App() {
   }, [provider]);
 
   useEffect(() => { localStorage.setItem('tradex_watchlist', JSON.stringify(watchlist)); }, [watchlist]);
+  useEffect(() => { localStorage.setItem('tradex_watchlist_sort', watchlistSort); }, [watchlistSort]);
+  useEffect(() => { localStorage.setItem('tradex_watchlist_sort_direction', watchlistSortDirection); }, [watchlistSortDirection]);
+  useEffect(() => { localStorage.setItem('tradex_watchlist_columns', JSON.stringify(watchlistColumns)); }, [watchlistColumns]);
+  useEffect(() => { localStorage.setItem('tradex_watchlist_alerts', JSON.stringify(watchlistAlerts)); }, [watchlistAlerts]);
+  useEffect(() => {
+    if (!alertDraftSymbol && watchlist.length) setAlertDraftSymbol(watchlist[0]);
+  }, [watchlist, alertDraftSymbol]);
+
+  useEffect(() => {
+    const currentPrices = new Map(stocks.map(stock => [stock.symbol, Number(stock.price)]));
+    const triggered = watchlistAlerts.filter(alert => {
+      if (alert.triggeredAt || !alert.enabled) return false;
+      const price = currentPrices.get(alert.symbol);
+      if (!Number.isFinite(price) || !Number.isFinite(Number(alert.targetPrice))) return false;
+      return alert.direction === 'above' ? price >= Number(alert.targetPrice) : price <= Number(alert.targetPrice);
+    });
+    if (!triggered.length) return;
+    const triggeredAt = new Date().toISOString();
+    setWatchlistAlerts(current => current.map(alert => {
+      const match = triggered.find(item => item.id === alert.id);
+      if (!match) return alert;
+      const price = currentPrices.get(alert.symbol);
+      return { ...alert, triggeredAt, triggeredPrice: price, enabled: false };
+    }));
+    triggered.forEach(alert => {
+      if (notifiedWatchlistAlertsRef.current.has(alert.id)) return;
+      notifiedWatchlistAlertsRef.current.add(alert.id);
+      try {
+        if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+          new Notification('TradeX price alert', {
+            body: `${alert.symbol} crossed your ${alert.direction} target of ₹${Number(alert.targetPrice).toFixed(2)}.`,
+          });
+        }
+      } catch { /* Browser notifications are optional; the alert remains recorded in the workspace. */ }
+    });
+  }, [stocks, watchlistAlerts]);
   useEffect(() => { localStorage.setItem('tradex_journal', JSON.stringify(journal)); }, [journal]);
 
   // When signed in, hydrate personal data from the Django API; keep the local copy as an offline fallback.
@@ -575,7 +637,16 @@ function App() {
   const bullish = useMemo(() => stocks.filter(s => s.side === 'bullish').sort((a, b) => b.strength - a.strength), [stocks]);
   const bearish = useMemo(() => stocks.filter(s => s.side === 'bearish').sort((a, b) => b.strength - a.strength), [stocks]);
   const filteredStocks = useMemo(() => stocks.filter(s => (filter === 'all' || s.side === filter) && `${s.symbol} ${s.name} ${s.sector}`.toLowerCase().includes(query.toLowerCase())), [stocks, filter, query]);
-  const watchStocks = stocks.filter(s => watchlist.includes(s.symbol));
+  const watchStocks = useMemo(() => {
+    const rows = stocks.filter(stock => watchlist.includes(stock.symbol));
+    const direction = watchlistSortDirection === 'desc' ? -1 : 1;
+    return rows.sort((a, b) => {
+      const left = a[watchlistSort];
+      const right = b[watchlistSort];
+      if (typeof left === 'number' && typeof right === 'number') return (left - right) * direction;
+      return String(left ?? '').localeCompare(String(right ?? ''), undefined, { numeric: true, sensitivity: 'base' }) * direction;
+    });
+  }, [stocks, watchlist, watchlistSort, watchlistSortDirection]);
   const positiveCount = stocks.filter(s => s.change > 0).length;
 
   function addWatch(symbol) {
