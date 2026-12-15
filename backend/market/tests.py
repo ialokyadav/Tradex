@@ -552,7 +552,7 @@ from django.test import TransactionTestCase, override_settings
 from rest_framework.authtoken.models import Token
 
 from config.asgi import application
-from .streaming import market_tick_group_name, subscription_message, upstox_websocket_headers
+from .streaming import authorize_upstox_market_feed, market_tick_group_name, subscription_message, upstox_websocket_headers
 
 
 class MarketStreamingProtocolTests(SimpleTestCase):
@@ -583,6 +583,35 @@ class MarketStreamingProtocolTests(SimpleTestCase):
     def test_websocket_headers_reject_empty_credentials(self):
         with self.assertRaises(ValueError):
             upstox_websocket_headers('')
+
+    @patch('market.streaming.requests.get')
+    def test_v3_feed_authorization_returns_trusted_one_time_socket_uri(self, get_mock):
+        response = get_mock.return_value
+        response.json.return_value = {
+            'status': 'success',
+            'data': {'authorized_redirect_uri': 'wss://feed.upstox.com/market-data-feeder/v3/feeds?code=one-time'},
+        }
+
+        result = authorize_upstox_market_feed('local-test-token', timeout=4)
+
+        self.assertEqual(result, 'wss://feed.upstox.com/market-data-feeder/v3/feeds?code=one-time')
+        get_mock.assert_called_once_with(
+            'https://api.upstox.com/v3/feed/market-data-feed/authorize',
+            headers={'Authorization': 'Bearer local-test-token', 'Accept': 'application/json'},
+            timeout=4,
+        )
+
+    @patch('market.streaming.requests.get')
+    def test_v3_feed_authorization_rejects_untrusted_socket_hosts(self, get_mock):
+        get_mock.return_value.json.return_value = {
+            'data': {'authorized_redirect_uri': 'wss://attacker.example/steal?code=secret'},
+        }
+        with self.assertRaisesMessage(RuntimeError, 'trusted secure WebSocket URI'):
+            authorize_upstox_market_feed('local-test-token')
+
+    def test_v3_feed_authorization_rejects_empty_token(self):
+        with self.assertRaises(ValueError):
+            authorize_upstox_market_feed('')
 
 
 @override_settings(TRADEX_STREAM_INSTRUMENT_KEYS=['NSE_INDEX|Nifty 50'])
@@ -1114,3 +1143,14 @@ class ExchangeWideBreadthAPITests(SimpleTestCase):
         self.assertEqual(response.status_code, 501)
         self.assertIn('Upstox', response.data['detail'])
         provider.overview.assert_not_called()
+
+class LiveUpstoxSmokeCommandTests(SimpleTestCase):
+    @patch.dict(os.environ, {'TRADEX_LIVE_SMOKE': '0'})
+    @patch('market.management.commands.smoke_upstox_live.get_provider')
+    def test_live_smoke_command_requires_explicit_opt_in(self, get_provider_mock):
+        from django.core.management import call_command
+        from django.core.management.base import CommandError
+
+        with self.assertRaisesMessage(CommandError, 'Set TRADEX_LIVE_SMOKE=1'):
+            call_command('smoke_upstox_live')
+        get_provider_mock.assert_not_called()

@@ -403,3 +403,23 @@ python manage.py restore_local_data /absolute/path/to/tradex-local-backup-YYYYMM
 ```
 
 Restore validates archive paths and file types, checks SQLite integrity, and creates a pre-restore safety archive if a current database exists. Existing private/media directories are retained as `.pre-restore` siblings as an additional local recovery copy. Recreate `.env` secrets separately, then run `python manage.py migrate` and start the backend. Keep backups on a private, encrypted disk; these files contain personal broker portfolio and evidence data.
+
+### Opt-in Upstox live smoke test
+
+The V3 worker obtains a fresh one-time WebSocket URI from Upstox's V3 feed-authorization endpoint before every reconnect. The URI is never printed or persisted; authorization/socket errors are logged without access tokens or one-time URL query strings.
+
+From `backend/`, run a local REST and feed-authorization check only after configuring your own `UPSTOX_ACCESS_TOKEN`:
+
+```bash
+TRADEX_LIVE_SMOKE=1 python manage.py smoke_upstox_live
+```
+
+This checks the instrument master, NIFTY 50 candles, an Upstox quote, the tracked overview and V3 feed authorization. To also open a WebSocket and require a decoded NIFTY 50 tick, run during an active market session:
+
+```bash
+TRADEX_LIVE_SMOKE=1 python manage.py smoke_upstox_live --stream-seconds 15
+```
+
+The stream probe requires `requirements-streaming.txt` dependencies and a valid market-data entitlement. A closed market may produce no tick; rerun during market hours. If `REDIS_URL` is configured, the command also pings Redis. No token or authorized URI is written to CI, logs or the repository. The command is disabled unless `TRADEX_LIVE_SMOKE=1` is explicitly set in the local environment.
+
+Official provider docs: [V3 feed authorization](https://upstox.com/developer/api-documentation/get-market-data-feed-authorize-v3/) and [V3 market data feed](https://upstox.com/developer/api-documentation/v3/get-market-data-feed/).
