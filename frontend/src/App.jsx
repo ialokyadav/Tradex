@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Activity, ArrowDownRight, ArrowUpRight, BarChart3, Bell, BookOpen, Bookmark,
   ChevronDown, CircleHelp, Clock3, Crosshair, LayoutDashboard, LogIn, Menu, Search,
@@ -12,6 +12,7 @@ import OptionsTerminal from './features/options/OptionsTerminal';
 import MarketBreadth from './features/market/MarketBreadth';
 import { MarketDataProvider, useMarketData } from './features/market/MarketDataContext';
 import { applyLiveTickToSnapshot } from './features/market/marketDataUtils.js';
+import { DASHBOARD_REFRESH_OPTIONS, getDashboardSnapshotFreshness, normalizeDashboardRefreshInterval } from './features/market/dashboardRefreshPolicy.js';
 
 
 function MarketStreamPanel({ provider, user }) {
@@ -504,6 +505,9 @@ function App() {
   const [marketSource, setMarketSource] = useState('loading');
   const [marketError, setMarketError] = useState('');
   const [updatedAt, setUpdatedAt] = useState(new Date());
+  const [refreshInterval, setRefreshInterval] = useState(() => normalizeDashboardRefreshInterval(localStorage.getItem('tradex_dashboard_refresh_seconds'), provider));
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const [freshnessNow, setFreshnessNow] = useState(Date.now());
   const [showLogin, setShowLogin] = useState(false);
   const [user, setUser] = useState(localStorage.getItem('tradex_user') || '');
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -541,6 +545,7 @@ function App() {
         setSectors(data.sectors || []);
         setMarketSource(data.source || provider);
         setUpdatedAt(new Date(data.updated_at || Date.now()));
+        setFreshnessNow(Date.now());
       })
       .catch(error => {
         if (!alive) return;
@@ -583,8 +588,9 @@ function App() {
     setNotice(watchlist.includes(symbol) ? `${symbol} removed from watchlist` : `${symbol} added to watchlist`);
     setTimeout(() => setNotice(''), 2200);
   }
-  async function refreshMarket() {
-    setMarketSource('loading');
+  const refreshMarket = useCallback(async ({ silent = false } = {}) => {
+    if (!stocks.length) setMarketSource('loading');
+    setIsRefreshing(true);
     try {
       const response = await fetch(`${API}/api/market/overview/?provider=${encodeURIComponent(provider)}`);
       const data = await response.json();
@@ -598,19 +604,44 @@ function App() {
       setSectors(data.sectors || []);
       setMarketSource(data.source || provider);
       setUpdatedAt(new Date(data.updated_at || Date.now()));
+      setFreshnessNow(Date.now());
       setMarketError('');
-      setNotice(`${provider === 'upstox' ? 'Upstox' : 'Yahoo Finance'} data refreshed`);
+      if (!silent) setNotice(`${provider === 'upstox' ? 'Upstox' : 'Yahoo Finance'} data refreshed`);
     } catch (error) {
-      setStocks([]);
-      setIndices([]);
-      setSectors([]);
-      setSelected(null);
-      setMarketSource('unavailable');
       setMarketError(error.message || `${provider} market data is unavailable.`);
-      setNotice('Provider unavailable · no sample data shown');
+      setMarketSource(current => stocks.length ? 'stale' : 'unavailable');
+      if (!silent) setNotice('Refresh failed · showing last provider snapshot');
+    } finally {
+      setIsRefreshing(false);
+      if (!silent) setTimeout(() => setNotice(''), 2200);
     }
-    setTimeout(() => setNotice(''), 2200);
-  }
+  }, [provider, stocks.length]);
+
+  useEffect(() => {
+    localStorage.setItem('tradex_dashboard_refresh_seconds', String(refreshInterval));
+  }, [refreshInterval]);
+
+  useEffect(() => {
+    setRefreshInterval(current => normalizeDashboardRefreshInterval(current, provider));
+  }, [provider, refreshInterval]);
+
+  useEffect(() => {
+    if (page !== 'overview' || refreshInterval === 0) return undefined;
+    const interval = normalizeDashboardRefreshInterval(refreshInterval, provider);
+    const timer = window.setInterval(() => refreshMarket({ silent: true }), interval * 1000);
+    return () => window.clearInterval(timer);
+  }, [page, provider, refreshInterval, refreshMarket]);
+
+  useEffect(() => {
+    if (!stocks.length) return undefined;
+    const timer = window.setInterval(() => setFreshnessNow(Date.now()), 10000);
+    return () => window.clearInterval(timer);
+  }, [stocks.length]);
+
+  const snapshotFreshness = getDashboardSnapshotFreshness(updatedAt, freshnessNow, provider, stocks.length > 0);
+  const snapshotAgeSeconds = snapshotFreshness.ageSeconds ?? 0;
+  const snapshotIsStale = snapshotFreshness.isStale;
+
   async function submitJournal(e) {
     e.preventDefault();
     if (!journalForm.entry || !journalForm.exit) return;
@@ -655,9 +686,9 @@ function App() {
     <main className="main-content">
       <header className="topbar"><div className="top-left"><button className="mobile-menu" onClick={() => setSidebarOpen(true)}><Menu size={19}/></button><div className="breadcrumbs"><span>TradeX</span><i>/</i><b>{activeTitle}</b></div></div><div className="top-actions"><label className="provider-switch" title="Select market-data provider"><span>DATA SOURCE</span><select value={provider} onChange={event => setProvider(event.target.value)}><option value="upstox">Upstox</option><option value="yahoo">Yahoo Finance</option></select></label><div className={`market-live ${marketSource === 'unavailable' ? 'market-error' : ''}`}><span className="live-dot"/>{marketSource === 'loading' ? 'CONNECTING' : marketSource === 'unavailable' ? 'DATA ERROR' : marketSource === 'yahoo' ? 'YAHOO FINANCE DATA' : marketSource === 'upstox' ? 'UPSTOX DATA' : 'NO DATA'}</div><button className="top-icon" title="Notifications"><Bell size={17}/><i/></button><button className="profile-button" onClick={() => user ? logout() : setShowLogin(true)}><span className="profile-avatar">{user ? user.slice(0, 1).toUpperCase() : 'G'}</span><span>{user || 'Guest'}</span><ChevronDown size={14}/></button></div></header>
       <div className="content-wrap">
-        <div className="page-heading"><div><div className="eyebrow"><span className="eyebrow-line"/> MARKET OVERVIEW <span className="eyebrow-date">{new Date().toLocaleDateString('en-IN', { weekday: 'short', day: '2-digit', month: 'short', year: 'numeric' })}</span></div><h1>{page === 'overview' ? 'Good morning, trader.' : activeTitle}<span className="heading-period">{page === 'overview' ? ' Your edge starts with context.' : ''}</span></h1><p>{page === 'overview' ? 'A clear view of market structure, momentum and liquidity.' : page === 'orderblocks' ? 'Review demand and supply zones across actively tracked names.' : page === 'smc' ? 'Run a dedicated SMC scan, inspect validated zones and test historical retests.' : page === 'marketbreadth' ? 'Check tracked-stock breadth, sector leadership and data-source health.' : page === 'marketcalendar' ? 'Plan around published NSE holidays and exchange session timings.' : page === 'liquidity' ? 'Find the strongest momentum and liquidity conditions at a glance.' : page === 'xray' ? 'See which sectors are leading, lagging and driving the tape.' : page === 'watchlist' ? 'Your shortlist, all in one focused workspace.' : 'Record your decisions, review outcomes and improve your process.'}</p></div><div className="heading-actions"><div className="updated-label"><Clock3 size={13}/> Updated {updatedAt.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}</div><button className="refresh-btn" onClick={refreshMarket}><Activity size={15}/> Refresh</button></div></div>
+        <div className="page-heading"><div><div className="eyebrow"><span className="eyebrow-line"/> MARKET OVERVIEW <span className="eyebrow-date">{new Date().toLocaleDateString('en-IN', { weekday: 'short', day: '2-digit', month: 'short', year: 'numeric' })}</span></div><h1>{page === 'overview' ? 'Good morning, trader.' : activeTitle}<span className="heading-period">{page === 'overview' ? ' Your edge starts with context.' : ''}</span></h1><p>{page === 'overview' ? 'A clear view of market structure, momentum and liquidity.' : page === 'orderblocks' ? 'Review demand and supply zones across actively tracked names.' : page === 'smc' ? 'Run a dedicated SMC scan, inspect validated zones and test historical retests.' : page === 'marketbreadth' ? 'Check tracked-stock breadth, sector leadership and data-source health.' : page === 'marketcalendar' ? 'Plan around published NSE holidays and exchange session timings.' : page === 'liquidity' ? 'Find the strongest momentum and liquidity conditions at a glance.' : page === 'xray' ? 'See which sectors are leading, lagging and driving the tape.' : page === 'watchlist' ? 'Your shortlist, all in one focused workspace.' : 'Record your decisions, review outcomes and improve your process.'}</p></div><div className="heading-actions"><div className={'updated-label ' + (snapshotIsStale ? 'stale' : '')}><Clock3 size={13}/> {snapshotIsStale ? 'STALE · ' : 'Updated '}{updatedAt.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}{stocks.length ? ' · ' + snapshotAgeSeconds + 's ago' : ''}</div>{page === 'overview' && <label className="refresh-policy">AUTO REFRESH<select className="select-dark" value={refreshInterval} onChange={event => setRefreshInterval(Number(event.target.value))}>{DASHBOARD_REFRESH_OPTIONS.map(value => <option key={value} value={value} disabled={provider === 'yahoo' && value > 0 && value < 60}>{value === 0 ? 'Off' : value < 60 ? value + ' sec' : value / 60 + ' min'}</option>)}</select></label>}<button className="refresh-btn" onClick={() => refreshMarket()} disabled={isRefreshing}><Activity size={15}/> {isRefreshing ? 'Refreshing…' : 'Refresh'}</button></div></div>
 
-        {page !== 'journal' && page !== 'institutional' && page !== 'marketcalendar' && <div className={`data-notice ${marketSource === 'unavailable' ? 'sample' : 'connected'}`}><span>{marketSource === 'loading' ? 'CONNECTING' : marketSource === 'unavailable' ? 'PROVIDER UNAVAILABLE' : provider === 'yahoo' ? 'YAHOO FINANCE DATA' : 'UPSTOX DATA'}</span>{marketSource === 'loading' ? `Connecting to ${provider === 'yahoo' ? 'Yahoo Finance' : 'Upstox'}.` : marketSource === 'unavailable' ? `${marketError} Switch providers above to try the other source. TradeX will not show sample or fabricated market prices.` : provider === 'yahoo' ? 'Quotes and OHLC candles are sourced from Yahoo Finance; intraday data may be delayed, limited or rate-limited. Order-book depth is not available from this provider.' : 'Quotes, OHLC candles and available market depth are sourced from Upstox. Price-action and strength labels are calculated heuristics.'}</div>}
+        {page !== 'journal' && page !== 'institutional' && page !== 'marketcalendar' && <div className={`data-notice ${marketSource === 'unavailable' ? 'sample' : marketSource === 'stale' || snapshotIsStale ? 'stale' : 'connected'}`}><span>{marketSource === 'loading' ? 'CONNECTING' : marketSource === 'unavailable' ? 'PROVIDER UNAVAILABLE' : marketSource === 'stale' || snapshotIsStale ? 'STALE PROVIDER SNAPSHOT' : provider === 'yahoo' ? 'YAHOO FINANCE SNAPSHOT' : 'UPSTOX PROVIDER SNAPSHOT'}</span>{marketSource === 'loading' ? `Connecting to ${provider === 'yahoo' ? 'Yahoo Finance' : 'Upstox'}.` : marketSource === 'unavailable' ? `${marketError} Switch providers above to try the other source. TradeX will not show sample or fabricated market prices.` : marketSource === 'stale' || snapshotIsStale ? `Last successful ${provider} snapshot is ${snapshotAgeSeconds}s old. ${marketError || 'Refresh the provider or wait for the next scheduled update.'} Last-known values are retained and clearly marked stale.` : provider === 'yahoo' ? 'Quotes and OHLC candles are sourced from Yahoo Finance; intraday data may be delayed, limited or rate-limited. Order-book depth is not available from this provider.' : 'Quotes, OHLC candles and available market depth are sourced from Upstox. Price-action and strength labels are calculated heuristics.'}</div>}
         {page !== 'journal' && page !== 'institutional' && page !== 'marketcalendar' && indices.length > 0 && <div className="index-strip">{indices.map(item => <StatCard key={item.symbol} item={item}/>)}</div>}
 
         {page === 'overview' && <MarketStreamPanel provider={provider} user={user}/>}
