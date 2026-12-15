@@ -647,6 +647,7 @@ function App() {
       return String(left ?? '').localeCompare(String(right ?? ''), undefined, { numeric: true, sensitivity: 'base' }) * direction;
     });
   }, [stocks, watchlist, watchlistSort, watchlistSortDirection]);
+  const visibleWatchStocks = useMemo(() => watchStocks.filter(stock => `${stock.symbol} ${stock.name}`.toLowerCase().includes(query.toLowerCase())), [watchStocks, query]);
   const positiveCount = stocks.filter(s => s.change > 0).length;
 
   function addWatch(symbol) {
