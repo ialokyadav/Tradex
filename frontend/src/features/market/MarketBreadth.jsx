@@ -11,12 +11,13 @@ export default function MarketBreadth({ provider = 'upstox' }) {
   const [internals, setInternals] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [breadthScope, setBreadthScope] = useState('tracked');
 
   async function refresh() {
     setLoading(true);
     setError('');
     const requests = [
-      fetch(`${API}/api/market/breadth/?provider=${encodeURIComponent(provider)}`).then(async response => {
+      fetch(`${API}/api/market/breadth/?provider=${encodeURIComponent(provider)}&scope=${encodeURIComponent(breadthScope)}`).then(async response => {
         const data = await response.json();
         if (!response.ok) throw new Error(data.detail || 'Market breadth is unavailable.');
         return data;
@@ -50,7 +51,11 @@ export default function MarketBreadth({ provider = 'upstox' }) {
     setLoading(false);
   }
 
-  useEffect(() => { refresh(); }, [provider]);
+  useEffect(() => {
+    if (provider === 'yahoo' && breadthScope === 'exchange') setBreadthScope('tracked');
+  }, [provider, breadthScope]);
+
+  useEffect(() => { refresh(); }, [provider, breadthScope]);
 
   const tiles = [
     ['ADVANCERS', breadth?.advancers],
@@ -59,12 +64,21 @@ export default function MarketBreadth({ provider = 'upstox' }) {
     ['NET ADVANCES', breadth?.net_advances],
     ['ADVANCE / DECLINE', breadth?.advance_decline_ratio],
     ['ADVANCERS SHARE', breadth?.advance_share_percent == null ? null : `${fmt(breadth.advance_share_percent)}%`],
+    ...(breadthScope === 'exchange' ? [
+      ['UNIVERSE COVERAGE', breadth ? `${breadth.received_instruments}/${breadth.universe_size}` : null],
+      ['QUOTE COVERAGE', breadth?.coverage_percent == null ? null : `${fmt(breadth.coverage_percent)}%`],
+      ['AT DAY HIGH', breadth?.at_day_high],
+      ['AT DAY LOW', breadth?.at_day_low],
+      ['ADVANCING VOLUME', breadth?.advancing_volume],
+      ['DECLINING VOLUME', breadth?.declining_volume],
+      ['UP / DOWN VOLUME', breadth?.up_down_volume_ratio],
+    ] : []),
   ];
 
   return <div className="breadth-workspace">
     <div className="breadth-heading">
-      <div><span>MARKET INTERNALS</span><h2>Market Breadth & Sector Heatmap</h2><p>Live calculations from the selected provider's returned tracked-stock universe.</p></div>
-      <button onClick={refresh} disabled={loading}>{loading ? 'Refreshing…' : 'Refresh data'}</button>
+      <div><span>MARKET INTERNALS</span><h2>Market Breadth & Sector Heatmap</h2><p>Provider-backed tracked breadth or full NSE cash-equity breadth where supported.</p></div>
+      <div className="breadth-actions"><select className="select-dark" aria-label="Breadth universe" value={breadthScope} onChange={event => setBreadthScope(event.target.value)}><option value="tracked">Tracked universe</option><option value="exchange" disabled={provider === 'yahoo'}>Full NSE cash equities</option></select><button onClick={refresh} disabled={loading}>{loading ? 'Refreshing…' : 'Refresh data'}</button></div>
     </div>
     {error && <div className="breadth-error">{error}</div>}
     <section className="breadth-health panel">
@@ -75,7 +89,7 @@ export default function MarketBreadth({ provider = 'upstox' }) {
     <section className="breadth-grid">
       {tiles.map(([label, value]) => <article className="panel breadth-stat" key={label}><small>{label}</small><strong>{value == null ? '—' : typeof value === 'number' ? fmt(value) : value}</strong></article>)}
     </section>
-    {breadth && <p className="breadth-note">{breadth.scope_note}</p>}
+    {breadth && <p className="breadth-note">{breadth.scope_note}{breadth.scope === 'FULL_NSE_CASH_EQUITY' ? ' 52-week high/low levels are not provided by this quote snapshot; day-high/day-low counts are shown instead.' : ''}</p>}
     <section className="panel breadth-heatmap">
       <div className="breadth-panel-heading"><div><h3>Sector performance</h3><p>Equal-weighted average of available tracked stocks; not an official sector index.</p></div><small>{sectors?.source || provider}</small></div>
       {!sectors?.sectors?.length ? <div className="breadth-empty">{loading ? 'Loading sector data…' : 'No sector data available from this provider.'}</div> : sectors.sectors.map(sector => {

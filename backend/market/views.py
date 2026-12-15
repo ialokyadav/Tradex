@@ -74,8 +74,19 @@ class StockListView(APIView):
     permission_classes = [AllowAny]
     authentication_classes = []
     def get(self, request):
+        scope = str(request.query_params.get('scope', 'tracked')).lower()
         try:
-            data = get_provider(request.query_params.get('provider')).overview()
+            provider = get_provider(request.query_params.get('provider'))
+            if scope in {'exchange', 'full_nse'}:
+                if provider.name != 'upstox':
+                    return Response({
+                        'status': 'UNAVAILABLE',
+                        'detail': 'Full NSE cash-equity breadth requires the Upstox instrument master and V3 market quotes. Yahoo Finance only supports the tracked symbol list here.',
+                    }, status=status.HTTP_501_NOT_IMPLEMENTED)
+                return Response(provider.exchange_wide_breadth())
+            if scope != 'tracked':
+                return Response({'detail': 'scope must be tracked or exchange.'}, status=status.HTTP_400_BAD_REQUEST)
+            data = provider.overview()
         except (MarketDataError, ValueError) as exc:
             return Response({'detail': str(exc)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
         stocks = data.get('stocks', [])
@@ -93,33 +104,12 @@ class CandleView(APIView):
     def get(self, request, symbol):
         interval = request.query_params.get('interval', '15min')
         try:
-            outputsize = min(max(int(request.query_params.get('outputsize', '250')), 10), 500)
-            before = request.query_params.get('before') or None
-            provider = get_provider(request.query_params.get('provider'))
-            candles = provider.candles(symbol, interval, outputsize, before=before)
-        except ValueError as exc:
-            return Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
-        except MarketDataError as exc:
-            return Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST if 'cursor' in str(exc).lower() else status.HTTP_502_BAD_GATEWAY)
-        has_more = bool(candles)
-        return Response({
-            'symbol': symbol.upper(),
-            'interval': interval,
-            'source': provider.name,
-            'candles': candles,
-            'page_size': outputsize,
-            'requested_before': before,
-            'next_before': candles[0]['time'] if has_more and candles else None,
-            'has_more': has_more,
-            'adjustment_policy': {
-                'mode': 'NO_ADDITIONAL_TRADEX_ADJUSTMENT',
-                'corporate_actions': (
-                    'TradeX applies no additional split or dividend adjustment. Yahoo OHLC is requested with '
-                    'auto_adjust=False and actions=False; Upstox provider-native candles are passed through. '
-                    'Corporate-action discontinuities may remain and can distort long-range comparisons.'
-                ),
-            },
-        })
+            outputsize = int(request.query_params.get('outputsize', '60'))
+            candles = get_provider(request.query_params.get('provider')).candles(symbol, interval, outputsize)
+        except (MarketDataError, ValueError) as exc:
+            return Response({'detail': str(exc)}, status=status.HTTP_502_BAD_GATEWAY)
+        provider = get_provider(request.query_params.get('provider'))
+        return Response({'symbol': symbol.upper(), 'interval': interval, 'source': provider.name, 'candles': candles})
 
 class OrderBlockView(APIView):
     permission_classes = [AllowAny]
@@ -342,14 +332,25 @@ class ProviderHealthView(APIView):
 
 
 class MarketBreadthView(APIView):
-    """Compute breadth only from the real, successfully returned tracked-stock universe."""
+    """Return tracked-universe or provider-backed full-NSE cash-equity breadth."""
 
     permission_classes = [AllowAny]
     authentication_classes = []
 
     def get(self, request):
+        scope = str(request.query_params.get('scope', 'tracked')).lower()
         try:
-            data = get_provider(request.query_params.get('provider')).overview()
+            provider = get_provider(request.query_params.get('provider'))
+            if scope in {'exchange', 'full_nse'}:
+                if provider.name != 'upstox':
+                    return Response({
+                        'status': 'UNAVAILABLE',
+                        'detail': 'Full NSE cash-equity breadth requires the Upstox instrument master and V3 market quotes. Yahoo Finance only supports the tracked symbol list here.',
+                    }, status=status.HTTP_501_NOT_IMPLEMENTED)
+                return Response(provider.exchange_wide_breadth())
+            if scope != 'tracked':
+                return Response({'detail': 'scope must be tracked or exchange.'}, status=status.HTTP_400_BAD_REQUEST)
+            data = provider.overview()
         except (MarketDataError, ValueError) as exc:
             return Response({'detail': str(exc)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
         stocks = data.get('stocks', [])
@@ -357,6 +358,7 @@ class MarketBreadthView(APIView):
         decliners = sum(1 for item in stocks if float(item.get('change') or 0) < -0.01)
         unchanged = len(stocks) - advancers - decliners
         return Response({
+            'scope': 'TRACKED_UNIVERSE',
             'source': data.get('source'),
             'updated_at': data.get('updated_at'),
             'universe_size': len(stocks),

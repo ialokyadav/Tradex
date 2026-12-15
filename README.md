@@ -379,3 +379,9 @@ The chart workspaces request provider-backed OHLC candles through `GET /api/mark
 Page sizes are bounded to 10–500 candles. Provider retention and interval limits still apply: Upstox and Yahoo have different maximum historical windows, and Yahoo intraday retention is shorter for finer intervals. Empty final pages end pagination; no missing candles are synthesized.
 
 TradeX applies no additional corporate-action adjustment. Yahoo OHLC is requested with `auto_adjust=False` and `actions=False`; Upstox provider-native OHLC is passed through. Splits, bonuses, dividends and other corporate actions can therefore leave discontinuities or provider-specific differences. Verify and account for corporate actions before comparing long historical windows or evaluating strategy/backtest returns across an event date.
+
+### Full-NSE market breadth
+
+The Market Breadth workspace offers a separate **Full NSE cash equities** scope when Upstox is selected. It loads the NSE cash-equity instrument master and fetches exchange quote snapshots in batches of at most 500 keys, with a 60-second server cache. The response reports universe coverage, advancers/decliners/unchanged, net advances, advancing/declining traded volume and the count of quotes at the current session high/low. Partial quote coverage is shown explicitly.
+
+This is a quote-snapshot breadth calculation, not an official NSE breadth feed. The current V3 quote snapshot does not provide the 52-week high/low history needed to calculate genuine 52-week breakouts; those fields remain unavailable. Yahoo mode stays limited to TradeX's tracked symbol list and is not presented as full-exchange coverage.
