@@ -687,6 +687,7 @@ function App() {
     }
     setWatchlist(current => current.includes(symbol) ? current.filter(x => x !== symbol) : [...current, symbol]);
     setNotice(watchlist.includes(symbol) ? `${symbol} removed from watchlist` : `${symbol} added to watchlist`);
+    logActivity('watchlist', watchlist.includes(symbol) ? 'Symbol removed from watchlist' : 'Symbol added to watchlist', { symbol });
     setTimeout(() => setNotice(''), 2200);
   }
 
@@ -719,12 +720,15 @@ function App() {
     setAlertDraftPrice('');
     setAlertDraftError('');
     setNotice(alertDraftSymbol + ' price alert saved locally');
+    logActivity('alert', 'Local price alert created', { symbol: alertDraftSymbol, direction: alertDraftDirection, target_price: targetPrice });
     setTimeout(() => setNotice(''), 2200);
   }
 
   function removeWatchlistAlert(alertId) {
     notifiedWatchlistAlertsRef.current.delete(alertId);
+    const removed = watchlistAlerts.find(alert => alert.id === alertId);
     setWatchlistAlerts(current => current.filter(alert => alert.id !== alertId));
+    if (removed) logActivity('alert', 'Local price alert removed', { symbol: removed.symbol });
   }
 
   const refreshMarket = useCallback(async ({ silent = false } = {}) => {
@@ -745,16 +749,22 @@ function App() {
       setUpdatedAt(new Date(data.updated_at || Date.now()));
       setFreshnessNow(Date.now());
       setMarketError('');
-      if (!silent) setNotice(`${provider === 'upstox' ? 'Upstox' : 'Yahoo Finance'} data refreshed`);
+      if (!silent) {
+        setNotice(`${provider === 'upstox' ? 'Upstox' : 'Yahoo Finance'} data refreshed`);
+        logActivity('market_data', 'Market snapshot refreshed', { provider, instrument_count: data.stocks.length });
+      }
     } catch (error) {
       setMarketError(error.message || `${provider} market data is unavailable.`);
       setMarketSource(current => stocks.length ? 'stale' : 'unavailable');
-      if (!silent) setNotice('Refresh failed · showing last provider snapshot');
+      if (!silent) {
+        setNotice('Refresh failed · showing last provider snapshot');
+        logActivity('market_data', 'Market snapshot refresh failed', { provider, outcome: 'failed' });
+      }
     } finally {
       setIsRefreshing(false);
       if (!silent) setTimeout(() => setNotice(''), 2200);
     }
-  }, [provider, stocks.length]);
+  }, [provider, stocks.length, logActivity]);
 
   useEffect(() => {
     localStorage.setItem('tradex_dashboard_refresh_seconds', String(refreshInterval));
@@ -796,6 +806,7 @@ function App() {
       } catch (_) { /* local journal remains available offline */ }
     }
     setJournal([record, ...journal]);
+    logActivity('journal', 'Trade journal entry saved', { symbol: journalForm.symbol, direction: journalForm.side });
     setJournalForm({ ...journalForm, entry: '', exit: '', notes: '' });
     setNotice('Trade saved to your journal'); setTimeout(() => setNotice(''), 2200);
   }
