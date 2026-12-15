@@ -1,7 +1,7 @@
 from django.core.management.base import BaseCommand, CommandError
 
 from market.services import MarketDataError, get_provider
-from ai_options.portfolio import build_broker_equity_exposure
+from ai_options.portfolio import build_broker_derivatives_exposure, build_broker_equity_exposure
 from ai_options.portfolio_history import broker_equity_historical_var, record_broker_equity_snapshot
 
 
@@ -13,13 +13,14 @@ class Command(BaseCommand):
             provider = get_provider('upstox')
             snapshot = provider.portfolio_snapshot()
             equity = build_broker_equity_exposure(snapshot)
+            derivatives = build_broker_derivatives_exposure(snapshot, provider)
         except (MarketDataError, ValueError, TypeError) as exc:
             raise CommandError(f'Unable to capture a valid Upstox broker portfolio snapshot: {exc}') from exc
 
         if equity.get('status') != 'AVAILABLE':
             raise CommandError('No eligible NSE/BSE cash-equity or ETF holdings were returned; no snapshot was written.')
 
-        recorded = record_broker_equity_snapshot(equity, captured_at=snapshot.get('captured_at'))
+        recorded = record_broker_equity_snapshot(equity, captured_at=snapshot.get('captured_at'), derivatives_result=derivatives)
         if recorded.get('status') != 'RECORDED':
             raise CommandError(f'Private snapshot persistence failed: {recorded.get("detail", recorded.get("status"))}')
 
