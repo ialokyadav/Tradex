@@ -1,5 +1,14 @@
 import React, { useEffect, useState } from 'react';
 
+function candleTimeKey(candle) {
+  const value = candle?.time ?? candle?.timestamp ?? candle?.ts;
+  if (value == null) return '';
+  const numeric = typeof value === 'number' || /^\d+(?:\.\d+)?$/.test(String(value).trim())
+    ? Number(value) : null;
+  const timestamp = numeric != null ? (numeric < 1e12 ? numeric * 1000 : numeric) : Date.parse(value);
+  return Number.isFinite(timestamp) ? String(Math.round(timestamp)) : String(value);
+}
+
 function emaSeries(candles, period) {
   const alpha = 2 / (period + 1);
   let previous = null;
@@ -53,8 +62,10 @@ function sessionVwapSeries(candles) {
   });
 }
 
-export default function PriceChart({ stock, provider }) {
-  const [range, setRange] = useState('15m');
+export default function PriceChart({ stock, provider, linkedRange, onLinkedRangeChange, syncCrosshairTime, onSyncCrosshairTimeChange }) {
+  const [localRange, setLocalRange] = useState('15m');
+  const range = linkedRange || localRange;
+  const setRange = value => { setLocalRange(value); onLinkedRangeChange?.(value); };
   const [showZones, setShowZones] = useState(true);
   const [candles, setCandles] = useState([]);
   const [chartSource, setChartSource] = useState('loading');
@@ -62,17 +73,30 @@ export default function PriceChart({ stock, provider }) {
   const [structure, setStructure] = useState(null);
   const [indicators, setIndicators] = useState(() => {
     try {
-      const saved = JSON.parse(localStorage.getItem('tradex_chart_indicators') || '{}');
+      const saved = JSON.parse(localStorage.getItem('tradex_chart_indicators_' + stock.symbol) || '{}');
       return { ema20: false, ema50: false, vwap: false, bollinger: false, ...saved };
     } catch {
       return { ema20: false, ema50: false, vwap: false, bollinger: false };
     }
   });
+  const [chartTemplate, setChartTemplate] = useState(() => { try { return localStorage.getItem('tradex_chart_template_' + stock.symbol) || 'custom'; } catch { return 'custom'; } });
+  const [indicatorsSymbol, setIndicatorsSymbol] = useState(stock.symbol);
+  const defaultIndicatorSettings = { emaFast: 20, emaSlow: 50, bollingerPeriod: 20, bollingerDeviation: 2 };
+  const [settingsSymbol, setSettingsSymbol] = useState(stock.symbol);
+  const [indicatorSettings, setIndicatorSettings] = useState(() => {
+    try { return { ...defaultIndicatorSettings, ...JSON.parse(localStorage.getItem('tradex_chart_indicator_settings_' + stock.symbol) || '{}') }; }
+    catch { return defaultIndicatorSettings; }
+  });
+  const [levelsSymbol, setLevelsSymbol] = useState(stock.symbol);
   const [manualLevels, setManualLevels] = useState(() => {
     try { return JSON.parse(localStorage.getItem('tradex_chart_levels_' + stock.symbol) || '[]'); }
     catch { return []; }
   });
   const [drawingMode, setDrawingMode] = useState(false);
+  const [drawingType, setDrawingType] = useState('level');
+  const [drawingStart, setDrawingStart] = useState(null);
+  const [drawingsSymbol, setDrawingsSymbol] = useState(stock.symbol);
+  const [drawings, setDrawings] = useState(() => { try { return JSON.parse(localStorage.getItem('tradex_chart_drawings_' + stock.symbol) || '[]'); } catch { return []; } });
   const [reviewAnnotations, setReviewAnnotations] = useState([]);
   const [crosshair, setCrosshair] = useState(null);
   const API = import.meta.env.VITE_API_BASE || '';
@@ -160,32 +184,80 @@ export default function PriceChart({ stock, provider }) {
   }, [stock.symbol, range, provider, API]);
   
   useEffect(() => {
-    try { localStorage.setItem('tradex_chart_indicators', JSON.stringify(indicators)); } catch { /* Browser storage may be disabled. */ }
-  }, [indicators]);
+    if (indicatorsSymbol !== stock.symbol) return;
+    try {
+      localStorage.setItem('tradex_chart_indicators_' + stock.symbol, JSON.stringify(indicators));
+      localStorage.setItem('tradex_chart_template_' + stock.symbol, chartTemplate);
+    } catch { /* Browser storage may be disabled. */ }
+  }, [indicators, chartTemplate, stock.symbol, indicatorsSymbol]);
+
+  useEffect(() => {
+    if (settingsSymbol !== stock.symbol) return;
+    try { localStorage.setItem('tradex_chart_indicator_settings_' + stock.symbol, JSON.stringify(indicatorSettings)); }
+    catch { /* Browser storage may be disabled. */ }
+  }, [indicatorSettings, settingsSymbol, stock.symbol]);
   
   useEffect(() => {
     try {
+      const savedIndicators = JSON.parse(localStorage.getItem('tradex_chart_indicators_' + stock.symbol) || '{}');
+      setIndicators({ ema20: false, ema50: false, vwap: false, bollinger: false, ...savedIndicators });
+      setChartTemplate(localStorage.getItem('tradex_chart_template_' + stock.symbol) || 'custom');
+      setIndicatorSettings({ ...defaultIndicatorSettings, ...JSON.parse(localStorage.getItem('tradex_chart_indicator_settings_' + stock.symbol) || '{}') });
+      setSettingsSymbol(stock.symbol);
+      setIndicatorsSymbol(stock.symbol);
+    } catch {
+      setIndicators({ ema20: false, ema50: false, vwap: false, bollinger: false });
+      setChartTemplate('custom');
+      setIndicatorSettings(defaultIndicatorSettings);
+      setSettingsSymbol(stock.symbol);
+      setIndicatorsSymbol(stock.symbol);
+    }
+    try {
       setManualLevels(JSON.parse(localStorage.getItem('tradex_chart_levels_' + stock.symbol) || '[]'));
+      setLevelsSymbol(stock.symbol);
     } catch {
       setManualLevels([]);
+      setLevelsSymbol(stock.symbol);
     }
     setCrosshair(null);
     setDrawingMode(false);
+    setDrawingStart(null);
+    try { setDrawings(JSON.parse(localStorage.getItem('tradex_chart_drawings_' + stock.symbol) || '[]')); } catch { setDrawings([]); }
+    setDrawingsSymbol(stock.symbol);
   }, [stock.symbol]);
 
   useEffect(() => {
+    if (levelsSymbol !== stock.symbol) return;
     try { localStorage.setItem('tradex_chart_levels_' + stock.symbol, JSON.stringify(manualLevels)); }
     catch { /* Browser storage may be disabled. */ }
-  }, [manualLevels, stock.symbol]);
+  }, [manualLevels, stock.symbol, levelsSymbol]);
+
+  useEffect(() => {
+    if (drawingsSymbol !== stock.symbol) return;
+    try { localStorage.setItem('tradex_chart_drawings_' + stock.symbol, JSON.stringify(drawings)); }
+    catch { /* Browser storage may be disabled. */ }
+  }, [drawings, stock.symbol, drawingsSymbol]);
+
+  function applyChartTemplate(template) {
+    const presets = {
+      classic: { ema20: false, ema50: false, vwap: false, bollinger: false },
+      trend: { ema20: true, ema50: true, vwap: false, bollinger: false },
+      intraday: { ema20: true, ema50: false, vwap: true, bollinger: false },
+      volatility: { ema20: false, ema50: false, vwap: false, bollinger: true },
+      all: { ema20: true, ema50: true, vwap: true, bollinger: true },
+    };
+    if (presets[template]) setIndicators(presets[template]);
+    setChartTemplate(template);
+  }
 
   const indicatorButtons = [
-    ['ema20', 'EMA 20'],
-    ['ema50', 'EMA 50'],
+    ['ema20', 'EMA ' + indicatorSettings.emaFast],
+    ['ema50', 'EMA ' + indicatorSettings.emaSlow],
     ['vwap', 'VWAP'],
-    ['bollinger', 'BB 20,2'],
+    ['bollinger', 'BB ' + indicatorSettings.bollingerPeriod + ',' + indicatorSettings.bollingerDeviation],
   ].map(([key, label]) => (
     <button key={key} className={'icon-tool ' + (indicators[key] ? 'active' : '')}
-      onClick={() => setIndicators(current => ({ ...current, [key]: !current[key] }))}
+      onClick={() => { setIndicators(current => ({ ...current, [key]: !current[key] })); setChartTemplate('custom'); }}
       title={'Toggle ' + label}>{label}</button>
   ));
 
@@ -194,7 +266,7 @@ export default function PriceChart({ stock, provider }) {
       <div className="chart-toolbar">
         <div className="symbol-meta"><span className="symbol-mark">{stock.symbol.slice(0, 1)}</span><div><strong>{stock.symbol}</strong><small>{stock.name}</small></div></div>
         <div className="chart-tools">
-          {['5m', '15m', '1H', '4H', '1D'].map(value => <button key={value} onClick={() => setRange(value)} className={'time-btn ' + (range === value ? 'active' : '')}>{value}</button>)}{indicatorButtons}
+          {['5m', '15m', '1H', '4H', '1D'].map(value => <button key={value} onClick={() => setRange(value)} className={'time-btn ' + (range === value ? 'active' : '')}>{value}</button>)}{indicatorButtons}<select className="select-dark" aria-label="Chart template" value={chartTemplate} onChange={event => applyChartTemplate(event.target.value)}><option value="custom">Custom</option><option value="classic">Classic</option><option value="trend">Trend</option><option value="intraday">Intraday</option><option value="volatility">Volatility</option><option value="all">All indicators</option></select><select className="select-dark" aria-label="Chart template" value={chartTemplate} onChange={event => applyChartTemplate(event.target.value)}><option value="custom">Custom</option><option value="classic">Classic</option><option value="trend">Trend</option><option value="intraday">Intraday</option><option value="volatility">Volatility</option><option value="all">All indicators</option></select>
         </div>
       </div>
       <div className="empty-state">{chartSource === 'loading' ? 'Loading ' + (provider === 'yahoo' ? 'Yahoo Finance' : 'Upstox') + ' candles…' : 'No candle data returned by ' + (provider === 'yahoo' ? 'Yahoo Finance' : 'Upstox') + '. Switch providers or choose another interval. No sample candles are displayed.'}</div>
@@ -208,12 +280,14 @@ export default function PriceChart({ stock, provider }) {
     ...(structure?.structure_breaks || []).map(event => Number(event.level)),
     ...(structure?.liquidity_sweeps || []).map(event => Number(event.level)),
     ...manualLevels.map(level => Number(level.price)),
+    ...drawings.flatMap(item => [Number(item.startPrice), Number(item.endPrice)]),
     ...reviewAnnotations.map(annotation => Number(annotation.price)),
+    ...(stock.price_source === 'UPSTOX_V3_LIVE' ? [Number(stock.price)] : []),
   ].filter(Number.isFinite);
-  const ema20 = emaSeries(candles, 20);
-  const ema50 = emaSeries(candles, 50);
+  const ema20 = emaSeries(candles, indicatorSettings.emaFast);
+  const ema50 = emaSeries(candles, indicatorSettings.emaSlow);
   const vwap = range === '1D' ? candles.map(() => null) : sessionVwapSeries(candles);
-  const bollinger = bollingerSeries(candles);
+  const bollinger = bollingerSeries(candles, indicatorSettings.bollingerPeriod, indicatorSettings.bollingerDeviation);
   const visibleIndicatorValues = [
     ...(indicators.ema20 ? ema20 : []),
     ...(indicators.ema50 ? ema50 : []),
@@ -225,7 +299,9 @@ export default function PriceChart({ stock, provider }) {
   const y = value => top + (max - value) / (max - min) * (h - top - bottom);
   const x = index => left + index * ((w - left - right) / candles.length) + 3;
   const candleW = Math.max(4, (w - left - right) / candles.length * 0.48);
-  const last = candles[candles.length - 1].close;
+  const last = stock.price_source === 'UPSTOX_V3_LIVE' && Number.isFinite(Number(stock.price))
+    ? Number(stock.price)
+    : candles[candles.length - 1].close;
   const priceLineY = y(last);
   const labels = Array.from({ length: 5 }, (_, index) => max - (max - min) * index / 4);
 
@@ -242,23 +318,47 @@ export default function PriceChart({ stock, provider }) {
     const index = Math.max(0, Math.min(candles.length - 1, Math.round((localX - left - 3) / step)));
     const price = max - (localY - top) / (h - top - bottom) * (max - min);
     setCrosshair({ x: localX, y: localY, index, price });
+    onSyncCrosshairTimeChange?.(candleTimeKey(candles[index]) || null);
   }
 
   function addHorizontalLevel(event) {
     if (!drawingMode) return;
     const rect = event.currentTarget.getBoundingClientRect();
     if (!rect.width || !rect.height) return;
+    const localX = (event.clientX - rect.left) / rect.width * w;
     const localY = (event.clientY - rect.top) / rect.height * h;
-    if (localY < top || localY > h - bottom) return;
-    const price = max - (localY - top) / (h - top - bottom) * (max - min);
-    setManualLevels(current => [
-      ...current,
-      { id: Date.now(), price: Number(price.toFixed(2)) },
-    ].slice(-20));
+    if (localX < left || localX > w - right || localY < top || localY > h - bottom) return;
+    const price = Number((max - (localY - top) / (h - top - bottom) * (max - min)).toFixed(2));
+    const step = (w - left - right) / candles.length;
+    const index = Math.max(0, Math.min(candles.length - 1, Math.round((localX - left - 3) / step)));
+    const point = { index, price };
+    if (drawingType === 'level') {
+      setManualLevels(current => [...current, { id: Date.now(), price }].slice(-30));
+      setDrawingMode(false);
+      setDrawingStart(null);
+      return;
+    }
+    if (!drawingStart) {
+      setDrawingStart(point);
+      return;
+    }
+    setDrawings(current => [...current, { id: Date.now(), type: drawingType, startIndex: drawingStart.index, endIndex: point.index, startPrice: drawingStart.price, endPrice: point.price }].slice(-50));
+    setDrawingStart(null);
     setDrawingMode(false);
   }
 
   const crosshairCandle = crosshair ? candles[crosshair.index] : null;
+  const syncedIndex = syncCrosshairTime
+    ? candles.findIndex(candle => candleTimeKey(candle) === syncCrosshairTime)
+    : -1;
+  const visibleCrosshair = crosshair || (syncedIndex >= 0 ? {
+    x: x(syncedIndex) + candleW / 2,
+    y: y(candles[syncedIndex].close),
+    index: syncedIndex,
+    price: Number(candles[syncedIndex].close),
+    synced: true,
+  } : null);
+  const visibleCrosshairCandle = visibleCrosshair ? candles[visibleCrosshair.index] : null;
 
 
   return <div className="chart-wrap">
@@ -267,13 +367,22 @@ export default function PriceChart({ stock, provider }) {
       <div className="chart-tools">
         {['5m', '15m', '1H', '4H', '1D'].map(value => <button key={value} onClick={() => setRange(value)} className={'time-btn ' + (range === value ? 'active' : '')}>{value}</button>)}{indicatorButtons}
         <button className={'icon-tool ' + (showZones ? 'active' : '')} onClick={() => setShowZones(value => !value)} title="Toggle smart money overlays">OB</button>
-        <button className={'icon-tool ' + (drawingMode ? 'active' : '')} onClick={() => setDrawingMode(value => !value)} title="Click the chart to add a horizontal price level">+ Level</button>
-        <button className="icon-tool" onClick={() => setManualLevels([])} disabled={!manualLevels.length} title="Clear saved horizontal levels">Clear</button>
+        <button className={'icon-tool ' + (drawingMode && drawingType === 'level' ? 'active' : '')} onClick={() => { setDrawingType('level'); setDrawingMode(true); setDrawingStart(null); }} title="Click once to add a horizontal price level">+ Level</button>
+        <button className={'icon-tool ' + (drawingMode && drawingType === 'trendline' ? 'active' : '')} onClick={() => { setDrawingType('trendline'); setDrawingMode(true); setDrawingStart(null); }} title="Click two points to draw a trendline">Trend</button>
+        <button className={'icon-tool ' + (drawingMode && drawingType === 'fibonacci' ? 'active' : '')} onClick={() => { setDrawingType('fibonacci'); setDrawingMode(true); setDrawingStart(null); }} title="Click two points to draw Fibonacci levels">Fib</button>
+        <button className={'icon-tool ' + (drawingMode && drawingType === 'rectangle' ? 'active' : '')} onClick={() => { setDrawingType('rectangle'); setDrawingMode(true); setDrawingStart(null); }} title="Click two corners to draw a price/time rectangle">Rect</button>
+        <button className="icon-tool" onClick={() => { setManualLevels([]); setDrawings([]); }} disabled={!manualLevels.length && !drawings.length} title="Clear saved chart drawings">Clear</button>
       </div>
     </div>
+    <details className="chart-settings"><summary>Indicator parameters</summary><div className="chart-settings-fields">
+      <label>Fast EMA<input type="number" min="2" max="200" value={indicatorSettings.emaFast} onChange={event => setIndicatorSettings(current => ({ ...current, emaFast: Math.max(2, Math.min(200, Number(event.target.value) || 2)) }))}/></label>
+      <label>Slow EMA<input type="number" min="2" max="300" value={indicatorSettings.emaSlow} onChange={event => setIndicatorSettings(current => ({ ...current, emaSlow: Math.max(2, Math.min(300, Number(event.target.value) || 2)) }))}/></label>
+      <label>BB period<input type="number" min="2" max="200" value={indicatorSettings.bollingerPeriod} onChange={event => setIndicatorSettings(current => ({ ...current, bollingerPeriod: Math.max(2, Math.min(200, Number(event.target.value) || 2)) }))}/></label>
+      <label>BB deviation<input type="number" min="0.5" max="5" step="0.5" value={indicatorSettings.bollingerDeviation} onChange={event => setIndicatorSettings(current => ({ ...current, bollingerDeviation: Math.max(0.5, Math.min(5, Number(event.target.value) || 0.5)) }))}/></label>
+    </div></details>
     <div className="chart-legend"><span><i className="dot green"/> Bullish candle</span><span><i className="dot red"/> Bearish candle</span><span><i className="legend-zone"/> Order block</span><span><i className="legend-fvg"/> FVG</span><span><i className="legend-break"/> BOS / CHoCH</span>{reviewAnnotations.length > 0 && <span>Saved SMC review levels</span>}{indicators.ema20 && <span>EMA 20</span>}{indicators.ema50 && <span>EMA 50</span>}{indicators.vwap && <span>Session VWAP</span>}{indicators.bollinger && <span>BB (20,2)</span>}</div>
-    {drawingMode && <div className="chart-foot"><span>DRAWING MODE · Click inside the price area to add a horizontal level.</span></div>}
-    {crosshairCandle && <div className="chart-foot"><span>{crosshairCandle.time || 'Selected candle'} · O {Number(crosshairCandle.open).toFixed(2)} H {Number(crosshairCandle.high).toFixed(2)} L {Number(crosshairCandle.low).toFixed(2)} C {Number(crosshairCandle.close).toFixed(2)} · Cursor ₹{crosshair.price.toFixed(2)}</span></div>}
+    {drawingMode && <div className="chart-foot"><span>DRAWING MODE · {drawingType === 'level' ? 'Click once to add a horizontal level.' : (drawingStart ? 'Click the second point to finish ' + drawingType + '.' : 'Click the first point for ' + drawingType + '.')}</span></div>}
+    {visibleCrosshairCandle && <div className="chart-foot"><span>{visibleCrosshairCandle.time || 'Selected candle'} · O {Number(visibleCrosshairCandle.open).toFixed(2)} H {Number(visibleCrosshairCandle.high).toFixed(2)} L {Number(visibleCrosshairCandle.low).toFixed(2)} C {Number(visibleCrosshairCandle.close).toFixed(2)} · Cursor ₹{visibleCrosshair.price.toFixed(2)}{visibleCrosshair.synced ? ' · SYNCED' : ''}</span></div>}
     <svg className="price-svg" viewBox={'0 0 ' + w + ' ' + h} role="img" aria-label={stock.symbol + ' candlestick chart'}
       onMouseMove={updateCrosshair} onMouseLeave={() => setCrosshair(null)} onClick={addHorizontalLevel}>
       {labels.map((value, index) => <g key={index}><line x1={left} x2={w - right + 4} y1={y(value)} y2={y(value)} stroke="#243040" strokeDasharray="3 5"/><text x={w - right + 9} y={y(value) + 4} fill="#718096" fontSize="10" fontFamily="DM Mono">{value.toFixed(2)}</text></g>)}
@@ -353,16 +462,32 @@ export default function PriceChart({ stock, provider }) {
           <text x={left + 8} y={y(Number(annotation.price)) - 6} fill={color} fontSize="9">{'REVIEW ' + annotation.kind + ' · ' + Number(annotation.price).toFixed(2) + (annotation.label ? ' · ' + annotation.label : '')}</text>
         </g>;
       })}
+      {drawings.map(item => {
+        const x1 = x(Math.min(item.startIndex, candles.length - 1));
+        const x2 = x(Math.min(item.endIndex, candles.length - 1));
+        const y1 = y(item.startPrice);
+        const y2 = y(item.endPrice);
+        if (item.type === 'trendline') return <g key={item.id}><line x1={x1} y1={y1} x2={x2} y2={y2} stroke="#e7c36b" strokeWidth="1.8"/><circle cx={x1} cy={y1} r="3" fill="#e7c36b"/><circle cx={x2} cy={y2} r="3" fill="#e7c36b"/></g>;
+        if (item.type === 'rectangle') return <rect key={item.id} x={Math.min(x1, x2)} y={Math.min(y1, y2)} width={Math.max(2, Math.abs(x2 - x1))} height={Math.max(2, Math.abs(y2 - y1))} fill="#77a7ff" fillOpacity=".10" stroke="#77a7ff" strokeDasharray="4 3"/>;
+        if (item.type === 'fibonacci') {
+          const levels = [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1];
+          return <g key={item.id}>{levels.map(level => {
+            const yy = y(item.startPrice + (item.endPrice - item.startPrice) * level);
+            return <g key={level}><line x1={Math.min(x1, x2)} x2={Math.max(x1, x2)} y1={yy} y2={yy} stroke="#bd91e8" strokeWidth="1" strokeDasharray="3 3"/><text x={Math.max(x1, x2) + 4} y={yy - 3} fill="#bd91e8" fontSize="8">{(level * 100).toFixed(1)}%</text></g>;
+          })}</g>;
+        }
+        return null;
+      })}
       {manualLevels.map(level => <g key={level.id}>
         <line x1={left} x2={w - right} y1={y(level.price)} y2={y(level.price)} stroke="#e5a85f" strokeWidth="1.2" strokeDasharray="5 4"/>
         <text x={left + 8} y={y(level.price) - 5} fill="#e5a85f" fontSize="9">USER LEVEL {Number(level.price).toFixed(2)}</text>
       </g>)}
-      {crosshair && <>
-        <line x1={crosshair.x} x2={crosshair.x} y1={top} y2={h - bottom} stroke="#d5deeb" strokeDasharray="3 4" opacity=".65"/>
-        <line x1={left} x2={w - right} y1={crosshair.y} y2={crosshair.y} stroke="#d5deeb" strokeDasharray="3 4" opacity=".65"/>
-        <circle cx={x(crosshair.index) + candleW / 2} cy={y(crosshairCandle.close)} r="3" fill="#d5deeb" stroke="#172033" strokeWidth="1"/>
+      {visibleCrosshair && <>
+        <line x1={visibleCrosshair.x} x2={visibleCrosshair.x} y1={top} y2={h - bottom} stroke="#d5deeb" strokeDasharray="3 4" opacity=".65"/>
+        <line x1={left} x2={w - right} y1={visibleCrosshair.y} y2={visibleCrosshair.y} stroke="#d5deeb" strokeDasharray="3 4" opacity=".65"/>
+        <circle cx={x(visibleCrosshair.index) + candleW / 2} cy={y(visibleCrosshairCandle.close)} r="3" fill="#d5deeb" stroke="#172033" strokeWidth="1"/>
       </>}
     </svg>
-    <div className="chart-foot"><span>{chartSource.toUpperCase()} OHLC DATA · {range} view · {structure?.summary?.trend || 'structure pending'}</span><span>Last close <b>₹{Number(last).toLocaleString('en-IN', { maximumFractionDigits: 2 })}</b></span></div>
+    <div className="chart-foot"><span>{chartSource.toUpperCase()} OHLC DATA · {range} view · {structure?.summary?.trend || 'structure pending'}</span><span>{stock.price_source === 'UPSTOX_V3_LIVE' ? 'Live LTP' : 'Last close'} <b>₹{Number(last).toLocaleString('en-IN', { maximumFractionDigits: 2 })}</b></span></div>
   </div>;
 }

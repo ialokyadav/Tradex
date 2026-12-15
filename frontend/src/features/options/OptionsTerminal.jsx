@@ -1,4 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { useMarketData } from '../market/MarketDataContext';
+import { overlayQuoteWithLiveTick } from '../market/marketDataUtils.js';
 
 const API = import.meta.env.VITE_API_BASE || '';
 const fmt = value => value == null ? '—' : Number(value).toLocaleString('en-IN', { maximumFractionDigits: 2 });
@@ -16,6 +18,7 @@ const premiumAttributionLabel = item => {
 };
 
 export default function OptionsTerminal({ provider = 'upstox' }) {
+  const { ticks: liveTicks, status: liveFeedStatus } = useMarketData();
   const [chain, setChain] = useState(null);
   const [scannerData, setScannerData] = useState(null);
   const [scannerLoading, setScannerLoading] = useState(false);
@@ -1131,7 +1134,16 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
     const radius = Number(chainWindow);
     return rows.slice(Math.max(0, atmIndex - radius), atmIndex + radius + 1);
   }, [rows, chain, chainWindow]);
-  const active = provider === 'upstox' ? 'UPSTOX BROKER SNAPSHOT' : 'YAHOO FINANCE · OPTIONS UNAVAILABLE';
+  const liveRows = useMemo(() => filteredRows.map(row => ({
+    ...row,
+    call: overlayQuoteWithLiveTick(row.call, liveTicks[row.call?.instrument_key]),
+    put: overlayQuoteWithLiveTick(row.put, liveTicks[row.put?.instrument_key]),
+  })), [filteredRows, liveTicks]);
+  const liveOptionTickCount = liveRows.reduce((count, row) =>
+    count + (row.call?.live_source === 'UPSTOX_V3' ? 1 : 0) + (row.put?.live_source === 'UPSTOX_V3' ? 1 : 0), 0);
+  const active = provider === 'upstox'
+    ? (liveFeedStatus === 'LIVE' && liveOptionTickCount ? 'UPSTOX V3 LIVE CONTRACTS' : 'UPSTOX SNAPSHOT · NO FRESH CONTRACT TICKS')
+    : 'YAHOO FINANCE · OPTIONS UNAVAILABLE';
 
   return <div className="options-terminal">
     <div className="options-hero">
@@ -1217,8 +1229,8 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
           <div><small>MAX PAIN</small><b>{fmt(chain.analytics?.max_pain)}</b></div>
           <div><small>EXPIRY</small><b>{chain.expiry}</b></div>
         </div>
-        <div className="options-table-wrap"><table className="options-table"><thead><tr><th colSpan="12">CALL OPTIONS</th><th className="strike-col">STRIKE</th><th colSpan="12">PUT OPTIONS</th></tr><tr><th>LTP</th><th>CHG</th><th>BID</th><th>ASK</th><th>VOL</th><th>OI</th><th>OI Δ</th><th>IV</th><th>DELTA</th><th>GAMMA</th><th>THETA</th><th>VEGA</th><th className="strike-col">PRICE</th><th>VEGA</th><th>THETA</th><th>GAMMA</th><th>DELTA</th><th>IV</th><th>OI</th><th>OI Δ</th><th>VOL</th><th>BID</th><th>ASK</th><th>CHG</th><th>LTP</th></tr></thead><tbody>{filteredRows.map(row => <tr key={row.strike} className={row.strike === chain.atm_strike ? 'atm' : ''}><td>{fmt(row.call.ltp)}</td><td>{fmt(row.call.change)}</td><td>{fmt(row.call.bid)}</td><td>{fmt(row.call.ask)}</td><td>{fmt(row.call.volume)}</td><td>{fmt(row.call.oi)}</td><td>{fmt(row.call.change_oi)}</td><td>{fmt(row.call.iv)}</td><td>{fmt(row.call.delta)}</td><td>{fmt(row.call.gamma)}</td><td>{fmt(row.call.theta)}</td><td>{fmt(row.call.vega)}</td><td className="strike-col">{fmt(row.strike)}</td><td>{fmt(row.put.vega)}</td><td>{fmt(row.put.theta)}</td><td>{fmt(row.put.gamma)}</td><td>{fmt(row.put.delta)}</td><td>{fmt(row.put.iv)}</td><td>{fmt(row.put.oi)}</td><td>{fmt(row.put.change_oi)}</td><td>{fmt(row.put.volume)}</td><td>{fmt(row.put.bid)}</td><td>{fmt(row.put.ask)}</td><td>{fmt(row.put.change)}</td><td>{fmt(row.put.ltp)}</td></tr>)}</tbody></table></div>
-        <p className="options-footnote">Highest call OI: {fmt(chain.analytics?.highest_call_oi_strike)} · Highest put OI: {fmt(chain.analytics?.highest_put_oi_strike)}. Data is shown only when the selected provider returns it.</p>
+        <div className="options-table-wrap"><table className="options-table"><thead><tr><th colSpan="12">CALL OPTIONS</th><th className="strike-col">STRIKE</th><th colSpan="12">PUT OPTIONS</th></tr><tr><th>LTP</th><th>CHG</th><th>BID</th><th>ASK</th><th>VOL</th><th>OI</th><th>OI Δ</th><th>IV</th><th>DELTA</th><th>GAMMA</th><th>THETA</th><th>VEGA</th><th className="strike-col">PRICE</th><th>VEGA</th><th>THETA</th><th>GAMMA</th><th>DELTA</th><th>IV</th><th>OI</th><th>OI Δ</th><th>VOL</th><th>BID</th><th>ASK</th><th>CHG</th><th>LTP</th></tr></thead><tbody>{liveRows.map(row => <tr key={row.strike} className={row.strike === chain.atm_strike ? 'atm' : ''}><td>{fmt(row.call.ltp)}</td><td>{fmt(row.call.change)}</td><td>{fmt(row.call.bid)}</td><td>{fmt(row.call.ask)}</td><td>{fmt(row.call.volume)}</td><td>{fmt(row.call.oi)}</td><td>{fmt(row.call.change_oi)}</td><td>{fmt(row.call.iv)}</td><td>{fmt(row.call.delta)}</td><td>{fmt(row.call.gamma)}</td><td>{fmt(row.call.theta)}</td><td>{fmt(row.call.vega)}</td><td className="strike-col">{fmt(row.strike)}</td><td>{fmt(row.put.vega)}</td><td>{fmt(row.put.theta)}</td><td>{fmt(row.put.gamma)}</td><td>{fmt(row.put.delta)}</td><td>{fmt(row.put.iv)}</td><td>{fmt(row.put.oi)}</td><td>{fmt(row.put.change_oi)}</td><td>{fmt(row.put.volume)}</td><td>{fmt(row.put.bid)}</td><td>{fmt(row.put.ask)}</td><td>{fmt(row.put.change)}</td><td>{fmt(row.put.ltp)}</td></tr>)}</tbody></table></div>
+        <p className="options-footnote">Highest call OI: {fmt(chain.analytics?.highest_call_oi_strike)} · Highest put OI: {fmt(chain.analytics?.highest_put_oi_strike)}. Live V3 fields override the REST chain only when the exact contract tick is received within 30 seconds; otherwise the broker snapshot remains visible. To receive live option ticks, add the exact contract instrument keys from Contract Specs to TRADEX_STREAM_INSTRUMENT_KEYS in the private root .env and restart the worker. Data is never fabricated.</p>
       </>}
       {!chain && !loading && <div className="options-empty">No option-chain data is available from this provider. Yahoo Finance does not provide this supported NIFTY chain integration.</div>}
     </>}
@@ -1357,6 +1369,17 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
         {brokerAggregateRisk.derivatives.positions?.length ? <div className="options-table-wrap"><table className="options-table"><thead><tr><th>CONTRACT</th><th>UNDERLYING</th><th>TYPE</th><th>EXPIRY</th><th>NET QTY</th><th>UNDERLYING MARK</th><th>DELTA</th><th>DELTA NOTIONAL</th><th>GREEKS SOURCE</th></tr></thead><tbody>{brokerAggregateRisk.derivatives.positions.map(item=><tr key={item.instrument_key}><td>{item.trading_symbol}</td><td>{item.underlying_symbol}</td><td>{item.instrument_type}</td><td>{item.expiry || '—'}</td><td>{item.quantity_units}</td><td>{money(item.underlying_price)}</td><td>{item.exposure.delta_units == null || !item.quantity_units ? '—' : fmt(item.exposure.delta_units / item.quantity_units)}</td><td>{money(item.exposure.delta_notional)}</td><td>{item.greeks_source}</td></tr>)}</tbody></table></div> : <div className="options-empty">No supported, fresh NSE/BSE equity/index derivative positions were available.</div>}
         {brokerAggregateRisk.derivatives.skipped_positions?.length > 0 && <p className="options-footnote">Excluded derivative rows: {brokerAggregateRisk.derivatives.skipped_positions.map(item=>item.instrument+': '+item.reason).join(' · ')}</p>}
         <p className="options-footnote">{brokerAggregateRisk.derivatives.method} {brokerAggregateRisk.derivatives.limitations?.join(' ')}</p>
+        {brokerAggregateRisk.stress && <><h4>Cross-asset stress scenarios</h4>
+          <p className="options-footnote">Parallel underlying price shocks across current cash-equity / ETF holdings and supported NSE/BSE equity/index derivatives. This is a sensitivity analysis, not a forecast or maximum-loss estimate.</p>
+          <div className="options-kpis">
+            <div><small>WORST TESTED SCENARIO</small><b>{brokerAggregateRisk.stress.summary?.worst_tested_scenario ? brokerAggregateRisk.stress.summary.worst_tested_scenario.underlying_shock_percent + '% · ' + money(brokerAggregateRisk.stress.summary.worst_tested_scenario.combined_estimated_pnl) : '—'}</b></div>
+            <div><small>BEST TESTED SCENARIO</small><b>{brokerAggregateRisk.stress.summary?.best_tested_scenario ? brokerAggregateRisk.stress.summary.best_tested_scenario.underlying_shock_percent + '% · ' + money(brokerAggregateRisk.stress.summary.best_tested_scenario.combined_estimated_pnl) : '—'}</b></div>
+            <div><small>ELIGIBLE CASH POSITIONS</small><b>{brokerAggregateRisk.stress.summary?.cash_equity_positions ?? 0}</b></div>
+            <div><small>ELIGIBLE DERIVATIVES</small><b>{brokerAggregateRisk.stress.summary?.derivative_positions ?? 0}</b></div>
+          </div>
+          {brokerAggregateRisk.stress.scenarios?.length ? <div className="options-table-wrap"><table className="options-table"><thead><tr><th>UNDERLYING SHOCK</th><th>CASH EQUITY P&amp;L</th><th>DERIVATIVE DELTA</th><th>DERIVATIVE GAMMA</th><th>COMBINED EST. P&amp;L</th><th>GROSS EXPOSURE RETURN</th></tr></thead><tbody>{brokerAggregateRisk.stress.scenarios.map(item=><tr key={item.underlying_shock_percent}><td>{item.underlying_shock_percent > 0 ? '+' : ''}{fmt(item.underlying_shock_percent)}%</td><td>{money(item.cash_equity_pnl)}</td><td>{money(item.derivatives_delta_pnl)}</td><td>{money(item.derivatives_gamma_pnl)}</td><td className={item.combined_estimated_pnl >= 0 ? 'positive' : 'negative'}>{money(item.combined_estimated_pnl)}</td><td>{item.gross_exposure_return_percent == null ? '—' : fmt(item.gross_exposure_return_percent)+'%'}</td></tr>)}</tbody></table></div> : <div className="options-empty">No eligible positions for stress scenarios.</div>}
+          <p className="options-footnote">{brokerAggregateRisk.stress.method} {brokerAggregateRisk.stress.limitations?.join(' ')}</p>
+        </>}
         <p className="options-footnote">{brokerAggregateRisk.combined.limitations?.join(' ')}</p>
       </section>}
       {brokerPortfolioGreeks && <section className="options-risk-policy">

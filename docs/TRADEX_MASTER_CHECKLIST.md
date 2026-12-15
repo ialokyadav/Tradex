@@ -41,12 +41,14 @@ Legend:
 - [x] Multi-timeframe SMC context across supported candle intervals.
 - [x] Configurable EMA 20/50, session VWAP and Bollinger (20,2) overlays; visibility preferences persist in browser storage.
 - [x] Hover crosshair reports selected candle OHLC and cursor price; user-drawn horizontal price levels persist per symbol.
-- [~] Advanced drawing tools (trendlines, Fibonacci, rectangles), multi-chart layouts, synchronized multi-symbol crosshair and custom indicator parameters remain pending.
-- [~] Add multi-chart layouts, synchronized multi-symbol crosshair and advanced drawing tools.
-- [~] Add full chart-template presets and custom indicator parameters; current indicator visibility and horizontal levels are saved locally.
+- [x] Persistent user chart drawings: horizontal levels, two-point trendlines, Fibonacci retracement levels and price/time rectangles.
+- [x] Persistent two-up/four-up multi-chart layouts, linked timeframe controls and timestamp-synchronized crosshairs.
+- [x] Horizontal levels, trendlines, Fibonacci retracements, rectangles, persistent two-up/four-up layouts, linked timeframes and synchronized crosshairs.
+- [x] Per-symbol Classic, Trend, Intraday, Volatility and All-indicator chart templates, custom EMA periods and Bollinger period/deviation settings are saved per symbol.
 - [ ] Add historical candle pagination and documented corporate-action adjustment behavior.
 - [x] Add optional Upstox V3 Protobuf streaming worker, Redis Channels fanout, reconnect/backoff, heartbeats, authenticated ASGI browser subscriptions and a server-side instrument allowlist.
 - [x] Overview stream panel shows only received ticks, last-tick freshness, worker heartbeat and explicit not-running/unsupported-provider states.
+- [x] One authenticated browser WebSocket connection is shared through a React market-data context; dashboard equities, the selected chart's live LTP and options-chain rows consume exact-instrument V3 ticks only while their received timestamps are within 30 seconds, otherwise retaining the provider snapshot.
 - [~] Live Upstox credential/entitlement/Redis smoke test, option-contract subscriptions, connection orchestration across multiple workers, and load/backpressure testing remain pending; Yahoo remains REST-only.
 
 ## 4. Smart Money Concepts (SMC)
@@ -123,7 +125,7 @@ Legend:
 - [x] Optional signed user-weighted portfolio risk: gross-normalized weights, historical volatility, concentration HHI, effective number of positions and per-symbol variance contribution using complete aligned daily returns.
 - [x] Read-only Upstox positions/long-term holdings API and portfolio UI are implemented behind a staff/username allowlist; NIFTY CE/PE broker quantities feed model-based Greeks and stress scenarios.
 - [x] Add broker-synced NSE/BSE cash-equity and ETF concentration analysis using actual signed quantities and broker-reported marks, combining duplicate instrument keys across holdings and short-term positions. Missing/invalid marks are excluded without Yahoo or synthetic fallback.
-- [~] Account entitlement/static-IP validation remains pending. Sector labels are limited to local static STOCK_UNIVERSE metadata; unlisted symbols are unclassified. Provider-backed weighted portfolio VaR/Expected Shortfall is available when users supply symbols and signed weights through the correlation endpoint; it is not broker-holdings VaR. Historical broker holdings snapshots, commodity/currency/debt derivatives, broker-synced cross-asset stress aggregation and a unified margin/liquidation model remain pending.
+- [~] Account entitlement/static-IP validation remains pending. Sector labels are limited to local static STOCK_UNIVERSE metadata; unlisted symbols are unclassified. Provider-backed weighted portfolio VaR/Expected Shortfall is available when users supply symbols and signed weights through the correlation endpoint; it is not broker-holdings VaR. Broker-synced parallel-shock stress now combines cash-equity/ETF P&L with supported equity/index F&O delta/gamma approximations; historical broker holdings snapshots/VaR, volatility/time shocks, commodity/currency/debt derivatives and unified margin/liquidation remain pending.
 - [x] Per-user risk policy supports max daily/weekly realized loss, max journal entries/day, cooldown, max exposure and manual kill switch; risk sizing is blocked when guards trip.
 - [~] Guardrails use the manual options journal and do not see unjournaled trades or open/unrealized P&L.
 - [x] Add authenticated, user-scoped named risk presets with validation, duplicate-name protection, edit/delete and explicit apply to the active risk policy.
@@ -146,7 +148,7 @@ Legend:
 - [x] Add private owner-scoped options trade screenshot evidence: PNG/JPEG/WebP validation, 5 MB and 32 MP limits, up to five attachments per trade, authenticated preview/download/delete endpoints, safe response headers and file cleanup when evidence or parent trade is deleted.
 - [~] Deeper statistical attribution remains pending. Local private media storage is implemented; optional retention controls and documented encrypted backups are personal-data safeguards.
 - [x] Live read-only Upstox holdings/positions snapshot, NIFTY CE/PE Greeks and stress, NSE/BSE cash-equity/ETF sector concentration, multi-underlying equity/index F&O Greeks and combined cash/derivative delta-notional exposure are integrated with the portfolio workspace.
-- [~] Account entitlement/static-IP verification, unclassified sector coverage, commodity/currency/debt derivatives, historical broker portfolio VaR and unified margin/liquidation risk remain pending.
+- [~] Account entitlement/static-IP verification, unclassified sector coverage, commodity/currency/debt derivatives, historical broker portfolio VaR and unified margin/liquidation risk remain pending; broker-synced parallel-shock delta/gamma stress is now available for supported cash equity/ETF and equity/index F&O.
 
 ## 9. Security, compliance and reliability
 - [x] Token-authenticated personal endpoints and per-user ownership filters for alerts, journal records and saved SMC/options scans.
@@ -170,7 +172,7 @@ Legend:
 - [x] Add SMC review-journal API tests for provider snapshot capture, user scoping, manual outcome updates, and bullish/bearish/neutral candle follow-through.
 - [x] Deterministic tests cover provider behavior, SMC analytics, options analytics/risk, journal/alerts, market internals calculations and Upstox retry policy.
 - [x] Latest-head backend/frontend CI and security workflows pass, including the private journal screenshot evidence changes.
-- [ ] Add frontend component/integration tests and browser-based end-to-end workflows.
+- [~] Add frontend unit coverage for shared market tick batching, freshness validation and provider-snapshot-preserving quote overlays; broader component/integration tests and browser-based end-to-end workflows remain pending.
 - [ ] Add opt-in live Upstox smoke tests that never store credentials in CI.
 - [ ] Add load, timeout, retry, concurrency, reconnect and stale-data tests.
 - [ ] Complete manual QA for Upstox and Yahoo modes, including market-hours and closed-market behavior.

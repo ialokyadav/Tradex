@@ -728,3 +728,93 @@ def build_cross_asset_exposure(equity_result, derivatives_result):
             'Derivative gamma, theta and vega remain separate sensitivities and are not added to cash-equity market value.',
         ],
     }
+
+def build_cross_asset_stress(equity_result, derivatives_result, shock_percentages=(-10, -5, -2, 2, 5, 10)):
+    """Estimate parallel underlying-shock P&L across supported cash equity and NSE/BSE F&O.
+
+    Options use first- and second-order delta/gamma approximation. Volatility, time,
+    dividends, financing, margin, liquidation and execution costs are deliberately
+    excluded; this is a scenario sensitivity, not a forecast or VaR.
+    """
+    equity_positions = (equity_result or {}).get('positions') or []
+    derivative_positions = (derivatives_result or {}).get('positions') or []
+    skipped = []
+    valid_equity = []
+    valid_derivatives = []
+
+    for item in equity_positions:
+        try:
+            value = float(item.get('market_value'))
+            if not isfinite(value):
+                raise ValueError
+        except (TypeError, ValueError, OverflowError):
+            skipped.append({'instrument': item.get('trading_symbol') or 'Unknown', 'reason': 'Cash-equity market value is missing or invalid.'})
+            continue
+        valid_equity.append((item, value))
+
+    for item in derivative_positions:
+        exposure = item.get('exposure') or {}
+        try:
+            underlying_price = float(item.get('underlying_price'))
+            delta_units = float(exposure.get('delta_units'))
+            gamma_units = float(exposure.get('gamma_units') or 0)
+            if not all(isfinite(value) for value in (underlying_price, delta_units, gamma_units)) or underlying_price <= 0:
+                raise ValueError
+        except (TypeError, ValueError, OverflowError):
+            skipped.append({'instrument': item.get('trading_symbol') or 'Unknown', 'reason': 'Derivative underlying mark or delta/gamma exposure is missing or invalid.'})
+            continue
+        valid_derivatives.append((item, underlying_price, delta_units, gamma_units))
+
+    equity_gross = float(((equity_result or {}).get('summary') or {}).get('gross_market_value') or 0)
+    derivative_gross = float(((derivatives_result or {}).get('summary') or {}).get('gross_delta_notional') or 0)
+    gross_exposure = equity_gross + derivative_gross
+    scenarios = []
+
+    for raw_shock in shock_percentages:
+        try:
+            shock = float(raw_shock)
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if not isfinite(shock) or shock <= -100 or abs(shock) > 100:
+            continue
+        equity_pnl = sum(value * shock / 100 for _, value in valid_equity)
+        delta_pnl = 0.0
+        gamma_pnl = 0.0
+        for _, underlying_price, delta_units, gamma_units in valid_derivatives:
+            move = underlying_price * shock / 100
+            delta_pnl += delta_units * move
+            gamma_pnl += 0.5 * gamma_units * move * move
+        combined_pnl = equity_pnl + delta_pnl + gamma_pnl
+        scenarios.append({
+            'underlying_shock_percent': round(shock, 4),
+            'cash_equity_pnl': round(equity_pnl, 2),
+            'derivatives_delta_pnl': round(delta_pnl, 2),
+            'derivatives_gamma_pnl': round(gamma_pnl, 2),
+            'combined_estimated_pnl': round(combined_pnl, 2),
+            'gross_exposure_return_percent': round(combined_pnl / gross_exposure * 100, 4) if gross_exposure > 0 else None,
+        })
+
+    scenarios.sort(key=lambda item: item['underlying_shock_percent'])
+    available = bool(valid_equity or valid_derivatives)
+    return {
+        'status': 'AVAILABLE' if available else 'NO_ELIGIBLE_EXPOSURES',
+        'source': 'upstox',
+        'method': 'Parallel underlying price shock. Cash-equity P&L uses signed broker market value × shock. Derivatives use signed delta × underlying move plus 0.5 × signed gamma × move squared.',
+        'summary': {
+            'cash_equity_positions': len(valid_equity),
+            'derivative_positions': len(valid_derivatives),
+            'skipped_positions': len(skipped),
+            'gross_exposure_denominator': round(gross_exposure, 2),
+            'worst_tested_scenario': min(scenarios, key=lambda item: item['combined_estimated_pnl']) if scenarios else None,
+            'best_tested_scenario': max(scenarios, key=lambda item: item['combined_estimated_pnl']) if scenarios else None,
+        },
+        'scenarios': scenarios,
+        'skipped_positions': skipped,
+        'limitations': [
+            'This is a parallel underlying-shock sensitivity for supported NSE/BSE cash equities, ETFs and matched equity/index F&O only; it is not historical VaR, expected shortfall, a forecast or a maximum-loss guarantee.',
+            'Options use a local delta/gamma approximation. Implied-volatility/skew shifts, theta/time decay, dividends, financing, basis, liquidity, spreads, taxes, transaction costs, broker margin and liquidation are excluded.',
+            'Commodity, currency and debt instruments are not included. A partial or stale broker snapshot must not be interpreted as complete portfolio risk.',
+            'Gross exposure return uses cash-equity gross market value plus derivative gross delta-notional as a comparison denominator, not account NAV or available capital.',
+        ],
+        'disclaimer': 'Read-only scenario analysis. No broker orders are placed, modified or cancelled.',
+    }
