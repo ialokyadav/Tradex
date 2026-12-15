@@ -1380,6 +1380,16 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
           {brokerAggregateRisk.stress.scenarios?.length ? <div className="options-table-wrap"><table className="options-table"><thead><tr><th>UNDERLYING SHOCK</th><th>CASH EQUITY P&amp;L</th><th>DERIVATIVE DELTA</th><th>DERIVATIVE GAMMA</th><th>COMBINED EST. P&amp;L</th><th>GROSS EXPOSURE RETURN</th></tr></thead><tbody>{brokerAggregateRisk.stress.scenarios.map(item=><tr key={item.underlying_shock_percent}><td>{item.underlying_shock_percent > 0 ? '+' : ''}{fmt(item.underlying_shock_percent)}%</td><td>{money(item.cash_equity_pnl)}</td><td>{money(item.derivatives_delta_pnl)}</td><td>{money(item.derivatives_gamma_pnl)}</td><td className={item.combined_estimated_pnl >= 0 ? 'positive' : 'negative'}>{money(item.combined_estimated_pnl)}</td><td>{item.gross_exposure_return_percent == null ? '—' : fmt(item.gross_exposure_return_percent)+'%'}</td></tr>)}</tbody></table></div> : <div className="options-empty">No eligible positions for stress scenarios.</div>}
           <p className="options-footnote">{brokerAggregateRisk.stress.method} {brokerAggregateRisk.stress.limitations?.join(' ')}</p>
         </>}
+        {brokerAggregateRisk.historical_holdings_var && <><h4>Historical broker holdings VaR · Cash + supported equity/index F&O</h4>
+          <p className="options-footnote">Daily snapshots are stored locally when this broker risk view is opened. Prior-session signed quantities are marked using matching next-session broker prices for supported cash holdings and equity/index F&O contracts; cash balance and account NAV are excluded.</p>
+          <div className="options-kpis">
+            <div><small>95% HISTORICAL VaR</small><b>{brokerAggregateRisk.historical_holdings_var.historical_var?.confidence_levels?.['95']?.status === 'AVAILABLE' ? fmt(brokerAggregateRisk.historical_holdings_var.historical_var.confidence_levels['95'].var_loss_percent) + '%' : 'Need 60 intervals'}</b></div>
+            <div><small>95% EXPECTED SHORTFALL</small><b>{brokerAggregateRisk.historical_holdings_var.historical_var?.confidence_levels?.['95']?.status === 'AVAILABLE' ? fmt(brokerAggregateRisk.historical_holdings_var.historical_var.confidence_levels['95'].expected_shortfall_loss_percent) + '%' : 'Insufficient history'}</b></div>
+            <div><small>VALID DAILY INTERVALS</small><b>{brokerAggregateRisk.historical_holdings_var.observations ?? 0}</b></div>
+            <div><small>LOCAL SNAPSHOTS</small><b>{brokerAggregateRisk.historical_holdings_var.snapshot_count ?? 0}</b></div>
+          </div>
+          <p className="options-footnote">Snapshot write: {brokerAggregateRisk.snapshot_record?.status || 'NOT REPORTED'} · 99% estimates require 100 usable intervals. {brokerAggregateRisk.historical_holdings_var.limitations?.join(' ')}</p>
+        </>}
         <p className="options-footnote">{brokerAggregateRisk.combined.limitations?.join(' ')}</p>
       </section>}
       {brokerPortfolioGreeks && <section className="options-risk-policy">

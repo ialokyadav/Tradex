@@ -2545,6 +2545,9 @@ class BrokerPortfolioAggregateRiskAPITests(TestCase):
 
     @patch('ai_options.views.get_provider')
     def test_combines_sector_equity_and_non_nifty_option_delta_exposure(self, get_provider_mock):
+        from django.utils import timezone
+        if timezone.localtime().weekday() >= 5:
+            self.skipTest('Broker snapshot capture intentionally skips weekend dates.')
         provider = get_provider_mock.return_value
         provider.name = 'upstox'
         provider.portfolio_snapshot.return_value = {
@@ -2578,17 +2581,23 @@ class BrokerPortfolioAggregateRiskAPITests(TestCase):
             'NSE_EQ:RELIANCE': {'instrument_token': 'NSE_EQ|RELIANCE', 'timestamp': self.quote_time, 'last_price': 1000},
         }
 
-        response = self.client.get('/api/options/portfolio/broker/aggregate-risk/')
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.data['equity']['sector_breakdown'][0]['sector'], 'IT')
-        self.assertEqual(response.data['equity']['summary']['gross_market_value'], 15000)
-        self.assertEqual(response.data['derivatives']['summary']['delta_notional'], 25000)
-        self.assertEqual(response.data['combined']['summary']['combined_gross_delta_adjusted_exposure'], 40000)
-        self.assertEqual(response.data['stress']['status'], 'AVAILABLE')
-        self.assertEqual(response.data['stress']['summary']['cash_equity_positions'], 1)
-        self.assertEqual(response.data['stress']['summary']['derivative_positions'], 1)
-        self.assertEqual(response.data['derivatives']['positions'][0]['greeks_source'], 'UPSTOX_V3_OPTION_GREEK')
-        provider.option_greeks.assert_called_once_with(['NSE_FO|OPTION1'])
+        with TemporaryDirectory() as temporary_directory:
+            with override_settings(BASE_DIR=Path(temporary_directory)):
+                response = self.client.get('/api/options/portfolio/broker/aggregate-risk/')
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.data['equity']['sector_breakdown'][0]['sector'], 'IT')
+                self.assertEqual(response.data['equity']['summary']['gross_market_value'], 15000)
+                self.assertEqual(response.data['derivatives']['summary']['delta_notional'], 25000)
+                self.assertEqual(response.data['combined']['summary']['combined_gross_delta_adjusted_exposure'], 40000)
+                self.assertEqual(response.data['stress']['status'], 'AVAILABLE')
+                self.assertEqual(response.data['stress']['summary']['cash_equity_positions'], 1)
+                self.assertEqual(response.data['stress']['summary']['derivative_positions'], 1)
+                self.assertEqual(response.data['snapshot_record']['status'], 'RECORDED')
+                self.assertEqual(response.data['historical_holdings_var']['status'], 'INSUFFICIENT_HISTORY')
+                self.assertEqual(response.data['historical_holdings_var']['snapshot_count'], 1)
+                self.assertEqual(response.data['snapshot_record']['positions'], 2)
+                self.assertEqual(response.data['derivatives']['positions'][0]['greeks_source'], 'UPSTOX_V3_OPTION_GREEK')
+                provider.option_greeks.assert_called_once_with(['NSE_FO|OPTION1'])
 
     @patch('ai_options.views.get_provider')
     def test_stale_option_or_underlying_quote_is_excluded(self, get_provider_mock):
@@ -2669,3 +2678,71 @@ class CrossAssetStressTests(SimpleTestCase):
         self.assertEqual(result['status'], 'NO_ELIGIBLE_EXPOSURES')
         self.assertEqual(result['summary']['skipped_positions'], 1)
         self.assertEqual(result['skipped_positions'][0]['instrument'], 'UNKNOWN FUT')
+
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from .portfolio_history import broker_equity_historical_var, record_broker_equity_snapshot
+
+
+class BrokerPortfolioHistoryTests(SimpleTestCase):
+    def test_daily_private_snapshots_build_broker_portfolio_historical_var(self):
+        with TemporaryDirectory() as temporary_directory:
+            with override_settings(BASE_DIR=Path(temporary_directory)):
+                captured_at = datetime(2026, 1, 1, tzinfo=timezone.utc)
+                index = 0
+                while index < 62:
+                    if captured_at.weekday() >= 5:
+                        captured_at += timedelta(days=1)
+                        continue
+                    price = 100 - index * 0.1
+                    recorded = record_broker_equity_snapshot({
+                        'status': 'AVAILABLE',
+                        'positions': [{
+                            'instrument_key': 'NSE_EQ|TEST123',
+                            'trading_symbol': 'TEST',
+                            'segment': 'NSE_EQ',
+                            'quantity_units': 10,
+                            'last_price': price,
+                        }],
+                    }, captured_at=captured_at.isoformat(), derivatives_result={
+                        'positions': [{
+                            'instrument_key': 'NSE_FO|TESTCE',
+                            'trading_symbol': 'TEST CE',
+                            'segment': 'NSE_FO',
+                            'quantity_units': 2,
+                            'last_price': 10 - index * 0.01,
+                        }],
+                    })
+                    self.assertEqual(recorded['status'], 'RECORDED')
+                    captured_at += timedelta(days=1)
+                    index += 1
+
+                result = broker_equity_historical_var()
+                self.assertEqual(result['status'], 'AVAILABLE')
+                self.assertEqual(result['snapshot_count'], 62)
+                self.assertEqual(result['observations'], 61)
+                self.assertEqual(result['historical_var']['confidence_levels']['95']['status'], 'AVAILABLE')
+                self.assertGreater(result['historical_var']['confidence_levels']['95']['var_loss_percent'], 0)
+                self.assertEqual(result['historical_var']['confidence_levels']['99']['status'], 'INSUFFICIENT_HISTORY')
+
+    def test_incomplete_mark_coverage_skips_interval(self):
+        with TemporaryDirectory() as temporary_directory:
+            with override_settings(BASE_DIR=Path(temporary_directory)):
+                day_one = datetime(2026, 3, 2, tzinfo=timezone.utc)
+                day_two = day_one + timedelta(days=1)
+                record_broker_equity_snapshot({
+                    'positions': [
+                        {'instrument_key': 'NSE_EQ|A', 'trading_symbol': 'A', 'quantity_units': 10, 'last_price': 100},
+                        {'instrument_key': 'NSE_EQ|B', 'trading_symbol': 'B', 'quantity_units': 10, 'last_price': 100},
+                    ],
+                }, captured_at=day_one.isoformat())
+                record_broker_equity_snapshot({
+                    'positions': [
+                        {'instrument_key': 'NSE_EQ|A', 'trading_symbol': 'A', 'quantity_units': 10, 'last_price': 99},
+                    ],
+                }, captured_at=day_two.isoformat())
+                result = broker_equity_historical_var()
+                self.assertEqual(result['observations'], 0)
+                self.assertEqual(result['skipped_intervals'], 1)
+                self.assertEqual(result['status'], 'INSUFFICIENT_HISTORY')
