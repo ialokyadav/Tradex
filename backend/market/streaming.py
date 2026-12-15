@@ -7,10 +7,12 @@ import json
 import logging
 import os
 import re
+import requests
 import time
 import uuid
 from datetime import datetime, timezone
 from hashlib import sha256
+from urllib.parse import urlparse
 
 from django.conf import settings
 from django.core.cache import cache
@@ -32,6 +34,34 @@ def upstox_websocket_headers(access_token):
         f'Authorization: Bearer {token}',
         'Accept: */*',
     ]
+
+
+def authorize_upstox_market_feed(access_token, timeout=10):
+    """Obtain the one-time V3 WebSocket URI without logging or returning credentials."""
+    token = str(access_token or '').strip()
+    if not token:
+        raise ValueError('An Upstox access token is required.')
+    try:
+        response = requests.get(
+            'https://api.upstox.com/v3/feed/market-data-feed/authorize',
+            headers={
+                'Authorization': f'Bearer {token}',
+                'Accept': 'application/json',
+            },
+            timeout=timeout,
+        )
+        response.raise_for_status()
+        payload = response.json()
+    except requests.RequestException:
+        raise RuntimeError('Upstox V3 market-feed authorization request failed.') from None
+    except ValueError:
+        raise RuntimeError('Upstox V3 market-feed authorization returned invalid JSON.') from None
+
+    authorized_uri = ((payload or {}).get('data') or {}).get('authorized_redirect_uri')
+    parsed = urlparse(str(authorized_uri or ''))
+    if parsed.scheme != 'wss' or not parsed.hostname or not parsed.hostname.lower().endswith('.upstox.com'):
+        raise RuntimeError('Upstox V3 authorization did not return a trusted secure WebSocket URI.')
+    return authorized_uri
 
 
 def subscription_message(instrument_keys, mode='full'):
@@ -299,36 +329,35 @@ def run_upstox_market_stream(instrument_keys=None, mode='full'):
             )
 
         def on_error(ws, error):
-            logger.warning('Upstox market stream error: %s', error)
-            _set_stream_status(status='RECONNECTING', last_error=str(error)[:240])
+            logger.warning('Upstox market stream error: %s', type(error).__name__)
+            _set_stream_status(status='RECONNECTING', last_error='WebSocket connection error; see local service logs.')
 
         def on_close(ws, close_status_code, close_msg):
             _set_stream_status(
                 status='RECONNECTING',
                 closed_at=datetime.now(timezone.utc).isoformat(),
                 close_code=close_status_code,
-                last_error=str(close_msg)[:240] if close_msg else None,
+                last_error='WebSocket connection closed.' if close_msg else None,
             )
 
-        app = websocket.WebSocketApp(
-            'wss://api.upstox.com/v3/feed/market-data-feed',
-            header=upstox_websocket_headers(token),
-            on_open=on_open,
-            on_message=on_message,
-            on_ping=on_ping,
-            on_pong=on_pong,
-            on_error=on_error,
-            on_close=on_close,
-        )
-
         try:
+            authorized_uri = authorize_upstox_market_feed(token)
+            app = websocket.WebSocketApp(
+                authorized_uri,
+                on_open=on_open,
+                on_message=on_message,
+                on_ping=on_ping,
+                on_pong=on_pong,
+                on_error=on_error,
+                on_close=on_close,
+            )
             app.run_forever(ping_interval=20, ping_timeout=10)
         except KeyboardInterrupt:
             _set_stream_status(status='STOPPED', stopped_at=datetime.now(timezone.utc).isoformat())
             raise
         except Exception as exc:
-            logger.exception('Upstox market stream loop failed.')
-            _set_stream_status(status='RECONNECTING', last_error=f'{type(exc).__name__}: {exc}'[:240])
+            logger.warning('Upstox market stream reconnecting after %s.', type(exc).__name__)
+            _set_stream_status(status='RECONNECTING', last_error=f'{type(exc).__name__}: authorization/socket attempt failed')
 
         reconnect_attempt += 1
         delay = min(30, 2 ** min(reconnect_attempt - 1, 5))
