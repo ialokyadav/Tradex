@@ -132,7 +132,8 @@ def broker_equity_historical_var():
 
     Each return marks the previous session's signed quantities against today's
     broker marks. Only common instrument keys are used; days with large gaps or
-    less than 80% gross-notional mark coverage are skipped.
+    less than 80% gross-notional mark coverage are skipped. The scope includes
+    supported cash equities/ETFs and NSE/BSE equity/index F&O only.
     """
     snapshots = _load_snapshots()
     returns = []
@@ -204,6 +205,7 @@ def broker_equity_historical_var():
     metrics['limitations'] = [
         'This includes supported NSE/BSE cash-equity/ETF holdings and matched equity/index F&O contracts only; cash balance, leverage, external deposits/withdrawals, commodity/currency/debt instruments and account NAV are excluded.',
         'Each interval marks prior-session signed quantities using matching current broker marks. Intraday trades, dividends, corporate actions, expired or missing contracts and position changes can make returns incomplete.',
+        'The gross denominator uses cash-equity/ETF market value, futures notional and options premium market value; it is not account NAV or delta-adjusted capital.',
         'Only intervals with at least 80% gross-notional mark coverage and no more than three calendar days between snapshots are included.',
         'Empirical VaR and Expected Shortfall are historical estimates, not forecasts, maximum-loss guarantees, broker margin or liquidation estimates.',
     ]
