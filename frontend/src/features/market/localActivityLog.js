@@ -8,8 +8,8 @@ function defaultStorage() {
 
 function safeText(value, maxLength) {
   return String(value ?? '')
-    .replace(/\\bBearer\\s+[^\\s]+/gi, 'Bearer [redacted]')
-    .replace(/(access_token|refresh_token|token|secret|password)=([^&\\s]+)/gi, '$1=[redacted]')
+    .replace(/\bBearer\s+[^\s]+/gi, 'Bearer [redacted]')
+    .replace(/(access_token|refresh_token|token|secret|password)=([^&\s]+)/gi, '$1=[redacted]')
     .slice(0, maxLength);
 }
 
