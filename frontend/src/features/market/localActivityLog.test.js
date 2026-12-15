@@ -28,9 +28,10 @@ test('activity events persist only safe, bounded metadata', () => {
   assert.equal(events[0].metadata.symbol, 'NIFTY 50');
   assert.equal('access_token' in events[0].metadata, false);
   assert.equal('password' in events[0].metadata, false);
-  const redacted = appendActivityEvent('system', 'Bearer super-secret token=hidden', { note: 'refresh_token=private' }, storage, now);
+  const redacted = appendActivityEvent('system', 'Bearer super-secret token=hidden api_key=also-hidden', { note: 'refresh_token=private', api_key: 'must-not-persist' }, storage, now);
   assert.equal(redacted.message.includes('super-secret'), false);
   assert.equal(redacted.message.includes('hidden'), false);
+  assert.equal('api_key' in redacted.metadata, false);
   assert.equal(readActivityEvents(storage)[0].metadata.note, 'refresh_token=[redacted]');
 });
 
