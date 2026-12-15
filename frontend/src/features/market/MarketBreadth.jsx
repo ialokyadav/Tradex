@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import './market-breadth.css';
 import { MARKET_WIDGET_REFRESH_OPTIONS, getMarketWidgetFreshness, normalizeMarketWidgetRefreshInterval } from './marketWidgetRefreshPolicy.js';
 
@@ -16,8 +16,11 @@ export default function MarketBreadth({ provider = 'upstox' }) {
   const [refreshSeconds, setRefreshSeconds] = useState(() => { try { return normalizeMarketWidgetRefreshInterval(localStorage.getItem('tradex_market_breadth_refresh_seconds'), provider); } catch { return normalizeMarketWidgetRefreshInterval(null, provider); } });
   const [lastUpdatedAt, setLastUpdatedAt] = useState(null);
   const [freshnessNow, setFreshnessNow] = useState(Date.now());
+  const refreshInFlightRef = useRef(false);
 
   const refresh = useCallback(async () => {
+    if (refreshInFlightRef.current) return;
+    refreshInFlightRef.current = true;
     setLoading(true);
     setError('');
     const requests = [
@@ -54,6 +57,7 @@ export default function MarketBreadth({ provider = 'upstox' }) {
       setFreshnessNow(Date.now());
     }
     setLoading(false);
+    refreshInFlightRef.current = false;
   }, [provider, breadthScope]);
 
   useEffect(() => {
