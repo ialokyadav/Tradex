@@ -1630,6 +1630,8 @@ class WeightedPortfolioCorrelationAPITests(TestCase):
         self.assertGreater(risk['annualized_volatility_percent'], 0)
         self.assertAlmostEqual(risk['concentration_hhi'], 0.52, places=4)
         self.assertEqual(len(risk['risk_contributions']), 2)
+        self.assertEqual(risk['historical_var']['method'], 'EMPIRICAL_HISTORICAL')
+        self.assertEqual(risk['historical_var']['confidence_levels']['95']['status'], 'INSUFFICIENT_HISTORY')
 
     def test_weighted_risk_is_unavailable_when_one_symbol_has_no_real_returns(self):
         class Provider:
