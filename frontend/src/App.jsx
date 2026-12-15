@@ -60,7 +60,7 @@ function MarketStreamPanel({ provider, user }) {
 
 function MultiChartWorkspace({ stocks, provider }) {
   const [linkedRange, setLinkedRange] = useState('15m');
-  const [layout, setLayout = useState(() => localStorage.getItem('tradex_multi_chart_layout') === '4' ? 4 : 2);
+  const [layout, setLayout] = useState(() => localStorage.getItem('tradex_multi_chart_layout') === '4' ? 4 : 2);
   const [symbols, setSymbols] = useState(() => {
     try { return JSON.parse(localStorage.getItem('tradex_multi_chart_symbols') || '[]'); }
     catch { return []; }
