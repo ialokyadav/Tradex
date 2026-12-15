@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 
 function candleTimeKey(candle) {
   const value = candle?.time ?? candle?.timestamp ?? candle?.ts;
@@ -72,6 +72,7 @@ export default function PriceChart({ stock, provider, linkedRange, onLinkedRange
   const [hasMoreCandles, setHasMoreCandles] = useState(false);
   const [isLoadingOlder, setIsLoadingOlder] = useState(false);
   const [olderCandlesError, setOlderCandlesError] = useState('');
+  const historyExpandedRef = useRef(false);
   const [chartSource, setChartSource] = useState('loading');
   const [orderBlocks, setOrderBlocks] = useState([]);
   const [structure, setStructure] = useState(null);
@@ -108,6 +109,7 @@ export default function PriceChart({ stock, provider, linkedRange, onLinkedRange
   useEffect(() => {
     let alive = true;
     const interval = ({ '5m': '5min', '15m': '15min', '1H': '1h', '4H': '4h', '1D': '1day' })[range] || '15min';
+    historyExpandedRef.current = false;
     setCandles([]);
     setNextBefore(null);
     setHasMoreCandles(false);
@@ -178,8 +180,10 @@ export default function PriceChart({ stock, provider, linkedRange, onLinkedRange
           candleResult.value.candles.forEach(item => byTime.set(candleTimeKey(item), item));
           return [...byTime.values()].sort((a, b) => Date.parse(a.time) - Date.parse(b.time));
         });
-        setNextBefore(current => current || candleResult.value.next_before || null);
-        setHasMoreCandles(current => current || Boolean(candleResult.value.has_more));
+        if (!historyExpandedRef.current) {
+          setNextBefore(current => current || candleResult.value.next_before || null);
+          setHasMoreCandles(current => current || Boolean(candleResult.value.has_more));
+        }
         setChartSource(candleResult.value.source || provider);
       } else {
         setCandles([]);
@@ -211,6 +215,7 @@ export default function PriceChart({ stock, provider, linkedRange, onLinkedRange
       const data = await response.json();
       if (!response.ok) throw new Error(data.detail || 'Unable to load older candles.');
       const older = Array.isArray(data.candles) ? data.candles : [];
+      historyExpandedRef.current = true;
       if (!older.length || data.next_before === nextBefore) {
         setHasMoreCandles(false);
         setNextBefore(null);
