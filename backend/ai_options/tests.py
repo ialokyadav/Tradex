@@ -2669,3 +2669,57 @@ class CrossAssetStressTests(SimpleTestCase):
         self.assertEqual(result['status'], 'NO_ELIGIBLE_EXPOSURES')
         self.assertEqual(result['summary']['skipped_positions'], 1)
         self.assertEqual(result['skipped_positions'][0]['instrument'], 'UNKNOWN FUT')
+
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from .portfolio_history import broker_equity_historical_var, record_broker_equity_snapshot
+
+
+class BrokerPortfolioHistoryTests(SimpleTestCase):
+    def test_daily_private_snapshots_build_cash_equity_historical_var(self):
+        with TemporaryDirectory() as temporary_directory:
+            with override_settings(BASE_DIR=Path(temporary_directory)):
+                for index in range(62):
+                    captured_at = datetime(2026, 1, 1, tzinfo=timezone.utc) + timedelta(days=index)
+                    price = 100 - index * 0.1
+                    recorded = record_broker_equity_snapshot({
+                        'status': 'AVAILABLE',
+                        'positions': [{
+                            'instrument_key': 'NSE_EQ|TEST123',
+                            'trading_symbol': 'TEST',
+                            'segment': 'NSE_EQ',
+                            'quantity_units': 10,
+                            'last_price': price,
+                        }],
+                    }, captured_at=captured_at.isoformat())
+                    self.assertEqual(recorded['status'], 'RECORDED')
+
+                result = broker_equity_historical_var()
+                self.assertEqual(result['status'], 'AVAILABLE')
+                self.assertEqual(result['snapshot_count'], 62)
+                self.assertEqual(result['observations'], 61)
+                self.assertEqual(result['historical_var']['confidence_levels']['95']['status'], 'AVAILABLE')
+                self.assertGreater(result['historical_var']['confidence_levels']['95']['var_loss_percent'], 0)
+                self.assertEqual(result['historical_var']['confidence_levels']['99']['status'], 'INSUFFICIENT_HISTORY')
+
+    def test_incomplete_mark_coverage_skips_interval(self):
+        with TemporaryDirectory() as temporary_directory:
+            with override_settings(BASE_DIR=Path(temporary_directory)):
+                day_one = datetime(2026, 3, 1, tzinfo=timezone.utc)
+                day_two = day_one + timedelta(days=1)
+                record_broker_equity_snapshot({
+                    'positions': [
+                        {'instrument_key': 'NSE_EQ|A', 'trading_symbol': 'A', 'quantity_units': 10, 'last_price': 100},
+                        {'instrument_key': 'NSE_EQ|B', 'trading_symbol': 'B', 'quantity_units': 10, 'last_price': 100},
+                    ],
+                }, captured_at=day_one.isoformat())
+                record_broker_equity_snapshot({
+                    'positions': [
+                        {'instrument_key': 'NSE_EQ|A', 'trading_symbol': 'A', 'quantity_units': 10, 'last_price': 99},
+                    ],
+                }, captured_at=day_two.isoformat())
+                result = broker_equity_historical_var()
+                self.assertEqual(result['observations'], 0)
+                self.assertEqual(result['skipped_intervals'], 1)
+                self.assertEqual(result['status'], 'INSUFFICIENT_HISTORY')
