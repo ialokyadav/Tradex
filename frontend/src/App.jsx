@@ -827,6 +827,24 @@ function App() {
 
   if (page === 'landing') return <LandingPage onOpenDashboard={() => setPage('overview')} onSignIn={() => { setPage('overview'); setShowLogin(true); }} indices={indices} stocks={stocks} sectors={sectors} provider={provider}/>;
 
+
+  function clearActivityHistory() {
+    clearActivityEvents();
+    setActivityEvents([]);
+    logActivity('system', 'Local activity history cleared');
+  }
+
+  function exportActivityHistory() {
+    const payload = JSON.stringify(activityEvents, null, 2);
+    const blob = new Blob([payload], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'tradex-activity-' + new Date().toISOString().slice(0, 10) + '.json';
+    link.click();
+    URL.revokeObjectURL(url);
+  }
+
   return <MarketDataProvider provider={provider} user={user}>\n      <WatchlistAlertSync stocks={stocks} watchlistAlerts={watchlistAlerts} setWatchlistAlerts={setWatchlistAlerts} provider={provider} updatedAt={updatedAt} marketSource={marketSource} notifiedAlertsRef={notifiedWatchlistAlertsRef} logActivity={logActivity}/> <div className="app-shell"><MarketStateSync stocks={stocks} setStocks={setStocks} selected={selected} setSelected={setSelected} provider={provider} />
     <aside className={`sidebar ${sidebarOpen ? 'open' : ''}`}>
       <div className="brand-row"><span className="brand-mark">T</span><span className="brand-name">Trade<span>X</span><small>MARKET INTELLIGENCE</small></span><button className="sidebar-close" onClick={() => setSidebarOpen(false)}><X size={18}/></button></div>
