@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { chunkInstrumentKeys, isFreshMarketTick, overlayQuoteWithLiveTick } from './marketDataUtils.js';
+import { applyLiveTickToSnapshot, chunkInstrumentKeys, isFreshMarketTick, overlayQuoteWithLiveTick } from './marketDataUtils.js';
 
 test('instrument subscriptions are deduplicated and batched within gateway limit', () => {
   const keys = Array.from({ length: 121 }, (_, index) => 'NSE|KEY' + index).concat('NSE|KEY0');
@@ -46,4 +46,18 @@ test('a fresh tick without a field preserves the snapshot value', () => {
   assert.equal(result.ltp, 101);
   assert.equal(result.bid, 99);
   assert.equal(result.ask, 101);
+});
+
+test('dashboard prices revert to the real provider snapshot when a live tick becomes stale', () => {
+  const now = Date.parse('2026-12-16T10:00:00.000Z');
+  const snapshot = { price: 100, change: 1.5, previous_close: 98.52 };
+  const fresh = { received_at: new Date(now - 1000).toISOString(), exchange_timestamp: new Date(now - 900).toISOString(), ltp: 102 };
+  const live = applyLiveTickToSnapshot(snapshot, fresh, now);
+  assert.equal(live.price, 102);
+  assert.equal(live.price_source, 'UPSTOX_V3_LIVE');
+  const stale = { ...fresh, received_at: new Date(now - 31000).toISOString() };
+  const restored = applyLiveTickToSnapshot(live, stale, now);
+  assert.equal(restored.price, 100);
+  assert.equal(restored.change, 1.5);
+  assert.equal(restored.price_source, 'UPSTOX_REST_SNAPSHOT');
 });
