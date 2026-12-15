@@ -6,7 +6,7 @@ from ai_options.portfolio_history import broker_equity_historical_var, record_br
 
 
 class Command(BaseCommand):
-    help = 'Capture a private daily Upstox cash-equity/ETF portfolio snapshot for historical risk analysis.'
+    help = 'Capture a private daily Upstox cash-equity/ETF and equity/index F&O snapshot for historical risk analysis.'
 
     def handle(self, *args, **options):
         try:
@@ -26,7 +26,7 @@ class Command(BaseCommand):
 
         history = broker_equity_historical_var()
         self.stdout.write(self.style.SUCCESS(
-            f"Recorded {recorded['positions']} cash-equity/ETF positions for {recorded['session_date']}. "
+            f"Recorded {recorded['positions']} supported cash and derivatives positions for {recorded['session_date']}. "
             f"Historical VaR observations: {history['observations']}."
         ))
         if history['status'] != 'AVAILABLE':
