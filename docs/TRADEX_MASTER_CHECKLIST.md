@@ -47,6 +47,7 @@ Legend:
 - [ ] Add historical candle pagination and documented corporate-action adjustment behavior.
 - [x] Add optional Upstox V3 Protobuf streaming worker, Redis Channels fanout, reconnect/backoff, heartbeats, authenticated ASGI browser subscriptions and a server-side instrument allowlist.
 - [x] Overview stream panel shows only received ticks, last-tick freshness, worker heartbeat and explicit not-running/unsupported-provider states.
+- [x] One authenticated browser WebSocket connection is shared through a React market-data context; options-chain rows overlay exact-contract V3 ticks only while their received timestamps are within 30 seconds, otherwise retaining the explicitly labelled provider snapshot.
 - [~] Live Upstox credential/entitlement/Redis smoke test, option-contract subscriptions, connection orchestration across multiple workers, and load/backpressure testing remain pending; Yahoo remains REST-only.
 
 ## 4. Smart Money Concepts (SMC)
