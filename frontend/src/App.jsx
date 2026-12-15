@@ -58,15 +58,25 @@ function MarketStreamPanel({ provider, user }) {
 }
 
 function MarketStateSync({ stocks, setStocks, selected, setSelected, provider }) {
-  const { ticks } = useMarketData();
+  const { ticks, tickAgeSeconds } = useMarketData();
   useEffect(() => {
     if (provider !== 'upstox') return;
     const applyTick = item => {
       const tick = item?.instrument_key ? ticks[item.instrument_key] : null;
-      if (!tick?.received_at || tick.ltp == null) return item;
-      const age = Date.now() - new Date(tick.received_at).getTime();
+      const age = tick?.received_at ? Date.now() - new Date(tick.received_at).getTime() : Infinity;
+      const hasFreshTick = Number.isFinite(age) && age >= -5000 && age <= 30000 && tick?.ltp != null;
+      if (!hasFreshTick) {
+        if (item.price_source !== 'UPSTOX_V3_LIVE') return item;
+        return {
+          ...item,
+          price: item.provider_snapshot_price ?? item.price,
+          change: item.provider_snapshot_change ?? item.change,
+          price_source: 'UPSTOX_REST_SNAPSHOT',
+          last_price_updated_at: null,
+        };
+      }
       const price = Number(tick.ltp);
-      if (!Number.isFinite(age) || age < -5000 || age > 30000 || !Number.isFinite(price) || price <= 0) return item;
+      if (!Number.isFinite(price) || price <= 0) return item;
       const previousClose = Number(item.previous_close);
       const change = Number.isFinite(previousClose) && previousClose > 0
         ? Number(((price - previousClose) / previousClose * 100).toFixed(2))
@@ -75,6 +85,8 @@ function MarketStateSync({ stocks, setStocks, selected, setSelected, provider })
       if (item.price === price && item.last_price_updated_at === tickTimestamp) return item;
       return {
         ...item,
+        provider_snapshot_price: item.provider_snapshot_price ?? item.price,
+        provider_snapshot_change: item.provider_snapshot_change ?? item.change,
         price,
         change,
         last_price_updated_at: tickTimestamp,
@@ -91,7 +103,7 @@ function MarketStateSync({ stocks, setStocks, selected, setSelected, provider })
       return changed ? next : current;
     });
     setSelected(current => current ? applyTick(current) : current);
-  }, [ticks, stocks, selected, provider, setStocks, setSelected]);
+  }, [ticks, tickAgeSeconds, stocks, selected, provider, setStocks, setSelected]);
   return null;
 }
 
