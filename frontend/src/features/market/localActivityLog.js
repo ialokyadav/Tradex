@@ -1,6 +1,6 @@
 const STORAGE_KEY = 'tradex_local_activity_log';
 const MAX_EVENTS = 500;
-const BLOCKED_METADATA_KEY = /(token|secret|password|authorization|credential|cookie|url|access.?key)/i;
+const BLOCKED_METADATA_KEY = /(token|secret|password|authorization|credential|cookie|url|access.?key|api.?key)/i;
 
 function defaultStorage() {
   try { return globalThis.localStorage; } catch { return null; }
@@ -9,7 +9,7 @@ function defaultStorage() {
 function safeText(value, maxLength) {
   return String(value ?? '')
     .replace(/\bBearer\s+[^\s]+/gi, 'Bearer [redacted]')
-    .replace(/(access_token|refresh_token|token|secret|password)=([^&\s]+)/gi, '$1=[redacted]')
+    .replace(/(access_token|refresh_token|api_key|client_secret|authorization|token|secret|password)=([^&\s]+)/gi, '$1=[redacted]')
     .slice(0, maxLength);
 }
 
