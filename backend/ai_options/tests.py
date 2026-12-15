@@ -2587,6 +2587,9 @@ class BrokerPortfolioAggregateRiskAPITests(TestCase):
         self.assertEqual(response.data['stress']['status'], 'AVAILABLE')
         self.assertEqual(response.data['stress']['summary']['cash_equity_positions'], 1)
         self.assertEqual(response.data['stress']['summary']['derivative_positions'], 1)
+        self.assertEqual(response.data['snapshot_record']['status'], 'RECORDED')
+        self.assertEqual(response.data['historical_holdings_var']['status'], 'INSUFFICIENT_HISTORY')
+        self.assertEqual(response.data['historical_holdings_var']['snapshot_count'], 1)
         self.assertEqual(response.data['derivatives']['positions'][0]['greeks_source'], 'UPSTOX_V3_OPTION_GREEK')
         provider.option_greeks.assert_called_once_with(['NSE_FO|OPTION1'])
 
