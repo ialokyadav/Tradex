@@ -45,7 +45,7 @@ Legend:
 - [x] Persistent two-up/four-up multi-chart layouts, linked timeframe controls and timestamp-synchronized crosshairs.
 - [x] Horizontal levels, trendlines, Fibonacci retracements, rectangles, persistent two-up/four-up layouts, linked timeframes and synchronized crosshairs.
 - [x] Per-symbol Classic, Trend, Intraday, Volatility and All-indicator chart templates, custom EMA periods and Bollinger period/deviation settings are saved per symbol.
-- [ ] Add historical candle pagination and documented corporate-action adjustment behavior.
+- [~] Cursor-based historical candle pagination for Upstox and Yahoo is implemented and connected to the chart's Load older candles control; provider retention windows still bound available history. TradeX applies no additional split/dividend adjustment; Yahoo requests raw OHLC and corporate-action discontinuities remain possible.
 - [x] Add optional Upstox V3 Protobuf streaming worker, Redis Channels fanout, reconnect/backoff, heartbeats, authenticated ASGI browser subscriptions and a server-side instrument allowlist.
 - [x] Overview stream panel shows only received ticks, last-tick freshness, worker heartbeat and explicit not-running/unsupported-provider states.
 - [x] One authenticated browser WebSocket connection is shared through a React market-data context; dashboard equities, the selected chart's live LTP and options-chain rows consume exact-instrument V3 ticks only while their received timestamps are within 30 seconds, otherwise retaining the provider snapshot.
