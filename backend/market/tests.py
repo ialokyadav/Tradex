@@ -798,6 +798,34 @@ class UpstoxFullMarketQuotesV3Tests(SimpleTestCase):
         self.assertEqual(result['coverage_percent'], 100)
         self.assertIsNone(result['new_52_week_highs'])
 
+    def test_exchange_wide_breadth_reports_failed_batches_as_missing_coverage(self):
+        provider = UpstoxMarketDataProvider()
+        universe = {f'STOCK{index:04d}': f'NSE_EQ|STOCK{index:04d}' for index in range(501)}
+        provider._instruments = lambda: universe
+        calls = []
+
+        def quotes(keys):
+            calls.append(keys)
+            if len(calls) == 1:
+                raise MarketDataError('temporary quote batch failure')
+            return {
+                keys[0].replace('|', ':'): {
+                    'instrument_token': keys[0],
+                    'last_price': 99,
+                    'volume': 5,
+                    'ohlc': {'close': 100, 'high': 100, 'low': 98},
+                },
+            }
+
+        provider.full_market_quotes = quotes
+        result = provider.exchange_wide_breadth()
+
+        self.assertEqual(result['status'], 'PARTIAL')
+        self.assertEqual(result['failed_quote_batches'], 1)
+        self.assertEqual(result['received_instruments'], 1)
+        self.assertEqual(result['missing_instruments'], 500)
+        self.assertLess(result['coverage_percent'], 1)
+
 
 
 
