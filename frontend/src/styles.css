@@ -104,3 +104,5 @@
 @media(max-width:760px){.multi-chart-grid{grid-template-columns:minmax(0,1fr)}}
 
 .chart-settings{margin:8px 0 12px;padding:8px 10px;border:1px solid #263548;border-radius:7px;background:#101722}.chart-settings summary{cursor:pointer;color:#9cacc0;font:700 9px 'DM Mono',monospace;letter-spacing:.5px}.chart-settings-fields{display:flex;flex-wrap:wrap;gap:10px;margin-top:10px}.chart-settings-fields label{display:flex;align-items:center;gap:6px;color:#8191a6;font-size:8px}.chart-settings-fields input{width:64px;min-width:0;padding:6px 7px;border:1px solid #2a3a4d;border-radius:5px;background:#0b131d;color:#dce5ef;font:10px 'DM Mono',monospace}
+
+.refresh-policy{display:flex;align-items:center;gap:7px;color:#7f90a5;font:700 8px 'DM Mono',monospace;letter-spacing:.7px;white-space:nowrap}.refresh-policy select{min-width:84px;padding:7px 9px;font-size:10px}.refresh-btn:disabled{opacity:.55;cursor:wait}.updated-label.stale{color:#d6a45c}.data-notice.stale{border-color:rgba(214,164,92,.35);background:rgba(214,164,92,.07);color:#d9b47a}.data-notice.stale span{color:#e0ad60}
