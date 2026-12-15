@@ -33,7 +33,7 @@ Legend:
 - [x] Apply NSE/CMTR/72260 cash-equity-only 15 January 2026 addendum and report cash-equity versus F&O session estimates independently.
 - [~] Future years are shown unavailable until their official NSE circular is incorporated; automatic holiday updates, F&O expiry calendar and broader event calendar remain pending.
 - [~] Watchlist CRUD and symbol-price alert foundation exist; configurable sorting, columns and dedicated watchlist alert workflow remain.
-- [ ] Add a configurable intraday market dashboard with per-widget refresh policy and consistent stale-feed indicators.
+- [~] Overview market snapshot has configurable 0/15/30/60/120/300-second refresh policy (Yahoo is rate-limited to at least 60 seconds), preserves last-known provider data on refresh failure, and shows age-based stale warnings; per-widget policies for independently fetched feature workspaces remain pending.
 
 ## 3. Charts and technical analysis
 - [x] OHLC chart and Smart Money overlays.
