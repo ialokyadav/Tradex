@@ -1,3 +1,4 @@
+import sqlite3
 import tarfile
 from django.core.management.base import BaseCommand, CommandError
 
@@ -21,7 +22,7 @@ class Command(BaseCommand):
                 confirm=True,
                 safety_backup_dir=options.get('safety_backup_dir'),
             )
-        except (OSError, ValueError, tarfile.TarError) as exc:
+        except (OSError, ValueError, sqlite3.Error, tarfile.TarError) as exc:
             raise CommandError(str(exc)) from exc
         self.stdout.write(self.style.SUCCESS(f"Backup restored: {result['archive']}"))
         self.stdout.write(
