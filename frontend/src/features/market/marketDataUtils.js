@@ -31,3 +31,34 @@ export function overlayQuoteWithLiveTick(quote, tick, now = Date.now(), maxAgeMs
     live_source: 'UPSTOX_V3',
   };
 }
+
+export function applyLiveTickToSnapshot(item, tick, now = Date.now(), maxAgeMs = 30000) {
+  if (!item) return item;
+  if (!tick?.ltp || !isFreshMarketTick(tick, now, maxAgeMs)) {
+    if (item.price_source !== 'UPSTOX_V3_LIVE') return item;
+    return {
+      ...item,
+      price: item.provider_snapshot_price ?? item.price,
+      change: item.provider_snapshot_change ?? item.change,
+      price_source: 'UPSTOX_REST_SNAPSHOT',
+      last_price_updated_at: null,
+    };
+  }
+  const price = Number(tick.ltp);
+  if (!Number.isFinite(price) || price <= 0) return item;
+  const previousClose = Number(item.previous_close);
+  const change = Number.isFinite(previousClose) && previousClose > 0
+    ? Number(((price - previousClose) / previousClose * 100).toFixed(2))
+    : item.change;
+  const timestamp = tick.exchange_timestamp || tick.received_at;
+  if (item.price === price && item.last_price_updated_at === timestamp) return item;
+  return {
+    ...item,
+    provider_snapshot_price: item.provider_snapshot_price ?? item.price,
+    provider_snapshot_change: item.provider_snapshot_change ?? item.change,
+    price,
+    change,
+    last_price_updated_at: timestamp,
+    price_source: 'UPSTOX_V3_LIVE',
+  };
+}
