@@ -427,3 +427,11 @@ Official provider docs: [V3 feed authorization](https://upstox.com/developer/api
 #### Stream reconnect behavior
 
 The Upstox V3 worker uses bounded exponential reconnect backoff (1, 2, 4, 8, 16, then 30 seconds). Repeated short-lived connections do not reset retry history; it resets only after a connection remains open for at least 30 seconds. This protects the private workstation from rapid reconnect loops during upstream or local Redis/network instability.
+
+### Broker portfolio volatility and time-decay stress
+
+The broker aggregate-risk workspace includes a separate option-only vega/theta scenario grid for supported NSE/BSE equity and index CE/PE positions with fresh Upstox Greeks. It combines signed provider vega with absolute implied-volatility shocks of -10, -5, 0, +5 and +10 volatility points and signed provider theta over 0, 1, 2, 3 and 5 trading sessions. Scenarios that would push an option's implied volatility below zero exclude that option from that scenario.
+
+This is a local linear sensitivity, not a full option repricing model. It assumes provider vega is applied per one absolute IV percentage point and provider theta per trading session. It does not reprice changes in gamma/delta/vega/theta, volatility skew/term structure, weekends/holidays, financing, margin or liquidation. The separate price-shock panel continues to show underlying delta/gamma sensitivity. No orders are placed.
+
+Upstox's Option Greeks endpoint returns IV, vega, theta, gamma and delta for requested contracts; see the [official Option Greeks API documentation](https://upstox.com/developer/api-documentation/option-greek/).

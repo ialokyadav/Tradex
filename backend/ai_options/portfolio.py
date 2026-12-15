@@ -729,6 +729,122 @@ def build_cross_asset_exposure(equity_result, derivatives_result):
         ],
     }
 
+def build_cross_asset_volatility_time_stress(
+    derivatives_result,
+    volatility_shocks_points=(-10, -5, 0, 5, 10),
+    time_decay_sessions=(0, 1, 2, 3, 5),
+):
+    """Estimate option P&L under parallel IV and theta/time shocks using provider Greeks.
+
+    Vega is applied per one absolute implied-volatility point and theta per
+    elapsed trading session. Both are linear local sensitivities, not a full
+    option repricing model.
+    """
+    positions = (derivatives_result or {}).get('positions') or []
+    valid_options = []
+    skipped = []
+    for item in positions:
+        symbol = item.get('trading_symbol') or 'Unknown'
+        if str(item.get('instrument_type') or '').upper() not in ('CE', 'PE'):
+            continue
+        exposure = item.get('exposure') or {}
+        try:
+            iv_decimal = float(item.get('iv_decimal'))
+            vega_units = float(exposure.get('vega_provider_units'))
+            theta_units = float(exposure.get('theta_provider_units'))
+            delta_notional = float(exposure.get('delta_notional') or 0)
+            if not all(isfinite(value) for value in (iv_decimal, vega_units, theta_units, delta_notional)) or iv_decimal < 0:
+                raise ValueError
+        except (TypeError, ValueError, OverflowError):
+            skipped.append({'instrument': symbol, 'reason': 'Valid IV, provider vega and provider theta are required for volatility/time stress.'})
+            continue
+        valid_options.append({
+            'symbol': symbol,
+            'iv_percent': iv_decimal * 100,
+            'vega_units': vega_units,
+            'theta_units': theta_units,
+            'gross_delta_notional': abs(delta_notional),
+        })
+
+    gross_delta = sum(item['gross_delta_notional'] for item in valid_options)
+    if not valid_options:
+        return {
+            'status': 'NO_ELIGIBLE_OPTION_GREEKS',
+            'source': 'upstox',
+            'summary': {'option_positions': 0, 'skipped_positions': len(skipped), 'scenario_count': 0},
+            'scenarios': [],
+            'skipped_positions': skipped,
+            'method': 'Provider vega × absolute IV-point shock plus provider theta × elapsed trading sessions.',
+            'limitations': [
+                'No eligible option positions with valid provider IV, vega and theta were available.',
+                'Futures and cash-equity positions do not have option vega/theta and are excluded.',
+            ],
+            'disclaimer': 'Read-only scenario sensitivity. No broker orders are placed.',
+        }
+
+    scenarios = []
+    for raw_vol_shock in volatility_shocks_points:
+        try:
+            vol_shock = float(raw_vol_shock)
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if not isfinite(vol_shock) or abs(vol_shock) > 100:
+            continue
+        for raw_sessions in time_decay_sessions:
+            try:
+                sessions_value = float(raw_sessions)
+                if not isfinite(sessions_value) or not sessions_value.is_integer():
+                    continue
+                sessions = int(sessions_value)
+            except (TypeError, ValueError, OverflowError):
+                continue
+            if sessions < 0 or sessions > 30:
+                continue
+            eligible = [item for item in valid_options if item['iv_percent'] + vol_shock >= 0]
+            vega_pnl = sum(item['vega_units'] * vol_shock for item in eligible)
+            theta_pnl = sum(item['theta_units'] * sessions for item in eligible)
+            total_pnl = vega_pnl + theta_pnl
+            scenarios.append({
+                'volatility_shock_points': round(vol_shock, 4),
+                'time_decay_sessions': sessions,
+                'eligible_option_positions': len(eligible),
+                'excluded_negative_iv_positions': len(valid_options) - len(eligible),
+                'vega_estimated_pnl': round(vega_pnl, 2),
+                'theta_estimated_pnl': round(theta_pnl, 2),
+                'combined_estimated_pnl': round(total_pnl, 2),
+                'gross_delta_return_percent': round(total_pnl / gross_delta * 100, 4) if gross_delta > 0 else None,
+            })
+
+    scenarios.sort(key=lambda item: (item['volatility_shock_points'], item['time_decay_sessions']))
+    return {
+        'status': 'AVAILABLE' if scenarios else 'NO_VALID_SCENARIOS',
+        'source': 'upstox',
+        'summary': {
+            'option_positions': len(valid_options),
+            'skipped_positions': len(skipped),
+            'scenario_count': len(scenarios),
+            'gross_delta_denominator': round(gross_delta, 2),
+            'worst_tested_scenario': min(scenarios, key=lambda item: item['combined_estimated_pnl']) if scenarios else None,
+            'best_tested_scenario': max(scenarios, key=lambda item: item['combined_estimated_pnl']) if scenarios else None,
+        },
+        'assumptions': {
+            'vega': 'Provider vega is applied per one absolute implied-volatility point; +5 means IV rises by 5 percentage points.',
+            'theta': 'Provider theta is applied linearly per elapsed trading session.',
+            'iv_floor': 'Scenarios that would push an option IV below zero exclude that option from that scenario.',
+        },
+        'method': 'Local linear option sensitivity: signed provider vega × absolute IV-point shock + signed provider theta × elapsed trading sessions.',
+        'scenarios': scenarios,
+        'skipped_positions': skipped,
+        'limitations': [
+            'This is a first-order vega/theta sensitivity, not a full option repricing or forecast. Gamma/underlying moves are shown in the separate price-shock stress panel.',
+            'Volatility skew/term structure, changes in delta/gamma/vega/theta as spot or IV moves, weekends/holidays, dividends, rates, liquidity, spreads, financing, margin and liquidation are excluded.',
+            'The gross-delta denominator is a comparison basis, not account NAV, available capital or broker margin.',
+            'Only supported NSE/BSE equity/index CE/PE positions with fresh Upstox Greeks are included; futures and cash holdings are excluded.',
+        ],
+        'disclaimer': 'Read-only scenario sensitivity. No broker orders are placed, modified or cancelled.',
+    }
+
+
 def build_cross_asset_stress(equity_result, derivatives_result, shock_percentages=(-10, -5, -2, 2, 5, 10)):
     """Estimate parallel underlying-shock P&L across supported cash equity and NSE/BSE F&O.
 
