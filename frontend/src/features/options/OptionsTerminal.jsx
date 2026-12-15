@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useMarketData } from '../market/MarketDataContext';
+import { overlayQuoteWithLiveTick } from '../market/marketDataUtils.js';
 
 const API = import.meta.env.VITE_API_BASE || '';
 const fmt = value => value == null ? '—' : Number(value).toLocaleString('en-IN', { maximumFractionDigits: 2 });
@@ -1133,32 +1134,11 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
     const radius = Number(chainWindow);
     return rows.slice(Math.max(0, atmIndex - radius), atmIndex + radius + 1);
   }, [rows, chain, chainWindow]);
-  const liveRows = useMemo(() => filteredRows.map(row => {
-    const overlay = quote => {
-      if (!quote?.instrument_key) return quote;
-      const tick = liveTicks[quote.instrument_key];
-      if (!tick?.received_at) return quote;
-      const age = Date.now() - new Date(tick.received_at).getTime();
-      if (!Number.isFinite(age) || age < -5000 || age > 30000) return quote;
-      const depth = Array.isArray(tick.market_depth) ? tick.market_depth[0] : null;
-      return {
-        ...quote,
-        ltp: tick.ltp ?? quote.ltp,
-        bid: depth?.bid_price ?? quote.bid,
-        ask: depth?.ask_price ?? quote.ask,
-        volume: tick.total_traded_volume ?? quote.volume,
-        oi: tick.open_interest ?? quote.oi,
-        iv: tick.implied_volatility ?? quote.iv,
-        delta: tick.greeks?.delta ?? quote.delta,
-        gamma: tick.greeks?.gamma ?? quote.gamma,
-        theta: tick.greeks?.theta ?? quote.theta,
-        vega: tick.greeks?.vega ?? quote.vega,
-        live_timestamp: tick.exchange_timestamp,
-        live_source: 'UPSTOX_V3',
-      };
-    };
-    return { ...row, call: overlay(row.call), put: overlay(row.put) };
-  }), [filteredRows, liveTicks]);
+  const liveRows = useMemo(() => filteredRows.map(row => ({
+    ...row,
+    call: overlayQuoteWithLiveTick(row.call, liveTicks[row.call?.instrument_key]),
+    put: overlayQuoteWithLiveTick(row.put, liveTicks[row.put?.instrument_key]),
+  })), [filteredRows, liveTicks]);
   const liveOptionTickCount = Object.values(liveTicks).filter(tick => tick?.mode === 'full').length;
   const active = provider === 'upstox'
     ? (liveFeedStatus === 'LIVE' && liveOptionTickCount ? 'UPSTOX V3 LIVE · REST SNAPSHOT FALLBACK' : 'UPSTOX BROKER SNAPSHOT')
