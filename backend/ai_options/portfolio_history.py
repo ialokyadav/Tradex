@@ -13,7 +13,7 @@ from .portfolio import historical_var_metrics
 
 
 MARKET_TIMEZONE = ZoneInfo('Asia/Kolkata')
-MAX_SESSION_GAP_DAYS = 4
+MAX_SESSION_GAP_DAYS = 3
 MIN_COVERAGE_RATIO = 0.8
 
 
@@ -194,6 +194,13 @@ def broker_equity_historical_var():
         })
 
     metrics = historical_var_metrics(returns)
+    metrics['denominator'] = 'prior-session gross cash-equity/ETF exposure'
+    metrics['limitations'] = [
+        'This is cash-equity/ETF-only historical P&L; derivatives, cash balance, leverage, external deposits/withdrawals and account NAV are excluded.',
+        'Each interval marks prior-session signed quantities using matching current broker marks. Intraday trades, dividends, corporate actions and missing marks can make returns incomplete.',
+        'Only intervals with at least 80% gross-notional mark coverage and no more than three calendar days between snapshots are included.',
+        'Empirical VaR and Expected Shortfall are historical estimates, not forecasts, maximum-loss guarantees, broker margin or liquidation estimates.',
+    ]
     return {
         'status': 'AVAILABLE' if metrics['confidence_levels']['95']['status'] == 'AVAILABLE' else 'INSUFFICIENT_HISTORY',
         'scope': 'CASH_EQUITY_ETF_ONLY',
