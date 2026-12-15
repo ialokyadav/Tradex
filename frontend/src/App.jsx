@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity, ArrowDownRight, ArrowUpRight, BarChart3, Bell, BookOpen, Bookmark,
   ChevronDown, CircleHelp, Clock3, Crosshair, LayoutDashboard, LogIn, Menu, Search,
@@ -13,6 +13,7 @@ import MarketBreadth from './features/market/MarketBreadth';
 import { MarketDataProvider, useMarketData } from './features/market/MarketDataContext';
 import { applyLiveTickToSnapshot } from './features/market/marketDataUtils.js';
 import { DASHBOARD_REFRESH_OPTIONS, getDashboardSnapshotFreshness, normalizeDashboardRefreshInterval } from './features/market/dashboardRefreshPolicy.js';
+import { hasFreshWatchlistAlertPrice, shouldTriggerWatchlistAlert, sortWatchlistStocks } from './features/market/watchlistUtils.js';
 
 
 function MarketStreamPanel({ provider, user }) {
@@ -141,6 +142,45 @@ function MarketStateSync({ stocks, setStocks, selected, setSelected, provider })
 }
 
 
+
+
+function WatchlistAlertSync({ stocks, watchlistAlerts, setWatchlistAlerts, provider, updatedAt, marketSource, notifiedAlertsRef }) {
+  const { ticks } = useMarketData();
+  useEffect(() => {
+    const snapshotAgeSeconds = Math.max(0, Math.floor((Date.now() - updatedAt.getTime()) / 1000));
+    const snapshotFresh = stocks.length > 0
+      && snapshotAgeSeconds <= (provider === 'yahoo' ? 900 : 90)
+      && marketSource !== 'stale'
+      && marketSource !== 'unavailable';
+    const currentPrices = new Map(stocks.map(stock => [stock.symbol, Number(stock.price)]));
+    const stockBySymbol = new Map(stocks.map(stock => [stock.symbol, stock]));
+    const triggered = watchlistAlerts.filter(alert => {
+      const stock = stockBySymbol.get(alert.symbol);
+      const tick = stock?.instrument_key ? ticks[stock.instrument_key] : null;
+      if (!hasFreshWatchlistAlertPrice({ provider, snapshotFresh, receivedAt: tick?.received_at })) return false;
+      return shouldTriggerWatchlistAlert(alert, currentPrices.get(alert.symbol));
+    });
+    if (!triggered.length) return;
+    const triggeredAt = new Date().toISOString();
+    setWatchlistAlerts(current => current.map(alert => {
+      const match = triggered.find(item => item.id === alert.id);
+      if (!match) return alert;
+      return { ...alert, triggeredAt, triggeredPrice: currentPrices.get(alert.symbol), enabled: false };
+    }));
+    triggered.forEach(alert => {
+      if (notifiedAlertsRef.current.has(alert.id)) return;
+      notifiedAlertsRef.current.add(alert.id);
+      try {
+        if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+          new Notification('TradeX price alert', {
+            body: `${alert.symbol} crossed your ${alert.direction} target of ₹${Number(alert.targetPrice).toFixed(2)}.`,
+          });
+        }
+      } catch { /* Browser notifications are optional; the alert remains recorded in the workspace. */ }
+    });
+  }, [stocks, watchlistAlerts, provider, ticks, updatedAt, marketSource, setWatchlistAlerts, notifiedAlertsRef]);
+  return null;
+}
 
 const API = import.meta.env.VITE_API_BASE || '';
 const navItems = [
@@ -500,6 +540,32 @@ function App() {
   const [sectors, setSectors] = useState([]);
   const [selected, setSelected] = useState(null);
   const [watchlist, setWatchlist] = useState(() => JSON.parse(localStorage.getItem('tradex_watchlist') || '[]'));
+  const [watchlistSort, setWatchlistSort] = useState(() => {
+    const saved = localStorage.getItem('tradex_watchlist_sort');
+    return ['symbol', 'price', 'change', 'strength', 'sector', 'side'].includes(saved) ? saved : 'symbol';
+  });
+  const [watchlistSortDirection, setWatchlistSortDirection] = useState(() => localStorage.getItem('tradex_watchlist_sort_direction') === 'desc' ? 'desc' : 'asc');
+  const [watchlistColumns, setWatchlistColumns] = useState(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem('tradex_watchlist_columns') || 'null');
+      const allowed = ['price', 'change', 'side', 'strength', 'sector'];
+      return Array.isArray(saved) ? allowed.filter(column => saved.includes(column)) : allowed;
+    } catch { return ['price', 'change', 'side', 'strength', 'sector']; }
+  });
+  const [watchlistAlerts, setWatchlistAlerts] = useState(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem('tradex_watchlist_alerts') || '[]');
+      return Array.isArray(saved) ? saved : [];
+    } catch { return []; }
+  });
+  const [alertDraftSymbol, setAlertDraftSymbol] = useState(() => {
+    try { return JSON.parse(localStorage.getItem('tradex_watchlist') || '[]')[0] || ''; }
+    catch { return ''; }
+  });
+  const [alertDraftDirection, setAlertDraftDirection] = useState('above');
+  const [alertDraftPrice, setAlertDraftPrice] = useState('');
+  const [alertDraftError, setAlertDraftError] = useState('');
+  const notifiedWatchlistAlertsRef = useRef(new Set());
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState('all');
   const [marketSource, setMarketSource] = useState('loading');
@@ -561,6 +627,15 @@ function App() {
   }, [provider]);
 
   useEffect(() => { localStorage.setItem('tradex_watchlist', JSON.stringify(watchlist)); }, [watchlist]);
+  useEffect(() => { localStorage.setItem('tradex_watchlist_sort', watchlistSort); }, [watchlistSort]);
+  useEffect(() => { localStorage.setItem('tradex_watchlist_sort_direction', watchlistSortDirection); }, [watchlistSortDirection]);
+  useEffect(() => { localStorage.setItem('tradex_watchlist_columns', JSON.stringify(watchlistColumns)); }, [watchlistColumns]);
+  useEffect(() => { localStorage.setItem('tradex_watchlist_alerts', JSON.stringify(watchlistAlerts)); }, [watchlistAlerts]);
+  useEffect(() => {
+    if (watchStocks.length && !watchStocks.some(stock => stock.symbol === alertDraftSymbol)) setAlertDraftSymbol(watchStocks[0].symbol);
+  }, [watchStocks, alertDraftSymbol]);
+
+
   useEffect(() => { localStorage.setItem('tradex_journal', JSON.stringify(journal)); }, [journal]);
 
   // When signed in, hydrate personal data from the Django API; keep the local copy as an offline fallback.
@@ -575,7 +650,12 @@ function App() {
   const bullish = useMemo(() => stocks.filter(s => s.side === 'bullish').sort((a, b) => b.strength - a.strength), [stocks]);
   const bearish = useMemo(() => stocks.filter(s => s.side === 'bearish').sort((a, b) => b.strength - a.strength), [stocks]);
   const filteredStocks = useMemo(() => stocks.filter(s => (filter === 'all' || s.side === filter) && `${s.symbol} ${s.name} ${s.sector}`.toLowerCase().includes(query.toLowerCase())), [stocks, filter, query]);
-  const watchStocks = stocks.filter(s => watchlist.includes(s.symbol));
+  const watchStocks = useMemo(() => sortWatchlistStocks(
+    stocks.filter(stock => watchlist.includes(stock.symbol)),
+    watchlistSort,
+    watchlistSortDirection,
+  ), [stocks, watchlist, watchlistSort, watchlistSortDirection]);
+  const visibleWatchStocks = useMemo(() => watchStocks.filter(stock => `${stock.symbol} ${stock.name}`.toLowerCase().includes(query.toLowerCase())), [watchStocks, query]);
   const positiveCount = stocks.filter(s => s.change > 0).length;
 
   function addWatch(symbol) {
@@ -588,6 +668,44 @@ function App() {
     setNotice(watchlist.includes(symbol) ? `${symbol} removed from watchlist` : `${symbol} added to watchlist`);
     setTimeout(() => setNotice(''), 2200);
   }
+
+  async function saveWatchlistAlert(event) {
+    event.preventDefault();
+    const targetPrice = Number(alertDraftPrice);
+    if (!watchStocks.some(stock => stock.symbol === alertDraftSymbol)) {
+      setAlertDraftError('Choose a symbol with a current provider quote from your watchlist.');
+      return;
+    }
+    if (!Number.isFinite(targetPrice) || targetPrice <= 0) {
+      setAlertDraftError('Enter a valid target price greater than zero.');
+      return;
+    }
+    try {
+      if (typeof Notification !== 'undefined' && Notification.permission === 'default') {
+        await Notification.requestPermission();
+      }
+    } catch { /* Local in-app alerts remain available without browser permission. */ }
+    const alert = {
+      id: alertDraftSymbol + '-' + Date.now(),
+      symbol: alertDraftSymbol,
+      direction: alertDraftDirection,
+      targetPrice,
+      enabled: true,
+      createdAt: new Date().toISOString(),
+      triggeredAt: null,
+    };
+    setWatchlistAlerts(current => [alert, ...current]);
+    setAlertDraftPrice('');
+    setAlertDraftError('');
+    setNotice(alertDraftSymbol + ' price alert saved locally');
+    setTimeout(() => setNotice(''), 2200);
+  }
+
+  function removeWatchlistAlert(alertId) {
+    notifiedWatchlistAlertsRef.current.delete(alertId);
+    setWatchlistAlerts(current => current.filter(alert => alert.id !== alertId));
+  }
+
   const refreshMarket = useCallback(async ({ silent = false } = {}) => {
     if (!stocks.length) setMarketSource('loading');
     setIsRefreshing(true);
@@ -626,11 +744,12 @@ function App() {
   }, [provider, refreshInterval]);
 
   useEffect(() => {
-    if (page !== 'overview' || refreshInterval === 0) return undefined;
+    const hasActiveWatchlistAlerts = watchlistAlerts.some(alert => alert.enabled && !alert.triggeredAt);
+    if ((page !== 'overview' && !(page === 'watchlist' && hasActiveWatchlistAlerts)) || refreshInterval === 0) return undefined;
     const interval = normalizeDashboardRefreshInterval(refreshInterval, provider);
     const timer = window.setInterval(() => refreshMarket({ silent: true }), interval * 1000);
     return () => window.clearInterval(timer);
-  }, [page, provider, refreshInterval, refreshMarket]);
+  }, [page, provider, refreshInterval, refreshMarket, watchlistAlerts]);
 
   useEffect(() => {
     if (!stocks.length) return undefined;
@@ -675,7 +794,7 @@ function App() {
 
   if (page === 'landing') return <LandingPage onOpenDashboard={() => setPage('overview')} onSignIn={() => { setPage('overview'); setShowLogin(true); }} indices={indices} stocks={stocks} sectors={sectors} provider={provider}/>;
 
-  return <MarketDataProvider provider={provider} user={user}><div className="app-shell"><MarketStateSync stocks={stocks} setStocks={setStocks} selected={selected} setSelected={setSelected} provider={provider} />
+  return <MarketDataProvider provider={provider} user={user}>\n      <WatchlistAlertSync stocks={stocks} watchlistAlerts={watchlistAlerts} setWatchlistAlerts={setWatchlistAlerts} provider={provider} updatedAt={updatedAt} marketSource={marketSource} notifiedAlertsRef={notifiedWatchlistAlertsRef}/> <div className="app-shell"><MarketStateSync stocks={stocks} setStocks={setStocks} selected={selected} setSelected={setSelected} provider={provider} />
     <aside className={`sidebar ${sidebarOpen ? 'open' : ''}`}>
       <div className="brand-row"><span className="brand-mark">T</span><span className="brand-name">Trade<span>X</span><small>MARKET INTELLIGENCE</small></span><button className="sidebar-close" onClick={() => setSidebarOpen(false)}><X size={18}/></button></div>
       <div className="workspace-select"><div className="workspace-avatar">A</div><div><b>Alpha workspace</b><small>Personal terminal</small></div><ChevronDown size={15}/></div>
@@ -686,7 +805,7 @@ function App() {
     <main className="main-content">
       <header className="topbar"><div className="top-left"><button className="mobile-menu" onClick={() => setSidebarOpen(true)}><Menu size={19}/></button><div className="breadcrumbs"><span>TradeX</span><i>/</i><b>{activeTitle}</b></div></div><div className="top-actions"><label className="provider-switch" title="Select market-data provider"><span>DATA SOURCE</span><select value={provider} onChange={event => setProvider(event.target.value)}><option value="upstox">Upstox</option><option value="yahoo">Yahoo Finance</option></select></label><div className={`market-live ${marketSource === 'unavailable' ? 'market-error' : ''}`}><span className="live-dot"/>{marketSource === 'loading' ? 'CONNECTING' : marketSource === 'unavailable' ? 'DATA ERROR' : marketSource === 'yahoo' ? 'YAHOO FINANCE DATA' : marketSource === 'upstox' ? 'UPSTOX DATA' : 'NO DATA'}</div><button className="top-icon" title="Notifications"><Bell size={17}/><i/></button><button className="profile-button" onClick={() => user ? logout() : setShowLogin(true)}><span className="profile-avatar">{user ? user.slice(0, 1).toUpperCase() : 'G'}</span><span>{user || 'Guest'}</span><ChevronDown size={14}/></button></div></header>
       <div className="content-wrap">
-        <div className="page-heading"><div><div className="eyebrow"><span className="eyebrow-line"/> MARKET OVERVIEW <span className="eyebrow-date">{new Date().toLocaleDateString('en-IN', { weekday: 'short', day: '2-digit', month: 'short', year: 'numeric' })}</span></div><h1>{page === 'overview' ? 'Good morning, trader.' : activeTitle}<span className="heading-period">{page === 'overview' ? ' Your edge starts with context.' : ''}</span></h1><p>{page === 'overview' ? 'A clear view of market structure, momentum and liquidity.' : page === 'orderblocks' ? 'Review demand and supply zones across actively tracked names.' : page === 'smc' ? 'Run a dedicated SMC scan, inspect validated zones and test historical retests.' : page === 'marketbreadth' ? 'Check tracked-stock breadth, sector leadership and data-source health.' : page === 'marketcalendar' ? 'Plan around published NSE holidays and exchange session timings.' : page === 'liquidity' ? 'Find the strongest momentum and liquidity conditions at a glance.' : page === 'xray' ? 'See which sectors are leading, lagging and driving the tape.' : page === 'watchlist' ? 'Your shortlist, all in one focused workspace.' : 'Record your decisions, review outcomes and improve your process.'}</p></div><div className="heading-actions"><div className={'updated-label ' + (snapshotIsStale ? 'stale' : '')}><Clock3 size={13}/> {snapshotIsStale ? 'STALE · ' : 'Updated '}{updatedAt.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}{stocks.length ? ' · ' + snapshotAgeSeconds + 's ago' : ''}</div>{page === 'overview' && <label className="refresh-policy">AUTO REFRESH<select className="select-dark" value={refreshInterval} onChange={event => setRefreshInterval(Number(event.target.value))}>{DASHBOARD_REFRESH_OPTIONS.map(value => <option key={value} value={value} disabled={provider === 'yahoo' && value > 0 && value < 60}>{value === 0 ? 'Off' : value < 60 ? value + ' sec' : value / 60 + ' min'}</option>)}</select></label>}<button className="refresh-btn" onClick={() => refreshMarket()} disabled={isRefreshing}><Activity size={15}/> {isRefreshing ? 'Refreshing…' : 'Refresh'}</button></div></div>
+        <div className="page-heading"><div><div className="eyebrow"><span className="eyebrow-line"/> MARKET OVERVIEW <span className="eyebrow-date">{new Date().toLocaleDateString('en-IN', { weekday: 'short', day: '2-digit', month: 'short', year: 'numeric' })}</span></div><h1>{page === 'overview' ? 'Good morning, trader.' : activeTitle}<span className="heading-period">{page === 'overview' ? ' Your edge starts with context.' : ''}</span></h1><p>{page === 'overview' ? 'A clear view of market structure, momentum and liquidity.' : page === 'orderblocks' ? 'Review demand and supply zones across actively tracked names.' : page === 'smc' ? 'Run a dedicated SMC scan, inspect validated zones and test historical retests.' : page === 'marketbreadth' ? 'Check tracked-stock breadth, sector leadership and data-source health.' : page === 'marketcalendar' ? 'Plan around published NSE holidays and exchange session timings.' : page === 'liquidity' ? 'Find the strongest momentum and liquidity conditions at a glance.' : page === 'xray' ? 'See which sectors are leading, lagging and driving the tape.' : page === 'watchlist' ? 'Your shortlist, all in one focused workspace.' : 'Record your decisions, review outcomes and improve your process.'}</p></div><div className="heading-actions"><div className={'updated-label ' + (snapshotIsStale ? 'stale' : '')}><Clock3 size={13}/> {snapshotIsStale ? 'STALE · ' : 'Updated '}{updatedAt.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}{stocks.length ? ' · ' + snapshotAgeSeconds + 's ago' : ''}</div>{(page === 'overview' || (page === 'watchlist' && watchlistAlerts.some(alert => alert.enabled && !alert.triggeredAt))) && <label className="refresh-policy">AUTO REFRESH<select className="select-dark" value={refreshInterval} onChange={event => setRefreshInterval(Number(event.target.value))}>{DASHBOARD_REFRESH_OPTIONS.map(value => <option key={value} value={value} disabled={provider === 'yahoo' && value > 0 && value < 60}>{value === 0 ? 'Off' : value < 60 ? value + ' sec' : value / 60 + ' min'}</option>)}</select></label>}<button className="refresh-btn" onClick={() => refreshMarket()} disabled={isRefreshing}><Activity size={15}/> {isRefreshing ? 'Refreshing…' : 'Refresh'}</button></div></div>
 
         {page !== 'journal' && page !== 'institutional' && page !== 'marketcalendar' && <div className={`data-notice ${marketSource === 'unavailable' ? 'sample' : marketSource === 'stale' || snapshotIsStale ? 'stale' : 'connected'}`}><span>{marketSource === 'loading' ? 'CONNECTING' : marketSource === 'unavailable' ? 'PROVIDER UNAVAILABLE' : marketSource === 'stale' || snapshotIsStale ? 'STALE PROVIDER SNAPSHOT' : provider === 'yahoo' ? 'YAHOO FINANCE SNAPSHOT' : 'UPSTOX PROVIDER SNAPSHOT'}</span>{marketSource === 'loading' ? `Connecting to ${provider === 'yahoo' ? 'Yahoo Finance' : 'Upstox'}.` : marketSource === 'unavailable' ? `${marketError} Switch providers above to try the other source. TradeX will not show sample or fabricated market prices.` : marketSource === 'stale' || snapshotIsStale ? `Last successful ${provider} snapshot is ${snapshotAgeSeconds}s old. ${marketError || 'Refresh the provider or wait for the next scheduled update.'} Last-known values are retained and clearly marked stale.` : provider === 'yahoo' ? 'Quotes and OHLC candles are sourced from Yahoo Finance; intraday data may be delayed, limited or rate-limited. Order-book depth is not available from this provider.' : 'Quotes, OHLC candles and available market depth are sourced from Upstox. Price-action and strength labels are calculated heuristics.'}</div>}
         {page !== 'journal' && page !== 'institutional' && page !== 'marketcalendar' && indices.length > 0 && <div className="index-strip">{indices.map(item => <StatCard key={item.symbol} item={item}/>)}</div>}
@@ -718,9 +837,54 @@ function App() {
         {page === 'institutional' && <InstitutionalActivityPage/>}
         {page === 'marketcalendar' && <MarketCalendarPage/>}
 
-        {page === 'watchlist' && <><div className="section-row"><div className="section-caption"><span className="section-number">01</span><div><h2>Your shortlist</h2><p>{watchStocks.length} symbols saved on this device</p></div></div><div className="search-box"><Search size={15}/><input value={query} onChange={e => setQuery(e.target.value)} placeholder="Find a symbol…"/></div></div><section className="panel full-table-panel"><div className="table-scroll"><table className="stock-table wide-table"><thead><tr><th>SYMBOL</th><th>LAST PRICE</th><th>CHANGE</th><th>MARKET SIDE</th><th>STRENGTH</th><th>SECTOR</th><th></th></tr></thead><tbody>{watchStocks.filter(s => `${s.symbol} ${s.name}`.toLowerCase().includes(query.toLowerCase())).map(s => <tr key={s.symbol} onClick={() => {setSelected(s);setPage('orderblocks');}}><td><div className="stock-name"><span className="stock-mini-mark">{s.symbol.slice(0,1)}</span><div><b>{s.symbol}</b><small>{s.name}</small></div></div></td><td className="mono">{money(s.price)}</td><td><span className={`change ${s.change >= 0 ? 'up' : 'down'}`}>{signed(s.change)}</span></td><td><span className={`side-pill ${s.side}`}>{s.side}</span></td><td><div className="strength-cell"><div className="strength-track"><i style={{width:`${s.strength}%`}}/></div><small>{s.strength}</small></div></td><td>{s.sector}</td><td><button className="row-save saved" title="Remove" onClick={e => {e.stopPropagation();addWatch(s.symbol);}}><X size={15}/></button></td></tr>)}</tbody></table>{watchStocks.length === 0 && <div className="empty-state">Your watchlist is empty. Add symbols from the market boards.</div>}</div></section><p className="local-note"><ShieldCheck size={14}/> Watchlist is stored locally in this browser. Sign-in sync is not enabled in this starter build.</p></>}
+        {page === 'watchlist' && <>
+          <div className="section-row watchlist-section-row">
+            <div className="section-caption"><span className="section-number">01</span><div><h2>Your shortlist</h2><p>{watchStocks.length} symbols saved on this device</p></div></div>
+            <div className="watchlist-controls">
+              <div className="search-box"><Search size={15}/><input value={query} onChange={e => setQuery(e.target.value)} placeholder="Find a symbol…"/></div>
+              <select className="select-dark" aria-label="Sort watchlist" value={watchlistSort} onChange={e => setWatchlistSort(e.target.value)}>
+                <option value="symbol">Sort: Symbol</option><option value="price">Sort: Price</option><option value="change">Sort: Change</option><option value="strength">Sort: Strength</option><option value="sector">Sort: Sector</option><option value="side">Sort: Market side</option>
+              </select>
+              <button className="watchlist-sort-direction" onClick={() => setWatchlistSortDirection(current => current === 'asc' ? 'desc' : 'asc')} aria-label={'Sort ' + (watchlistSortDirection === 'asc' ? 'descending' : 'ascending')}>{watchlistSortDirection === 'asc' ? <ArrowUpRight size={15}/> : <ArrowDownRight size={15}/>}</button>
+              <details className="watchlist-column-menu"><summary>Columns</summary><div>{[['price','Last price'],['change','Change'],['side','Market side'],['strength','Strength'],['sector','Sector']].map(([key,label]) => <label key={key}><input type="checkbox" checked={watchlistColumns.includes(key)} onChange={e => setWatchlistColumns(current => e.target.checked ? [...current,key] : current.filter(item => item !== key))}/>{label}</label>)}</div></details>
+            </div>
+          </div>
+          <section className="panel full-table-panel"><div className="table-scroll"><table className="stock-table wide-table">
+            <thead><tr><th>SYMBOL</th>{watchlistColumns.includes('price') && <th>LAST PRICE</th>}{watchlistColumns.includes('change') && <th>CHANGE</th>}{watchlistColumns.includes('side') && <th>MARKET SIDE</th>}{watchlistColumns.includes('strength') && <th>STRENGTH</th>}{watchlistColumns.includes('sector') && <th>SECTOR</th>}<th>ACTIONS</th></tr></thead>
+            <tbody>{visibleWatchStocks.map(s => <tr key={s.symbol} onClick={() => {setSelected(s);setPage('orderblocks');}}>
+              <td><div className="stock-name"><span className="stock-mini-mark">{s.symbol.slice(0,1)}</span><div><b>{s.symbol}</b><small>{s.name}</small></div></div></td>
+              {watchlistColumns.includes('price') && <td className="mono">{money(s.price)}</td>}
+              {watchlistColumns.includes('change') && <td><span className={'change ' + (s.change >= 0 ? 'up' : 'down')}>{signed(s.change)}</span></td>}
+              {watchlistColumns.includes('side') && <td><span className={'side-pill ' + s.side}>{s.side}</span></td>}
+              {watchlistColumns.includes('strength') && <td><div className="strength-cell"><div className="strength-track"><i style={{width: s.strength + '%'}}/></div><small>{s.strength}</small></div></td>}
+              {watchlistColumns.includes('sector') && <td>{s.sector}</td>}
+              <td><div className="watchlist-row-actions"><button className="watchlist-alert-button" title="Create price alert" onClick={e => {e.stopPropagation();setAlertDraftSymbol(s.symbol);}}><Bell size={14}/> Alert</button><button className="row-save saved" title="Remove" onClick={e => {e.stopPropagation();addWatch(s.symbol);}}><X size={15}/></button></div></td>
+            </tr>)}</tbody>
+          </table>{visibleWatchStocks.length === 0 && <div className="empty-state">{watchStocks.length === 0 ? 'Your watchlist is empty. Add symbols from the market boards.' : 'No watchlist symbols match your search.'}</div>}</div></section>
 
-        {page === 'journal' && <><div className="journal-layout"><section className="panel journal-form-panel"><div className="panel-heading"><div><h3>Log a trade</h3><p>Capture the plan, not just the outcome.</p></div><span className="journal-icon"><BookOpen size={17}/></span></div><form className="journal-form" onSubmit={submitJournal}><label>Symbol<select value={journalForm.symbol} onChange={e => setJournalForm({...journalForm,symbol:e.target.value})}>{stocks.map(s => <option key={s.symbol}>{s.symbol}</option>)}</select></label><label>Direction<select value={journalForm.side} onChange={e => setJournalForm({...journalForm,side:e.target.value})}><option>Long</option><option>Short</option></select></label><div className="form-two"><label>Entry price<input type="number" step="0.01" required value={journalForm.entry} onChange={e => setJournalForm({...journalForm,entry:e.target.value})} placeholder="0.00"/></label><label>Exit price<input type="number" step="0.01" required value={journalForm.exit} onChange={e => setJournalForm({...journalForm,exit:e.target.value})} placeholder="0.00"/></label></div><label>Trade notes<textarea value={journalForm.notes} onChange={e => setJournalForm({...journalForm,notes:e.target.value})} placeholder="What was the setup? What went well? What would you change?" rows="4"/></label><button className="primary-btn full-btn">Save trade <ArrowUpRight size={15}/></button></form></section><section className="panel journal-history"><div className="panel-heading"><div><h3>Trade history</h3><p>Your recent decisions and outcomes</p></div><span className="count-pill">{journal.length} logged</span></div>{journal.length ? <div className="journal-list">{journal.map(j => <div className="journal-entry" key={j.id}><div className="journal-symbol"><b>{j.symbol}</b><small>{j.created} · {j.side}</small></div><div className="journal-detail"><small>ENTRY → EXIT</small><b>{money(j.entry)} → {money(j.exit)}</b></div><div className={`journal-pnl ${j.pnl >= 0 ? 'up' : 'down'}`}>{j.pnl >= 0 ? '+' : ''}{money(j.pnl)}</div><button className="row-save" onClick={() => removeJournalEntry(j)}><X size={15}/></button>{j.notes && <p>{j.notes}</p>}</div>)}</div> : <div className="journal-empty"><div><BookOpen size={24}/></div><b>No trades logged yet</b><p>Your trade history will appear here after you save your first entry.</p></div>}</section></div><p className="local-note"><ShieldCheck size={14}/> Journal entries are saved in your browser's local storage. This is not a broker-connected execution record.</p></>}
+          <section className="panel watchlist-alert-panel">
+            <div className="panel-heading"><div><h3>Watchlist price alerts</h3><p>Local browser alerts evaluated against fresh provider prices and live ticks.</p></div><span className="watchlist-alert-count">{watchlistAlerts.length} saved</span></div>
+            {watchStocks.length > 0 ? <form className="watchlist-alert-form" onSubmit={saveWatchlistAlert}>
+              <label>Symbol<select value={watchStocks.some(stock => stock.symbol === alertDraftSymbol) ? alertDraftSymbol : watchStocks[0].symbol} onChange={e => setAlertDraftSymbol(e.target.value)}>{watchStocks.map(stock => <option key={stock.symbol} value={stock.symbol}>{stock.symbol}</option>)}</select></label>
+              <label>Condition<select value={alertDraftDirection} onChange={e => setAlertDraftDirection(e.target.value)}><option value="above">Price rises to / above</option><option value="below">Price falls to / below</option></select></label>
+              <label>Target price (₹)<input type="number" min="0.01" step="0.05" value={alertDraftPrice} onChange={e => setAlertDraftPrice(e.target.value)} placeholder="e.g. 1250.00" required/></label>
+              <button type="submit" className="refresh-btn"><Bell size={14}/> Save alert</button>
+            </form> : <p className="local-note">Add a symbol to your watchlist before creating a price alert.</p>}
+            {alertDraftError && <p className="watchlist-alert-error">{alertDraftError}</p>}
+            <div className="watchlist-alert-list">{watchlistAlerts.length ? watchlistAlerts.map(alert => {
+              const current = stocks.find(stock => stock.symbol === alert.symbol);
+              return <div className="watchlist-alert-item" key={alert.id}>
+                <div><b>{alert.symbol}</b><span>{alert.direction === 'above' ? '≥' : '≤'} ₹{Number(alert.targetPrice).toFixed(2)}</span><small>Current {current ? money(current.price) : '—'}{alert.triggeredPrice ? ' · Triggered at ' + money(alert.triggeredPrice) : ''}</small></div>
+                <span className={'watchlist-alert-status ' + (alert.triggeredAt ? 'triggered' : 'active')}>{alert.triggeredAt ? 'TRIGGERED' : alert.enabled ? 'ACTIVE' : 'PAUSED'}</span>
+                <button className="row-save" title="Remove alert" onClick={() => removeWatchlistAlert(alert.id)}><X size={14}/></button>
+              </div>;
+            }) : <p className="local-note">No price alerts saved yet.</p>}</div>
+            <p className="local-note"><ShieldCheck size={14}/> Watchlist and price alerts are stored in this browser. Browser notifications are optional. Upstox alerts evaluate live ticks; Yahoo alerts are checked on scheduled provider snapshot refresh while this workspace remains open.</p>
+          </section>
+          <p className="local-note"><ShieldCheck size={14}/> Watchlist is stored locally in this browser. Sign-in sync remains available for watchlist symbols; price alerts are local-only.</p>
+        </>}
+        
+{page === 'journal' && <><div className="journal-layout"><section className="panel journal-form-panel"><div className="panel-heading"><div><h3>Log a trade</h3><p>Capture the plan, not just the outcome.</p></div><span className="journal-icon"><BookOpen size={17}/></span></div><form className="journal-form" onSubmit={submitJournal}><label>Symbol<select value={journalForm.symbol} onChange={e => setJournalForm({...journalForm,symbol:e.target.value})}>{stocks.map(s => <option key={s.symbol}>{s.symbol}</option>)}</select></label><label>Direction<select value={journalForm.side} onChange={e => setJournalForm({...journalForm,side:e.target.value})}><option>Long</option><option>Short</option></select></label><div className="form-two"><label>Entry price<input type="number" step="0.01" required value={journalForm.entry} onChange={e => setJournalForm({...journalForm,entry:e.target.value})} placeholder="0.00"/></label><label>Exit price<input type="number" step="0.01" required value={journalForm.exit} onChange={e => setJournalForm({...journalForm,exit:e.target.value})} placeholder="0.00"/></label></div><label>Trade notes<textarea value={journalForm.notes} onChange={e => setJournalForm({...journalForm,notes:e.target.value})} placeholder="What was the setup? What went well? What would you change?" rows="4"/></label><button className="primary-btn full-btn">Save trade <ArrowUpRight size={15}/></button></form></section><section className="panel journal-history"><div className="panel-heading"><div><h3>Trade history</h3><p>Your recent decisions and outcomes</p></div><span className="count-pill">{journal.length} logged</span></div>{journal.length ? <div className="journal-list">{journal.map(j => <div className="journal-entry" key={j.id}><div className="journal-symbol"><b>{j.symbol}</b><small>{j.created} · {j.side}</small></div><div className="journal-detail"><small>ENTRY → EXIT</small><b>{money(j.entry)} → {money(j.exit)}</b></div><div className={`journal-pnl ${j.pnl >= 0 ? 'up' : 'down'}`}>{j.pnl >= 0 ? '+' : ''}{money(j.pnl)}</div><button className="row-save" onClick={() => removeJournalEntry(j)}><X size={15}/></button>{j.notes && <p>{j.notes}</p>}</div>)}</div> : <div className="journal-empty"><div><BookOpen size={24}/></div><b>No trades logged yet</b><p>Your trade history will appear here after you save your first entry.</p></div>}</section></div><p className="local-note"><ShieldCheck size={14}/> Journal entries are saved in your browser's local storage. This is not a broker-connected execution record.</p></>}
 
         <footer className="app-footer"><span>© 2026 TradeX Analytics</span><span><ShieldCheck size={13}/> Market intelligence, not investment advice.</span><span>Built for focused decisions <span className="footer-heart">✦</span></span></footer>
       </div>
