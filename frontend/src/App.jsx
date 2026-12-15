@@ -608,6 +608,10 @@ function App() {
   }, [provider, logActivity]);
 
   useEffect(() => {
+    if (page === 'activity') logActivity('system', 'Activity and diagnostics workspace opened');
+  }, [page, logActivity]);
+
+  useEffect(() => {
     let alive = true;
     setMarketSource('loading');
     setMarketError('');
