@@ -88,7 +88,7 @@ def record_broker_equity_snapshot(equity_result, captured_at=None, derivatives_r
         try:
             with tempfile.NamedTemporaryFile('w', encoding='utf-8', dir=directory, prefix='.snapshot-', suffix='.tmp', delete=False) as handle:
                 temporary_path = handle.name
-                json.dump(payload, handle, separators=(',', ':'), allow_nan=False)
+                json.dump(payload, handle, separators=(',', ':'), allow_nan=False, default=str)
                 handle.flush()
                 os.fsync(handle.fileno())
             try:
