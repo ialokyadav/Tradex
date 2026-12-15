@@ -17,8 +17,8 @@ class Command(BaseCommand):
         except (MarketDataError, ValueError, TypeError) as exc:
             raise CommandError(f'Unable to capture a valid Upstox broker portfolio snapshot: {exc}') from exc
 
-        if equity.get('status') != 'AVAILABLE':
-            raise CommandError('No eligible NSE/BSE cash-equity or ETF holdings were returned; no snapshot was written.')
+        if not equity.get('positions') and not derivatives.get('positions'):
+            raise CommandError('No eligible NSE/BSE cash-equity/ETF or equity/index F&O positions were returned; no snapshot was written.')
 
         recorded = record_broker_equity_snapshot(equity, captured_at=snapshot.get('captured_at'), derivatives_result=derivatives)
         if recorded.get('status') != 'RECORDED':
