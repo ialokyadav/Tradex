@@ -38,6 +38,8 @@ def _snapshot_directory():
 def record_broker_equity_snapshot(equity_result, captured_at=None, derivatives_result=None):
     """Atomically persist one sanitized supported broker holdings snapshot per local date."""
     captured = _as_market_datetime(captured_at or datetime.now(dt_timezone.utc))
+    if captured.weekday() >= 5:
+        return {'status': 'NOT_A_TRADING_DAY', 'session_date': captured.date().isoformat(), 'positions': 0}
     positions = []
     position_sources = (
         ('CASH_EQUITY_ETF', equity_result),
