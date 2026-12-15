@@ -2746,3 +2746,83 @@ class BrokerPortfolioHistoryTests(SimpleTestCase):
                 self.assertEqual(result['observations'], 0)
                 self.assertEqual(result['skipped_intervals'], 1)
                 self.assertEqual(result['status'], 'INSUFFICIENT_HISTORY')
+
+import sqlite3
+import tarfile
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from .local_backup import create_local_backup, restore_local_backup
+
+
+class LocalBackupRestoreTests(SimpleTestCase):
+    def test_backup_and_restore_round_trip_sqlite_private_data_and_media(self):
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            database = root / 'db.sqlite3'
+            private_data = root / 'private_data'
+            media = root / 'media'
+            private_data.mkdir()
+            media.mkdir()
+            (private_data / 'broker.json').write_text('original-private', encoding='utf-8')
+            (media / 'evidence.png').write_bytes(b'original-media')
+            (root / '.env').write_text('SECRET=keep-separate', encoding='utf-8')
+            connection = sqlite3.connect(database)
+            connection.execute('CREATE TABLE notes (value TEXT)')
+            connection.execute('INSERT INTO notes(value) VALUES (?)', ('original-db',))
+            connection.commit()
+            connection.close()
+
+            with override_settings(
+                BASE_DIR=root,
+                MEDIA_ROOT=media,
+                DATABASES={'default': {'ENGINE': 'django.db.backends.sqlite3', 'NAME': str(database)}},
+            ):
+                backup = create_local_backup(root / 'backups')
+                self.assertEqual(backup['status'], 'CREATED')
+                archive_path = Path(backup['archive'])
+                self.assertEqual(archive_path.stat().st_mode & 0o777, 0o600)
+                with tarfile.open(archive_path, 'r:gz') as archive:
+                    names = archive.getnames()
+                    self.assertIn('database.sqlite3', names)
+                    self.assertIn('private_data/broker.json', names)
+                    self.assertIn('media/evidence.png', names)
+                    self.assertFalse(any(name.endswith('.env') for name in names))
+
+                connection = sqlite3.connect(database)
+                connection.execute('UPDATE notes SET value=?', ('modified-db',))
+                connection.commit()
+                connection.close()
+                (private_data / 'broker.json').write_text('modified-private', encoding='utf-8')
+                (media / 'evidence.png').write_bytes(b'modified-media')
+                (root / '.env').write_text('SECRET=still-separate', encoding='utf-8')
+
+                restored = restore_local_backup(
+                    archive_path,
+                    confirm=True,
+                    safety_backup_dir=root / 'safety-backups',
+                )
+
+                connection = sqlite3.connect(database)
+                value = connection.execute('SELECT value FROM notes').fetchone()[0]
+                connection.close()
+                self.assertEqual(value, 'original-db')
+                self.assertEqual((private_data / 'broker.json').read_text(encoding='utf-8'), 'original-private')
+                self.assertEqual((media / 'evidence.png').read_bytes(), b'original-media')
+                self.assertEqual((root / '.env').read_text(encoding='utf-8'), 'SECRET=still-separate')
+                self.assertTrue(Path(restored['safety_backup']).is_file())
+                self.assertFalse(restored['env_file_restored'])
+
+    def test_restore_requires_explicit_confirmation(self):
+        with self.assertRaisesMessage(ValueError, 'Restore is destructive'):
+            restore_local_backup('/not-used.tar.gz', confirm=False)
+
+    def test_restore_rejects_path_traversal_members(self):
+        with TemporaryDirectory() as temporary:
+            archive_path = Path(temporary) / 'unsafe.tar.gz'
+            with tarfile.open(archive_path, 'w:gz') as archive:
+                info = tarfile.TarInfo('../outside.txt')
+                info.size = 1
+                import io
+                archive.addfile(info, io.BytesIO(b'x'))
+            with self.assertRaisesMessage(ValueError, 'Unsafe path'):
+                restore_local_backup(archive_path, confirm=True)
