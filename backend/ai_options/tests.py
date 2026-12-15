@@ -2683,7 +2683,7 @@ from .portfolio_history import broker_equity_historical_var, record_broker_equit
 
 
 class BrokerPortfolioHistoryTests(SimpleTestCase):
-    def test_daily_private_snapshots_build_cash_equity_historical_var(self):
+    def test_daily_private_snapshots_build_broker_portfolio_historical_var(self):
         with TemporaryDirectory() as temporary_directory:
             with override_settings(BASE_DIR=Path(temporary_directory)):
                 captured_at = datetime(2026, 1, 1, tzinfo=timezone.utc)
