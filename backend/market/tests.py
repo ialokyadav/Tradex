@@ -1143,3 +1143,14 @@ class ExchangeWideBreadthAPITests(SimpleTestCase):
         self.assertEqual(response.status_code, 501)
         self.assertIn('Upstox', response.data['detail'])
         provider.overview.assert_not_called()
+
+class LiveUpstoxSmokeCommandTests(SimpleTestCase):
+    @patch.dict(os.environ, {'TRADEX_LIVE_SMOKE': '0'})
+    @patch('market.management.commands.smoke_upstox_live.get_provider')
+    def test_live_smoke_command_requires_explicit_opt_in(self, get_provider_mock):
+        from django.core.management import call_command
+        from django.core.management.base import CommandError
+
+        with self.assertRaisesMessage(CommandError, 'Set TRADEX_LIVE_SMOKE=1'):
+            call_command('smoke_upstox_live')
+        get_provider_mock.assert_not_called()
