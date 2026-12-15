@@ -2,3 +2,5 @@
 .breadth-heatmap .table-scroll{overflow-x:auto;margin-top:12px}.breadth-heatmap .stock-table{width:100%;min-width:780px;border-collapse:collapse}.breadth-heatmap .stock-table th,.breadth-heatmap .stock-table td{padding:11px 12px;text-align:right;border-bottom:1px solid var(--border,#283244);font-size:12px;white-space:nowrap}.breadth-heatmap .stock-table th:first-child,.breadth-heatmap .stock-table td:first-child{text-align:left}.breadth-heatmap .stock-table th{color:var(--muted,#8c96a8);font-size:10px;letter-spacing:.6px}.breadth-heatmap .breadth-grid{margin-top:14px}
 
 .breadth-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.breadth-actions .select-dark{min-width:150px}
+
+.breadth-freshness{margin:8px 0;color:#8fa2b9;font:700 9px 'DM Mono',monospace;letter-spacing:.45px}.breadth-freshness.stale{color:#e0ad60}
