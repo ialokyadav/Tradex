@@ -18,6 +18,18 @@ class MarketDataError(RuntimeError):
     pass
 
 
+def _parse_candle_cursor(value):
+    if value in (None, ''):
+        return None
+    try:
+        parsed = datetime.fromisoformat(str(value).strip().replace('Z', '+00:00'))
+    except (TypeError, ValueError) as exc:
+        raise MarketDataError('Candle pagination cursor must be an ISO-8601 timestamp.') from exc
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=ZoneInfo('Asia/Kolkata'))
+    return parsed.astimezone(timezone.utc)
+
+
 class UpstoxMarketDataProvider:
     name = 'upstox'
     base_url = 'https://api.upstox.com'
@@ -562,29 +574,30 @@ class UpstoxMarketDataProvider:
             {'instrument_key': ','.join(keys)},
         )
 
-    def candles(self, symbol, interval='15min', outputsize=60):
+    def candles(self, symbol, interval='15min', outputsize=60, before=None):
         self._require_token()
         instruments = self._instruments()
         instrument_key = instruments.get(symbol.upper())
         if not instrument_key:
             raise MarketDataError(f'No Upstox instrument key found for {symbol.upper()}.')
         interval_parts = {
-            '1min': ('minutes', 1, 30),
-            '5min': ('minutes', 5, 30),
-            '15min': ('minutes', 15, 30),
-            '30min': ('minutes', 30, 90),
-            '1h': ('hours', 1, 90),
-            '4h': ('hours', 4, 90),
-            '1day': ('days', 1, 365),
+            '1min': ('minutes', 1, 30, 1),
+            '5min': ('minutes', 5, 30, 6),
+            '15min': ('minutes', 15, 30, 18),
+            '30min': ('minutes', 30, 90, 30),
+            '1h': ('hours', 1, 90, 60),
+            '4h': ('hours', 4, 90, 90),
+            '1day': ('days', 1, 365, 365),
         }
-        unit, value, lookback_days = interval_parts.get(interval, ('minutes', 15, 30))
+        unit, value, max_lookback_days, page_window_days = interval_parts.get(interval, ('minutes', 15, 30, 18))
+        cursor = _parse_candle_cursor(before)
+        market_today = datetime.now(ZoneInfo('Asia/Kolkata')).date()
+        to_date = cursor.astimezone(ZoneInfo('Asia/Kolkata')).date() if cursor else market_today
+        from_date = to_date - timedelta(days=min(max_lookback_days, page_window_days))
         encoded_key = requests.utils.quote(instrument_key, safe='')
-        today = datetime.now(ZoneInfo('Asia/Kolkata')).date()
-        from_date = today - timedelta(days=lookback_days)
-        url = f'{self.base_url}/v3/historical-candle/{encoded_key}/{unit}/{value}/{today}/{from_date}'
+        url = f'{self.base_url}/v3/historical-candle/{encoded_key}/{unit}/{value}/{to_date}/{from_date}'
         payload = self._request(url)
-        candles = payload.get('candles', [])
-        result = [
+        candles = [
             {
                 'time': row[0],
                 'open': float(row[1]),
@@ -593,9 +606,11 @@ class UpstoxMarketDataProvider:
                 'close': float(row[4]),
                 'volume': int(row[5] or 0),
             }
-            for row in reversed(candles)
+            for row in reversed(payload.get('candles', []))
         ]
-        return result[-min(max(int(outputsize), 10), 500):]
+        if cursor:
+            candles = [item for item in candles if _parse_candle_cursor(item['time']) < cursor]
+        return candles[-min(max(int(outputsize), 10), 500):]
 
 
 class YahooFinanceProvider:
@@ -637,7 +652,7 @@ class YahooFinanceProvider:
             raise MarketDataError('Yahoo Finance provider requires yfinance. Install backend requirements.') from exc
         return yf
 
-    def _history(self, ticker_symbol, period='5d', interval='1d'):
+    def _history(self, ticker_symbol, period='5d', interval='1d', start=None, end=None):
         with self._circuit_lock:
             now = time.monotonic()
             remaining = self._circuit_open_until - now
@@ -657,13 +672,12 @@ class YahooFinanceProvider:
         for attempt in range(self.retry_attempts):
             try:
                 ticker = self._yf().Ticker(ticker_symbol)
-                frame = ticker.history(
-                    period=period,
-                    interval=interval,
-                    auto_adjust=False,
-                    actions=False,
-                    timeout=self.timeout,
-                )
+                history_args = {'interval': interval, 'auto_adjust': False, 'actions': False, 'timeout': self.timeout}
+                if start is not None and end is not None:
+                    history_args.update({'start': start, 'end': end})
+                else:
+                    history_args['period'] = period
+                frame = ticker.history(**history_args)
                 if frame is None or frame.empty:
                     raise MarketDataError(f'Yahoo Finance returned no data for {ticker_symbol}.')
                 with self._circuit_lock:
@@ -805,28 +819,36 @@ class YahooFinanceProvider:
         cache.set(cache_key, payload, timeout=30)
         return payload
 
-    def candles(self, symbol, interval='15min', outputsize=60):
+    def candles(self, symbol, interval='15min', outputsize=60, before=None):
         from django.core.cache import cache
 
         interval_map = {
-            '1min': ('1m', '7d'),
-            '5min': ('5m', '60d'),
-            '15min': ('15m', '60d'),
-            '30min': ('30m', '60d'),
-            '1h': ('60m', '60d'),
-            '4h': ('60m', '60d'),
-            '1day': ('1d', '1y'),
+            '1min': ('1m', '7d', 1),
+            '5min': ('5m', '60d', 6),
+            '15min': ('15m', '60d', 18),
+            '30min': ('30m', '60d', 30),
+            '1h': ('60m', '60d', 60),
+            '4h': ('60m', '60d', 60),
+            '1day': ('1d', '1y', 365),
         }
-        yahoo_interval, period = interval_map.get(interval, ('15m', '60d'))
-        cache_key = f'tradex_yahoo_candles_{symbol.upper()}_{interval}_{outputsize}'
+        yahoo_interval, period, page_window_days = interval_map.get(interval, ('15m', '60d', 18))
+        cursor = _parse_candle_cursor(before)
+        cursor_key = cursor.isoformat() if cursor else 'latest'
+        cache_key = f'tradex_yahoo_candles_{symbol.upper()}_{interval}_{outputsize}_{cursor_key}'
         cached = cache.get(cache_key)
         if cached is not None:
             return cached
 
+        history_kwargs = {}
+        if cursor:
+            end_date = cursor.astimezone(ZoneInfo('Asia/Kolkata')).date() + timedelta(days=1)
+            start_date = end_date - timedelta(days=page_window_days)
+            history_kwargs = {'start': start_date.isoformat(), 'end': end_date.isoformat()}
         _, frame = self._history(
             self._ticker_symbol(symbol),
             period=period,
             interval=yahoo_interval,
+            **history_kwargs,
         )
 
         if interval == '4h':
@@ -839,7 +861,10 @@ class YahooFinanceProvider:
             }).dropna(subset=['Open', 'High', 'Low', 'Close'])
 
         result = []
-        for timestamp, row in frame.tail(min(max(int(outputsize), 10), 500)).iterrows():
+        for timestamp, row in frame.iterrows():
+            candle_time = timestamp.to_pydatetime() if hasattr(timestamp, 'to_pydatetime') else timestamp
+            if cursor and _parse_candle_cursor(candle_time.isoformat()) >= cursor:
+                continue
             result.append({
                 'time': timestamp.isoformat(),
                 'open': float(row['Open']),
@@ -848,7 +873,8 @@ class YahooFinanceProvider:
                 'close': float(row['Close']),
                 'volume': int(float(row.get('Volume') or 0)),
             })
-        if not result:
+        result = result[-min(max(int(outputsize), 10), 500):]
+        if not result and not cursor:
             raise MarketDataError(f'Yahoo Finance returned no candles for {symbol.upper()}.')
         cache.set(cache_key, result, timeout=60)
         return result
