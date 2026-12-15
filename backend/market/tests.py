@@ -767,6 +767,7 @@ class UpstoxFullMarketQuotesV3Tests(SimpleTestCase):
         request.assert_not_called()
 
     def test_exchange_wide_breadth_batches_all_nse_equities_and_calculates_volume(self):
+        cache.clear()
         provider = UpstoxMarketDataProvider()
         provider.access_token = 'test-token'
         universe = {f'STOCK{index:04d}': f'NSE_EQ|STOCK{index:04d}' for index in range(501)}
@@ -800,6 +801,7 @@ class UpstoxFullMarketQuotesV3Tests(SimpleTestCase):
         self.assertIsNone(result['new_52_week_highs'])
 
     def test_exchange_wide_breadth_reports_failed_batches_as_missing_coverage(self):
+        cache.clear()
         provider = UpstoxMarketDataProvider()
         provider.access_token = 'test-token'
         universe = {f'STOCK{index:04d}': f'NSE_EQ|STOCK{index:04d}' for index in range(501)}
