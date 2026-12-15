@@ -2587,7 +2587,7 @@ class BrokerPortfolioAggregateRiskAPITests(TestCase):
                 self.assertEqual(response.status_code, 200)
                 self.assertEqual(response.data['equity']['sector_breakdown'][0]['sector'], 'IT')
                 self.assertEqual(response.data['equity']['summary']['gross_market_value'], 15000)
-                self.assertEqual(response.data['derivatives']['summary']['delta_notional'], 25000)
+                self.assertEqual(response.data['derivatives']['summary']['delta_notional'], 25000, response.data['derivatives'])
                 self.assertEqual(response.data['combined']['summary']['combined_gross_delta_adjusted_exposure'], 40000)
                 self.assertEqual(response.data['stress']['status'], 'AVAILABLE')
                 self.assertEqual(response.data['stress']['summary']['cash_equity_positions'], 1)
