@@ -139,6 +139,8 @@ def _safe_archive_members(archive):
         path = PurePosixPath(member.name)
         if path.is_absolute() or '..' in path.parts or not path.parts or path.parts[0] not in allowed_roots:
             raise ValueError(f'Unsafe path in backup archive: {member.name}')
+        if any(part == '.env' or part.startswith('.env.') for part in path.parts):
+            raise ValueError('Environment secret files are not accepted in local backup archives.')
         if member.issym() or member.islnk() or member.isdev() or (not member.isdir() and not member.isfile()):
             raise ValueError(f'Only regular files and directories are allowed in backup archives: {member.name}')
     return members
