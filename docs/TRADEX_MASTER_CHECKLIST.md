@@ -19,7 +19,7 @@ Legend:
 - [~] Yahoo Finance now has bounded retries, explicit unavailable errors and a process-local circuit breaker with a single half-open recovery probe; provider-wide request budgets remain a possible local resilience improvement; distributed circuit state is unnecessary for the single-process personal install.
 - [x] Add environment-driven PostgreSQL DATABASE_URL and Redis cache configuration; SQLite and LocMem remain local defaults.
 - [x] Local configuration uses environment variables for secrets; local SQLite/LocMem defaults are supported. PostgreSQL/Redis remain optional upgrades, not requirements for personal use.
-- [~] Structured JSON request logs include request ID, method, path, status and duration without query strings or request bodies; database/cache readiness endpoint is implemented. A useful local activity/audit history and UI diagnostics remain potential improvements; distributed tracing and multi-host observability are intentionally out of scope.
+- [~] Structured JSON request logs include request ID, method, path, status and duration without query strings or request bodies; database/cache readiness endpoint is implemented. A local activity/audit history now records provider changes, manual market refreshes, watchlist changes, local price-alert lifecycle and journal entries; it is searchable, filterable, exportable, capped at 500 events and redacts credential-like metadata. Distributed tracing and multi-host observability remain intentionally out of scope.
 
 ## 2. Market overview and market breadth
 - [x] Provider-backed index and equity quotes, historical OHLCV candles, sector averages and watchlist.
@@ -32,7 +32,7 @@ Legend:
 - [x] Add official 2026 NSE equity/F&O holiday list, Muhurat special-session marker, and timezone-aware calendar-based session estimate.
 - [x] Apply NSE/CMTR/72260 cash-equity-only 15 January 2026 addendum and report cash-equity versus F&O session estimates independently.
 - [~] Future years are shown unavailable until their official NSE circular is incorporated; automatic holiday updates, F&O expiry calendar and broader event calendar remain pending.
-- [~] Watchlist CRUD and symbol-price alert foundation exist; configurable sorting, columns and dedicated watchlist alert workflow remain.
+- [x] Watchlist CRUD, persisted sorting/column preferences and local one-shot above/below price alerts with optional browser notifications are implemented; alerts evaluate only on fresh provider snapshots or fresh per-instrument Upstox ticks.
 - [~] Overview market snapshot has configurable 0/15/30/60/120/300-second refresh policy (Yahoo is rate-limited to at least 60 seconds), preserves last-known provider data on refresh failure, and shows age-based stale warnings; Market Breadth now has its own persisted Off/1m/5m/15m refresh policy, Yahoo minimum 5m, last-success retention and provider-aware stale status; other independently fetched feature workspaces still need their own policies.
 
 ## 3. Charts and technical analysis

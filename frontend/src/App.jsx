@@ -14,6 +14,7 @@ import { MarketDataProvider, useMarketData } from './features/market/MarketDataC
 import { applyLiveTickToSnapshot } from './features/market/marketDataUtils.js';
 import { DASHBOARD_REFRESH_OPTIONS, getDashboardSnapshotFreshness, normalizeDashboardRefreshInterval } from './features/market/dashboardRefreshPolicy.js';
 import { hasFreshWatchlistAlertPrice, shouldTriggerWatchlistAlert, sortWatchlistStocks } from './features/market/watchlistUtils.js';
+import { appendActivityEvent, clearActivityEvents, filterActivityEvents, readActivityEvents } from './features/market/localActivityLog.js';
 
 
 function MarketStreamPanel({ provider, user }) {
@@ -144,7 +145,7 @@ function MarketStateSync({ stocks, setStocks, selected, setSelected, provider })
 
 
 
-function WatchlistAlertSync({ stocks, watchlistAlerts, setWatchlistAlerts, provider, updatedAt, marketSource, notifiedAlertsRef }) {
+function WatchlistAlertSync({ stocks, watchlistAlerts, setWatchlistAlerts, provider, updatedAt, marketSource, notifiedAlertsRef, logActivity }) {
   const { ticks } = useMarketData();
   useEffect(() => {
     const snapshotAgeSeconds = Math.max(0, Math.floor((Date.now() - updatedAt.getTime()) / 1000));
@@ -170,6 +171,7 @@ function WatchlistAlertSync({ stocks, watchlistAlerts, setWatchlistAlerts, provi
     triggered.forEach(alert => {
       if (notifiedAlertsRef.current.has(alert.id)) return;
       notifiedAlertsRef.current.add(alert.id);
+      logActivity('alert', 'Local price alert triggered', { symbol: alert.symbol, direction: alert.direction, target_price: Number(alert.targetPrice) });
       try {
         if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
           new Notification('TradeX price alert', {
@@ -178,7 +180,7 @@ function WatchlistAlertSync({ stocks, watchlistAlerts, setWatchlistAlerts, provi
         }
       } catch { /* Browser notifications are optional; the alert remains recorded in the workspace. */ }
     });
-  }, [stocks, watchlistAlerts, provider, ticks, updatedAt, marketSource, setWatchlistAlerts, notifiedAlertsRef]);
+  }, [stocks, watchlistAlerts, provider, ticks, updatedAt, marketSource, setWatchlistAlerts, notifiedAlertsRef, logActivity]);
   return null;
 }
 
@@ -188,6 +190,7 @@ const navItems = [
   { id: 'overview', label: 'Overview', icon: LayoutDashboard, group: 'WORKSPACE' },
   { id: 'marketbreadth', label: 'Market Breadth', icon: BarChart3, group: 'WORKSPACE' },
   { id: 'multicharts', label: 'Multi-chart', icon: LayoutGrid, group: 'WORKSPACE' },
+  { id: 'activity', label: 'Activity & diagnostics', icon: Activity, group: 'WORKSPACE' },
   { id: 'marketcalendar', label: 'Market Calendar', icon: CalendarDays, group: 'WORKSPACE' },
   { id: 'orderblocks', label: 'Order blocks', icon: Crosshair, group: 'WORKSPACE' },
   { id: 'smc', label: 'Smart Money Engine', icon: BrainCircuit, group: 'WORKSPACE' },
@@ -580,10 +583,33 @@ function App() {
   const [journal, setJournal] = useState(() => JSON.parse(localStorage.getItem('tradex_journal') || '[]'));
   const [journalForm, setJournalForm] = useState({ symbol: 'SBIN', side: 'Long', entry: '', exit: '', notes: '' });
   const [notice, setNotice] = useState('');
+  const [activityEvents, setActivityEvents] = useState(() => readActivityEvents());
+  const [activityFilter, setActivityFilter] = useState('all');
+  const [activitySearch, setActivitySearch] = useState('');
+  const previousProviderRef = useRef(provider);
+  const logActivity = useCallback((type, message, metadata = {}) => {
+    appendActivityEvent(type, message, metadata);
+    setActivityEvents(readActivityEvents());
+  }, []);
+  const visibleActivityEvents = useMemo(
+    () => filterActivityEvents(activityEvents, activityFilter, activitySearch),
+    [activityEvents, activityFilter, activitySearch],
+  );
 
   useEffect(() => {
     localStorage.setItem('tradex_provider', provider);
   }, [provider]);
+
+  useEffect(() => {
+    if (previousProviderRef.current !== provider) {
+      logActivity('provider', 'Market data provider changed to ' + provider.toUpperCase(), { provider });
+      previousProviderRef.current = provider;
+    }
+  }, [provider, logActivity]);
+
+  useEffect(() => {
+    if (page === 'activity') logActivity('system', 'Activity and diagnostics workspace opened');
+  }, [page, logActivity]);
 
   useEffect(() => {
     let alive = true;
@@ -666,6 +692,7 @@ function App() {
     }
     setWatchlist(current => current.includes(symbol) ? current.filter(x => x !== symbol) : [...current, symbol]);
     setNotice(watchlist.includes(symbol) ? `${symbol} removed from watchlist` : `${symbol} added to watchlist`);
+    logActivity('watchlist', watchlist.includes(symbol) ? 'Symbol removed from watchlist' : 'Symbol added to watchlist', { symbol });
     setTimeout(() => setNotice(''), 2200);
   }
 
@@ -698,12 +725,15 @@ function App() {
     setAlertDraftPrice('');
     setAlertDraftError('');
     setNotice(alertDraftSymbol + ' price alert saved locally');
+    logActivity('alert', 'Local price alert created', { symbol: alertDraftSymbol, direction: alertDraftDirection, target_price: targetPrice });
     setTimeout(() => setNotice(''), 2200);
   }
 
   function removeWatchlistAlert(alertId) {
     notifiedWatchlistAlertsRef.current.delete(alertId);
+    const removed = watchlistAlerts.find(alert => alert.id === alertId);
     setWatchlistAlerts(current => current.filter(alert => alert.id !== alertId));
+    if (removed) logActivity('alert', 'Local price alert removed', { symbol: removed.symbol });
   }
 
   const refreshMarket = useCallback(async ({ silent = false } = {}) => {
@@ -724,16 +754,22 @@ function App() {
       setUpdatedAt(new Date(data.updated_at || Date.now()));
       setFreshnessNow(Date.now());
       setMarketError('');
-      if (!silent) setNotice(`${provider === 'upstox' ? 'Upstox' : 'Yahoo Finance'} data refreshed`);
+      if (!silent) {
+        setNotice(`${provider === 'upstox' ? 'Upstox' : 'Yahoo Finance'} data refreshed`);
+        logActivity('market_data', 'Market snapshot refreshed', { provider, instrument_count: data.stocks.length });
+      }
     } catch (error) {
       setMarketError(error.message || `${provider} market data is unavailable.`);
       setMarketSource(current => stocks.length ? 'stale' : 'unavailable');
-      if (!silent) setNotice('Refresh failed · showing last provider snapshot');
+      if (!silent) {
+        setNotice('Refresh failed · showing last provider snapshot');
+        logActivity('market_data', 'Market snapshot refresh failed', { provider, outcome: 'failed' });
+      }
     } finally {
       setIsRefreshing(false);
       if (!silent) setTimeout(() => setNotice(''), 2200);
     }
-  }, [provider, stocks.length]);
+  }, [provider, stocks.length, logActivity]);
 
   useEffect(() => {
     localStorage.setItem('tradex_dashboard_refresh_seconds', String(refreshInterval));
@@ -775,6 +811,7 @@ function App() {
       } catch (_) { /* local journal remains available offline */ }
     }
     setJournal([record, ...journal]);
+    logActivity('journal', 'Trade journal entry saved', { symbol: journalForm.symbol, direction: journalForm.side });
     setJournalForm({ ...journalForm, entry: '', exit: '', notes: '' });
     setNotice('Trade saved to your journal'); setTimeout(() => setNotice(''), 2200);
   }
@@ -794,7 +831,27 @@ function App() {
 
   if (page === 'landing') return <LandingPage onOpenDashboard={() => setPage('overview')} onSignIn={() => { setPage('overview'); setShowLogin(true); }} indices={indices} stocks={stocks} sectors={sectors} provider={provider}/>;
 
-  return <MarketDataProvider provider={provider} user={user}>\n      <WatchlistAlertSync stocks={stocks} watchlistAlerts={watchlistAlerts} setWatchlistAlerts={setWatchlistAlerts} provider={provider} updatedAt={updatedAt} marketSource={marketSource} notifiedAlertsRef={notifiedWatchlistAlertsRef}/> <div className="app-shell"><MarketStateSync stocks={stocks} setStocks={setStocks} selected={selected} setSelected={setSelected} provider={provider} />
+
+  function clearActivityHistory() {
+    clearActivityEvents();
+    setActivityEvents([]);
+    logActivity('system', 'Local activity history cleared');
+  }
+
+  function exportActivityHistory() {
+    const payload = JSON.stringify(activityEvents, null, 2);
+    const blob = new Blob([payload], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'tradex-activity-' + new Date().toISOString().slice(0, 10) + '.json';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  return <MarketDataProvider provider={provider} user={user}>\n      <WatchlistAlertSync stocks={stocks} watchlistAlerts={watchlistAlerts} setWatchlistAlerts={setWatchlistAlerts} provider={provider} updatedAt={updatedAt} marketSource={marketSource} notifiedAlertsRef={notifiedWatchlistAlertsRef} logActivity={logActivity}/> <div className="app-shell"><MarketStateSync stocks={stocks} setStocks={setStocks} selected={selected} setSelected={setSelected} provider={provider} />
     <aside className={`sidebar ${sidebarOpen ? 'open' : ''}`}>
       <div className="brand-row"><span className="brand-mark">T</span><span className="brand-name">Trade<span>X</span><small>MARKET INTELLIGENCE</small></span><button className="sidebar-close" onClick={() => setSidebarOpen(false)}><X size={18}/></button></div>
       <div className="workspace-select"><div className="workspace-avatar">A</div><div><b>Alpha workspace</b><small>Personal terminal</small></div><ChevronDown size={15}/></div>
@@ -832,7 +889,7 @@ function App() {
 
         {page === 'xray' && sectors.length > 0 && <><div className="section-row"><div className="section-caption"><span className="section-number">01</span><div><h2>Tracked-stock sector averages</h2><p>Daily average price change of tracked stocks in each sector</p></div></div><span className="data-stamp">{marketSource === 'upstox' ? 'UPSTOX QUOTES' : 'YAHOO FINANCE QUOTES'}</span></div><div className="xray-grid">{sectors.map((s,i) => <div className="panel xray-card" key={s.name}><div className="xray-card-top"><span className="xray-index">0{i+1}</span><span className={`sector-change ${s.change >= 0 ? 'up' : 'down'}`}>{signed(s.change)}</span></div><h3>{s.name}</h3><div className="xray-strength"><span>Price-movement score</span><b>{s.strength}<small>/100</small></b></div><div className="sector-track large"><i className={s.change >= 0 ? 'positive' : 'negative'} style={{width:`${s.strength}%`}}/></div><p>Tracked names</p><strong>{s.leaders}</strong></div>)}</div><SectorCards sectors={sectors}/></>}
 
-        {!selected && !['journal', 'institutional', 'marketcalendar', 'landing', 'smc'].includes(page) && <section className="panel provider-empty"><div className="empty-state"><b>{marketSource === 'loading' ? 'Connecting to your selected provider…' : 'No market data available'}</b><p>{marketSource === 'unavailable' ? marketError : 'Choose Upstox or Yahoo Finance above. TradeX does not fill missing prices with sample data.'}</p></div></section>}
+        {!selected && !['journal', 'institutional', 'marketcalendar', 'landing', 'smc', 'activity'].includes(page) && <section className="panel provider-empty"><div className="empty-state"><b>{marketSource === 'loading' ? 'Connecting to your selected provider…' : 'No market data available'}</b><p>{marketSource === 'unavailable' ? marketError : 'Choose Upstox or Yahoo Finance above. TradeX does not fill missing prices with sample data.'}</p></div></section>}
 
         {page === 'institutional' && <InstitutionalActivityPage/>}
         {page === 'marketcalendar' && <MarketCalendarPage/>}
@@ -882,6 +939,33 @@ function App() {
             <p className="local-note"><ShieldCheck size={14}/> Watchlist and price alerts are stored in this browser. Browser notifications are optional. Upstox alerts evaluate live ticks; Yahoo alerts are checked on scheduled provider snapshot refresh while this workspace remains open.</p>
           </section>
           <p className="local-note"><ShieldCheck size={14}/> Watchlist is stored locally in this browser. Sign-in sync remains available for watchlist symbols; price alerts are local-only.</p>
+        </>}
+        
+{page === 'activity' && <>
+          <div className="section-row activity-heading">
+            <div className="section-caption"><span className="section-number">01</span><div><h2>Local activity & diagnostics</h2><p>{activityEvents.length} recent events · newest first · this browser only</p></div></div>
+            <div className="activity-actions"><button className="refresh-btn" onClick={exportActivityHistory} disabled={!activityEvents.length}><ArrowDownRight size={14}/> Export JSON</button><button className="row-save" onClick={clearActivityHistory} disabled={!activityEvents.length}>Clear history</button></div>
+          </div>
+          <section className="panel activity-panel">
+            <div className="activity-filters">
+              <div className="search-box"><Search size={14}/><input value={activitySearch} onChange={e => setActivitySearch(e.target.value)} placeholder="Search events or metadata…"/></div>
+              <select className="select-dark" value={activityFilter} onChange={e => setActivityFilter(e.target.value)} aria-label="Filter activity events">
+                <option value="all">All event types</option><option value="provider">Provider</option><option value="market_data">Market data</option><option value="watchlist">Watchlist</option><option value="alert">Price alerts</option><option value="journal">Journal</option><option value="system">System</option>
+              </select>
+            </div>
+            <div className="activity-event-list">
+              {visibleActivityEvents.length ? visibleActivityEvents.map(event => {
+                const date = new Date(event.timestamp);
+                const metadata = Object.entries(event.metadata || {}).map(([key,value]) => key.replaceAll('_',' ') + ': ' + String(value)).join(' · ');
+                return <article className="activity-event" key={event.id}>
+                  <span className={'activity-event-type type-' + event.type}>{event.type.replaceAll('_',' ').toUpperCase()}</span>
+                  <div className="activity-event-main"><b>{event.message}</b>{metadata && <small>{metadata}</small>}</div>
+                  <time dateTime={event.timestamp}>{Number.isFinite(date.getTime()) ? date.toLocaleString('en-IN') : event.timestamp}</time>
+                </article>;
+              }) : <div className="empty-state">No matching activity. Provider changes, manual refreshes, watchlist changes and alert triggers appear here.</div>}
+            </div>
+          </section>
+          <p className="local-note"><ShieldCheck size={14}/> Activity history is stored locally in this browser, capped at 500 events, and excludes credential-like metadata. Exported JSON may still contain private symbols and workflow details; keep it private.</p>
         </>}
         
 {page === 'journal' && <><div className="journal-layout"><section className="panel journal-form-panel"><div className="panel-heading"><div><h3>Log a trade</h3><p>Capture the plan, not just the outcome.</p></div><span className="journal-icon"><BookOpen size={17}/></span></div><form className="journal-form" onSubmit={submitJournal}><label>Symbol<select value={journalForm.symbol} onChange={e => setJournalForm({...journalForm,symbol:e.target.value})}>{stocks.map(s => <option key={s.symbol}>{s.symbol}</option>)}</select></label><label>Direction<select value={journalForm.side} onChange={e => setJournalForm({...journalForm,side:e.target.value})}><option>Long</option><option>Short</option></select></label><div className="form-two"><label>Entry price<input type="number" step="0.01" required value={journalForm.entry} onChange={e => setJournalForm({...journalForm,entry:e.target.value})} placeholder="0.00"/></label><label>Exit price<input type="number" step="0.01" required value={journalForm.exit} onChange={e => setJournalForm({...journalForm,exit:e.target.value})} placeholder="0.00"/></label></div><label>Trade notes<textarea value={journalForm.notes} onChange={e => setJournalForm({...journalForm,notes:e.target.value})} placeholder="What was the setup? What went well? What would you change?" rows="4"/></label><button className="primary-btn full-btn">Save trade <ArrowUpRight size={15}/></button></form></section><section className="panel journal-history"><div className="panel-heading"><div><h3>Trade history</h3><p>Your recent decisions and outcomes</p></div><span className="count-pill">{journal.length} logged</span></div>{journal.length ? <div className="journal-list">{journal.map(j => <div className="journal-entry" key={j.id}><div className="journal-symbol"><b>{j.symbol}</b><small>{j.created} · {j.side}</small></div><div className="journal-detail"><small>ENTRY → EXIT</small><b>{money(j.entry)} → {money(j.exit)}</b></div><div className={`journal-pnl ${j.pnl >= 0 ? 'up' : 'down'}`}>{j.pnl >= 0 ? '+' : ''}{money(j.pnl)}</div><button className="row-save" onClick={() => removeJournalEntry(j)}><X size={15}/></button>{j.notes && <p>{j.notes}</p>}</div>)}</div> : <div className="journal-empty"><div><BookOpen size={24}/></div><b>No trades logged yet</b><p>Your trade history will appear here after you save your first entry.</p></div>}</section></div><p className="local-note"><ShieldCheck size={14}/> Journal entries are saved in your browser's local storage. This is not a broker-connected execution record.</p></>}
