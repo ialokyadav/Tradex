@@ -43,7 +43,7 @@ Legend:
 - [x] Hover crosshair reports selected candle OHLC and cursor price; user-drawn horizontal price levels persist per symbol.
 - [x] Persistent user chart drawings: horizontal levels, two-point trendlines, Fibonacci retracement levels and price/time rectangles.
 - [~] Multi-chart layouts, synchronized multi-symbol crosshair and custom indicator parameters remain pending.
-- [~] Add multi-chart layouts, synchronized multi-symbol crosshair and advanced drawing tools.
+- [~] Multi-chart layouts and synchronized multi-symbol crosshair remain pending; horizontal levels, trendlines, Fibonacci retracements and rectangles are implemented.
 - [~] Add full chart-template presets and custom indicator parameters; current indicator visibility and horizontal levels are saved locally.
 - [ ] Add historical candle pagination and documented corporate-action adjustment behavior.
 - [x] Add optional Upstox V3 Protobuf streaming worker, Redis Channels fanout, reconnect/backoff, heartbeats, authenticated ASGI browser subscriptions and a server-side instrument allowlist.
