@@ -494,7 +494,7 @@ function LandingPage({ onOpenDashboard, onSignIn, indices, stocks, sectors, prov
 }
 
 function App() {
-  const { tickAgeSeconds } = useMarketData();
+  const { ticks } = useMarketData();
   const [page, setPage] = useState('landing');
   const [provider, setProvider] = useState(() => localStorage.getItem('tradex_provider') || 'upstox');
   const [stocks, setStocks] = useState([]);
@@ -598,12 +598,17 @@ function App() {
   }, [watchlist, alertDraftSymbol]);
 
   useEffect(() => {
-    const liveTickFresh = provider === 'upstox' && Number.isFinite(tickAgeSeconds) && tickAgeSeconds <= 30;
     const snapshotAgeSecondsForAlerts = Math.max(0, Math.floor((Date.now() - updatedAt.getTime()) / 1000));
     const snapshotFresh = stocks.length > 0 && snapshotAgeSecondsForAlerts <= (provider === 'yahoo' ? 900 : 90) && marketSource !== 'stale' && marketSource !== 'unavailable';
-    if (!liveTickFresh && !snapshotFresh) return;
     const currentPrices = new Map(stocks.map(stock => [stock.symbol, Number(stock.price)]));
+    const stockBySymbol = new Map(stocks.map(stock => [stock.symbol, stock]));
     const triggered = watchlistAlerts.filter(alert => {
+      const stock = stockBySymbol.get(alert.symbol);
+      const tick = stock?.instrument_key ? ticks[stock.instrument_key] : null;
+      const tickReceivedAt = tick?.received_at ? Date.parse(tick.received_at) : NaN;
+      const tickAgeForSymbol = Number.isFinite(tickReceivedAt) ? Math.max(0, (Date.now() - tickReceivedAt) / 1000) : Infinity;
+      const freshSymbolTick = provider === 'upstox' && tickAgeForSymbol <= 30;
+      if (!snapshotFresh && !freshSymbolTick) return false;
       return shouldTriggerWatchlistAlert(alert, currentPrices.get(alert.symbol));
     });
     if (!triggered.length) return;
@@ -625,7 +630,7 @@ function App() {
         }
       } catch { /* Browser notifications are optional; the alert remains recorded in the workspace. */ }
     });
-  }, [stocks, watchlistAlerts, provider, tickAgeSeconds, updatedAt, marketSource]);
+  }, [stocks, watchlistAlerts, provider, ticks, updatedAt, marketSource]);
   useEffect(() => { localStorage.setItem('tradex_journal', JSON.stringify(journal)); }, [journal]);
 
   // When signed in, hydrate personal data from the Django API; keep the local copy as an offline fallback.
