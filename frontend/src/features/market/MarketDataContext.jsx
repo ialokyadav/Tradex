@@ -2,13 +2,7 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 
 const MarketDataContext = createContext(null);
 const API = import.meta.env.VITE_API_BASE || '';
-const BROWSER_BATCH_SIZE = 50;
-
-function batches(values, size) {
-  const result = [];
-  for (let index = 0; index < values.length; index += size) result.push(values.slice(index, index + size));
-  return result;
-}
+import { chunkInstrumentKeys } from './marketDataUtils.js';
 
 export function MarketDataProvider({ provider, user, children }) {
   const [worker, setWorker] = useState(null);
@@ -70,7 +64,7 @@ export function MarketDataProvider({ provider, user, children }) {
             setConnectionStatus('AUTH_FAILED');
             return;
           }
-          const groups = batches(instruments, BROWSER_BATCH_SIZE);
+          const groups = chunkInstrumentKeys(instruments, 50);
           groups.forEach(group => socket.send(JSON.stringify({ action: 'subscribe', instruments: group })));
           setConnectionStatus('SUBSCRIBING');
           return;
