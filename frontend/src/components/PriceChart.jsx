@@ -71,7 +71,6 @@ export default function PriceChart({ stock, provider, linkedRange, onLinkedRange
   const [chartSource, setChartSource] = useState('loading');
   const [orderBlocks, setOrderBlocks] = useState([]);
   const [structure, setStructure] = useState(null);
-  const [indicatorsSymbol, setIndicatorsSymbol] = useState(stock.symbol);
   const [indicators, setIndicators] = useState(() => {
     try {
       const saved = JSON.parse(localStorage.getItem('tradex_chart_indicators_' + stock.symbol) || '{}');
