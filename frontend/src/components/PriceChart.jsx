@@ -1,5 +1,14 @@
 import React, { useEffect, useState } from 'react';
 
+function candleTimeKey(candle) {
+  const value = candle?.time ?? candle?.timestamp ?? candle?.ts;
+  if (value == null) return '';
+  const numeric = typeof value === 'number' || /^\\d+(?:\\.\\d+)?$/.test(String(value).trim())
+    ? Number(value) : null;
+  const timestamp = numeric != null ? (numeric < 1e12 ? numeric * 1000 : numeric) : Date.parse(value);
+  return Number.isFinite(timestamp) ? String(Math.round(timestamp)) : String(value);
+}
+
 function emaSeries(candles, period) {
   const alpha = 2 / (period + 1);
   let previous = null;
@@ -53,7 +62,7 @@ function sessionVwapSeries(candles) {
   });
 }
 
-export default function PriceChart({ stock, provider, linkedRange, onLinkedRangeChange }) {
+export default function PriceChart({ stock, provider, linkedRange, onLinkedRangeChange, syncCrosshairTime, onSyncCrosshairTimeChange }) {
   const [localRange, setLocalRange] = useState('15m');
   const range = linkedRange || localRange;
   const setRange = value => { setLocalRange(value); onLinkedRangeChange?.(value); };
@@ -265,6 +274,7 @@ export default function PriceChart({ stock, provider, linkedRange, onLinkedRange
     const index = Math.max(0, Math.min(candles.length - 1, Math.round((localX - left - 3) / step)));
     const price = max - (localY - top) / (h - top - bottom) * (max - min);
     setCrosshair({ x: localX, y: localY, index, price });
+    onSyncCrosshairTimeChange?.(candleTimeKey(candles[index]) || null);
   }
 
   function addHorizontalLevel(event) {
@@ -294,6 +304,17 @@ export default function PriceChart({ stock, provider, linkedRange, onLinkedRange
   }
 
   const crosshairCandle = crosshair ? candles[crosshair.index] : null;
+  const syncedIndex = syncCrosshairTime
+    ? candles.findIndex(candle => candleTimeKey(candle) === syncCrosshairTime)
+    : -1;
+  const visibleCrosshair = crosshair || (syncedIndex >= 0 ? {
+    x: x(syncedIndex) + candleW / 2,
+    y: y(candles[syncedIndex].close),
+    index: syncedIndex,
+    price: Number(candles[syncedIndex].close),
+    synced: true,
+  } : null);
+  const visibleCrosshairCandle = visibleCrosshair ? candles[visibleCrosshair.index] : null;
 
 
   return <div className="chart-wrap">
@@ -311,7 +332,7 @@ export default function PriceChart({ stock, provider, linkedRange, onLinkedRange
     </div>
     <div className="chart-legend"><span><i className="dot green"/> Bullish candle</span><span><i className="dot red"/> Bearish candle</span><span><i className="legend-zone"/> Order block</span><span><i className="legend-fvg"/> FVG</span><span><i className="legend-break"/> BOS / CHoCH</span>{reviewAnnotations.length > 0 && <span>Saved SMC review levels</span>}{indicators.ema20 && <span>EMA 20</span>}{indicators.ema50 && <span>EMA 50</span>}{indicators.vwap && <span>Session VWAP</span>}{indicators.bollinger && <span>BB (20,2)</span>}</div>
     {drawingMode && <div className="chart-foot"><span>DRAWING MODE · {drawingType === 'level' ? 'Click once to add a horizontal level.' : (drawingStart ? 'Click the second point to finish ' + drawingType + '.' : 'Click the first point for ' + drawingType + '.')}</span></div>}
-    {crosshairCandle && <div className="chart-foot"><span>{crosshairCandle.time || 'Selected candle'} · O {Number(crosshairCandle.open).toFixed(2)} H {Number(crosshairCandle.high).toFixed(2)} L {Number(crosshairCandle.low).toFixed(2)} C {Number(crosshairCandle.close).toFixed(2)} · Cursor ₹{crosshair.price.toFixed(2)}</span></div>}
+    {visibleCrosshairCandle && <div className="chart-foot"><span>{visibleCrosshairCandle.time || 'Selected candle'} · O {Number(visibleCrosshairCandle.open).toFixed(2)} H {Number(visibleCrosshairCandle.high).toFixed(2)} L {Number(visibleCrosshairCandle.low).toFixed(2)} C {Number(visibleCrosshairCandle.close).toFixed(2)} · Cursor ₹{visibleCrosshair.price.toFixed(2)}{visibleCrosshair.synced ? ' · SYNCED' : ''}</span></div>}
     <svg className="price-svg" viewBox={'0 0 ' + w + ' ' + h} role="img" aria-label={stock.symbol + ' candlestick chart'}
       onMouseMove={updateCrosshair} onMouseLeave={() => setCrosshair(null)} onClick={addHorizontalLevel}>
       {labels.map((value, index) => <g key={index}><line x1={left} x2={w - right + 4} y1={y(value)} y2={y(value)} stroke="#243040" strokeDasharray="3 5"/><text x={w - right + 9} y={y(value) + 4} fill="#718096" fontSize="10" fontFamily="DM Mono">{value.toFixed(2)}</text></g>)}
@@ -411,10 +432,10 @@ export default function PriceChart({ stock, provider, linkedRange, onLinkedRange
         <line x1={left} x2={w - right} y1={y(level.price)} y2={y(level.price)} stroke="#e5a85f" strokeWidth="1.2" strokeDasharray="5 4"/>
         <text x={left + 8} y={y(level.price) - 5} fill="#e5a85f" fontSize="9">USER LEVEL {Number(level.price).toFixed(2)}</text>
       </g>)}
-      {crosshair && <>
-        <line x1={crosshair.x} x2={crosshair.x} y1={top} y2={h - bottom} stroke="#d5deeb" strokeDasharray="3 4" opacity=".65"/>
-        <line x1={left} x2={w - right} y1={crosshair.y} y2={crosshair.y} stroke="#d5deeb" strokeDasharray="3 4" opacity=".65"/>
-        <circle cx={x(crosshair.index) + candleW / 2} cy={y(crosshairCandle.close)} r="3" fill="#d5deeb" stroke="#172033" strokeWidth="1"/>
+      {visibleCrosshair && <>
+        <line x1={visibleCrosshair.x} x2={visibleCrosshair.x} y1={top} y2={h - bottom} stroke="#d5deeb" strokeDasharray="3 4" opacity=".65"/>
+        <line x1={left} x2={w - right} y1={visibleCrosshair.y} y2={visibleCrosshair.y} stroke="#d5deeb" strokeDasharray="3 4" opacity=".65"/>
+        <circle cx={x(visibleCrosshair.index) + candleW / 2} cy={y(visibleCrosshairCandle.close)} r="3" fill="#d5deeb" stroke="#172033" strokeWidth="1"/>
       </>}
     </svg>
     <div className="chart-foot"><span>{chartSource.toUpperCase()} OHLC DATA · {range} view · {structure?.summary?.trend || 'structure pending'}</span><span>{stock.price_source === 'UPSTOX_V3_LIVE' ? 'Live LTP' : 'Last close'} <b>₹{Number(last).toLocaleString('en-IN', { maximumFractionDigits: 2 })}</b></span></div>
