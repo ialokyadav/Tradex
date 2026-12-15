@@ -1,3 +1,6 @@
+import sqlite3
+import tarfile
+
 from django.core.management.base import BaseCommand, CommandError
 
 from ai_options.local_backup import create_local_backup
@@ -12,7 +15,7 @@ class Command(BaseCommand):
     def handle(self, *args, **options):
         try:
             result = create_local_backup(options.get('output_dir'))
-        except (OSError, ValueError) as exc:
+        except (OSError, ValueError, sqlite3.Error, tarfile.TarError) as exc:
             raise CommandError(str(exc)) from exc
         self.stdout.write(self.style.SUCCESS(f"Backup created: {result['archive']}"))
         self.stdout.write(
