@@ -435,3 +435,9 @@ The broker aggregate-risk workspace includes a separate option-only vega/theta s
 This is a local linear sensitivity, not a full option repricing model. It assumes provider vega is applied per one absolute IV percentage point and provider theta per trading session. It does not reprice changes in gamma/delta/vega/theta, volatility skew/term structure, weekends/holidays, financing, margin or liquidation. The separate price-shock panel continues to show underlying delta/gamma sensitivity. No orders are placed.
 
 Upstox's Option Greeks endpoint returns IV, vega, theta, gamma and delta for requested contracts; see the [official Option Greeks API documentation](https://upstox.com/developer/api-documentation/option-greek/).
+
+### Local activity and diagnostics
+
+The **Activity & diagnostics** workspace records local provider switches, manual market refresh outcomes, watchlist changes, local price-alert creation/removal/trigger events and journal entries. Events are stored in browser local storage, capped at 500, searchable/filterable, and exportable as JSON. Credential-like metadata keys and common token/password patterns are redacted before persistence. Activity history is not synced to the backend or another device.
+
+Exported activity files may still reveal symbols and workflow details. Keep them private and do not attach them to public issues or repositories.
