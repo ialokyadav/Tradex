@@ -60,6 +60,7 @@ function MarketStreamPanel({ provider, user }) {
 
 function MultiChartWorkspace({ stocks, provider }) {
   const [linkedRange, setLinkedRange] = useState('15m');
+  const [syncCrosshairTime, setSyncCrosshairTime] = useState(null);
   const [layout, setLayout] = useState(() => localStorage.getItem('tradex_multi_chart_layout') === '4' ? 4 : 2);
   const [symbols, setSymbols] = useState(() => {
     try { return JSON.parse(localStorage.getItem('tradex_multi_chart_symbols') || '[]'); }
@@ -92,6 +93,7 @@ function MultiChartWorkspace({ stocks, provider }) {
         {['5m', '15m', '1H', '4H', '1D'].map(value => <button key={value} className={linkedRange === value ? 'active' : ''} onClick={() => setLinkedRange(value)}>{value}</button>)}
         <button className={layout === 2 ? 'active' : ''} onClick={() => setLayout(2)}>2 charts</button>
         <button className={layout === 4 ? 'active' : ''} onClick={() => setLayout(4)}>4 charts</button>
+        <button onClick={() => setSyncCrosshairTime(null)} disabled={!syncCrosshairTime}>Clear crosshair</button>
       </div>
     </div>
     {!stocks.length ? <div className="empty-state">No provider-backed instruments are available for charting.</div> :
@@ -107,7 +109,7 @@ function MultiChartWorkspace({ stocks, provider }) {
                 return next;
               })}>{stocks.map(item => <option key={item.symbol} value={item.symbol}>{item.symbol}</option>)}</select>
             </div>
-            <PriceChart stock={stock} provider={provider} linkedRange={linkedRange} onLinkedRangeChange={setLinkedRange}/>
+            <PriceChart stock={stock} provider={provider} linkedRange={linkedRange} onLinkedRangeChange={setLinkedRange} syncCrosshairTime={syncCrosshairTime} onSyncCrosshairTimeChange={setSyncCrosshairTime}/>
           </section>;
         })}
       </div>}
