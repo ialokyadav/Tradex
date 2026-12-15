@@ -80,7 +80,7 @@ export default function PriceChart({ stock, provider, linkedRange, onLinkedRange
       return { ema20: false, ema50: false, vwap: false, bollinger: false };
     }
   });
-  const [chartTemplate, setChartTemplate] = useState(() => localStorage.getItem('tradex_chart_template_' + stock.symbol) || 'custom');
+  const [chartTemplate, setChartTemplate] = useState(() => { try { return localStorage.getItem('tradex_chart_template_' + stock.symbol) || 'custom'; } catch { return 'custom'; } });
   const [levelsSymbol, setLevelsSymbol] = useState(stock.symbol);
   const [manualLevels, setManualLevels] = useState(() => {
     try { return JSON.parse(localStorage.getItem('tradex_chart_levels_' + stock.symbol) || '[]'); }
@@ -236,7 +236,7 @@ export default function PriceChart({ stock, provider, linkedRange, onLinkedRange
       <div className="chart-toolbar">
         <div className="symbol-meta"><span className="symbol-mark">{stock.symbol.slice(0, 1)}</span><div><strong>{stock.symbol}</strong><small>{stock.name}</small></div></div>
         <div className="chart-tools">
-          {['5m', '15m', '1H', '4H', '1D'].map(value => <button key={value} onClick={() => setRange(value)} className={'time-btn ' + (range === value ? 'active' : '')}>{value}</button>)}{indicatorButtons}<select className="select-dark" aria-label="Chart template" value={chartTemplate} onChange={event => applyChartTemplate(event.target.value)}><option value="custom">Custom</option><option value="classic">Classic</option><option value="trend">Trend</option><option value="intraday">Intraday</option><option value="volatility">Volatility</option><option value="all">All indicators</option></select>
+          {['5m', '15m', '1H', '4H', '1D'].map(value => <button key={value} onClick={() => setRange(value)} className={'time-btn ' + (range === value ? 'active' : '')}>{value}</button>)}{indicatorButtons}<select className="select-dark" aria-label="Chart template" value={chartTemplate} onChange={event => applyChartTemplate(event.target.value)}><option value="custom">Custom</option><option value="classic">Classic</option><option value="trend">Trend</option><option value="intraday">Intraday</option><option value="volatility">Volatility</option><option value="all">All indicators</option></select><select className="select-dark" aria-label="Chart template" value={chartTemplate} onChange={event => applyChartTemplate(event.target.value)}><option value="custom">Custom</option><option value="classic">Classic</option><option value="trend">Trend</option><option value="intraday">Intraday</option><option value="volatility">Volatility</option><option value="all">All indicators</option></select>
         </div>
       </div>
       <div className="empty-state">{chartSource === 'loading' ? 'Loading ' + (provider === 'yahoo' ? 'Yahoo Finance' : 'Upstox') + ' candles…' : 'No candle data returned by ' + (provider === 'yahoo' ? 'Yahoo Finance' : 'Upstox') + '. Switch providers or choose another interval. No sample candles are displayed.'}</div>
