@@ -81,6 +81,12 @@ export default function PriceChart({ stock, provider, linkedRange, onLinkedRange
   });
   const [chartTemplate, setChartTemplate] = useState(() => { try { return localStorage.getItem('tradex_chart_template_' + stock.symbol) || 'custom'; } catch { return 'custom'; } });
   const [indicatorsSymbol, setIndicatorsSymbol] = useState(stock.symbol);
+  const defaultIndicatorSettings = { emaFast: 20, emaSlow: 50, bollingerPeriod: 20, bollingerDeviation: 2 };
+  const [settingsSymbol, setSettingsSymbol] = useState(stock.symbol);
+  const [indicatorSettings, setIndicatorSettings] = useState(() => {
+    try { return { ...defaultIndicatorSettings, ...JSON.parse(localStorage.getItem('tradex_chart_indicator_settings_' + stock.symbol) || '{}') }; }
+    catch { return defaultIndicatorSettings; }
+  });
   const [levelsSymbol, setLevelsSymbol] = useState(stock.symbol);
   const [manualLevels, setManualLevels] = useState(() => {
     try { return JSON.parse(localStorage.getItem('tradex_chart_levels_' + stock.symbol) || '[]'); }
@@ -184,16 +190,26 @@ export default function PriceChart({ stock, provider, linkedRange, onLinkedRange
       localStorage.setItem('tradex_chart_template_' + stock.symbol, chartTemplate);
     } catch { /* Browser storage may be disabled. */ }
   }, [indicators, chartTemplate, stock.symbol, indicatorsSymbol]);
+
+  useEffect(() => {
+    if (settingsSymbol !== stock.symbol) return;
+    try { localStorage.setItem('tradex_chart_indicator_settings_' + stock.symbol, JSON.stringify(indicatorSettings)); }
+    catch { /* Browser storage may be disabled. */ }
+  }, [indicatorSettings, settingsSymbol, stock.symbol]);
   
   useEffect(() => {
     try {
       const savedIndicators = JSON.parse(localStorage.getItem('tradex_chart_indicators_' + stock.symbol) || '{}');
       setIndicators({ ema20: false, ema50: false, vwap: false, bollinger: false, ...savedIndicators });
       setChartTemplate(localStorage.getItem('tradex_chart_template_' + stock.symbol) || 'custom');
+      setIndicatorSettings({ ...defaultIndicatorSettings, ...JSON.parse(localStorage.getItem('tradex_chart_indicator_settings_' + stock.symbol) || '{}') });
+      setSettingsSymbol(stock.symbol);
       setIndicatorsSymbol(stock.symbol);
     } catch {
       setIndicators({ ema20: false, ema50: false, vwap: false, bollinger: false });
       setChartTemplate('custom');
+      setIndicatorSettings(defaultIndicatorSettings);
+      setSettingsSymbol(stock.symbol);
       setIndicatorsSymbol(stock.symbol);
     }
     try {
@@ -235,10 +251,10 @@ export default function PriceChart({ stock, provider, linkedRange, onLinkedRange
   }
 
   const indicatorButtons = [
-    ['ema20', 'EMA 20'],
-    ['ema50', 'EMA 50'],
+    ['ema20', 'EMA ' + indicatorSettings.emaFast],
+    ['ema50', 'EMA ' + indicatorSettings.emaSlow],
     ['vwap', 'VWAP'],
-    ['bollinger', 'BB 20,2'],
+    ['bollinger', 'BB ' + indicatorSettings.bollingerPeriod + ',' + indicatorSettings.bollingerDeviation],
   ].map(([key, label]) => (
     <button key={key} className={'icon-tool ' + (indicators[key] ? 'active' : '')}
       onClick={() => { setIndicators(current => ({ ...current, [key]: !current[key] })); setChartTemplate('custom'); }}
@@ -268,10 +284,10 @@ export default function PriceChart({ stock, provider, linkedRange, onLinkedRange
     ...reviewAnnotations.map(annotation => Number(annotation.price)),
     ...(stock.price_source === 'UPSTOX_V3_LIVE' ? [Number(stock.price)] : []),
   ].filter(Number.isFinite);
-  const ema20 = emaSeries(candles, 20);
-  const ema50 = emaSeries(candles, 50);
+  const ema20 = emaSeries(candles, indicatorSettings.emaFast);
+  const ema50 = emaSeries(candles, indicatorSettings.emaSlow);
   const vwap = range === '1D' ? candles.map(() => null) : sessionVwapSeries(candles);
-  const bollinger = bollingerSeries(candles);
+  const bollinger = bollingerSeries(candles, indicatorSettings.bollingerPeriod, indicatorSettings.bollingerDeviation);
   const visibleIndicatorValues = [
     ...(indicators.ema20 ? ema20 : []),
     ...(indicators.ema50 ? ema50 : []),
@@ -358,6 +374,12 @@ export default function PriceChart({ stock, provider, linkedRange, onLinkedRange
         <button className="icon-tool" onClick={() => { setManualLevels([]); setDrawings([]); }} disabled={!manualLevels.length && !drawings.length} title="Clear saved chart drawings">Clear</button>
       </div>
     </div>
+    <details className="chart-settings"><summary>Indicator parameters</summary><div className="chart-settings-fields">
+      <label>Fast EMA<input type="number" min="2" max="200" value={indicatorSettings.emaFast} onChange={event => setIndicatorSettings(current => ({ ...current, emaFast: Math.max(2, Math.min(200, Number(event.target.value) || 2)) }))}/></label>
+      <label>Slow EMA<input type="number" min="2" max="300" value={indicatorSettings.emaSlow} onChange={event => setIndicatorSettings(current => ({ ...current, emaSlow: Math.max(2, Math.min(300, Number(event.target.value) || 2)) }))}/></label>
+      <label>BB period<input type="number" min="2" max="200" value={indicatorSettings.bollingerPeriod} onChange={event => setIndicatorSettings(current => ({ ...current, bollingerPeriod: Math.max(2, Math.min(200, Number(event.target.value) || 2)) }))}/></label>
+      <label>BB deviation<input type="number" min="0.5" max="5" step="0.5" value={indicatorSettings.bollingerDeviation} onChange={event => setIndicatorSettings(current => ({ ...current, bollingerDeviation: Math.max(0.5, Math.min(5, Number(event.target.value) || 0.5)) }))}/></label>
+    </div></details>
     <div className="chart-legend"><span><i className="dot green"/> Bullish candle</span><span><i className="dot red"/> Bearish candle</span><span><i className="legend-zone"/> Order block</span><span><i className="legend-fvg"/> FVG</span><span><i className="legend-break"/> BOS / CHoCH</span>{reviewAnnotations.length > 0 && <span>Saved SMC review levels</span>}{indicators.ema20 && <span>EMA 20</span>}{indicators.ema50 && <span>EMA 50</span>}{indicators.vwap && <span>Session VWAP</span>}{indicators.bollinger && <span>BB (20,2)</span>}</div>
     {drawingMode && <div className="chart-foot"><span>DRAWING MODE · {drawingType === 'level' ? 'Click once to add a horizontal level.' : (drawingStart ? 'Click the second point to finish ' + drawingType + '.' : 'Click the first point for ' + drawingType + '.')}</span></div>}
     {visibleCrosshairCandle && <div className="chart-foot"><span>{visibleCrosshairCandle.time || 'Selected candle'} · O {Number(visibleCrosshairCandle.open).toFixed(2)} H {Number(visibleCrosshairCandle.high).toFixed(2)} L {Number(visibleCrosshairCandle.low).toFixed(2)} C {Number(visibleCrosshairCandle.close).toFixed(2)} · Cursor ₹{visibleCrosshair.price.toFixed(2)}{visibleCrosshair.synced ? ' · SYNCED' : ''}</span></div>}
