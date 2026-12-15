@@ -752,7 +752,8 @@ def build_cross_asset_volatility_time_stress(
             iv_decimal = float(item.get('iv_decimal'))
             vega_units = float(exposure.get('vega_provider_units'))
             theta_units = float(exposure.get('theta_provider_units'))
-            if not all(isfinite(value) for value in (iv_decimal, vega_units, theta_units)) or iv_decimal < 0:
+            delta_notional = float(exposure.get('delta_notional') or 0)
+            if not all(isfinite(value) for value in (iv_decimal, vega_units, theta_units, delta_notional)) or iv_decimal < 0:
                 raise ValueError
         except (TypeError, ValueError, OverflowError):
             skipped.append({'instrument': symbol, 'reason': 'Valid IV, provider vega and provider theta are required for volatility/time stress.'})
@@ -762,9 +763,10 @@ def build_cross_asset_volatility_time_stress(
             'iv_percent': iv_decimal * 100,
             'vega_units': vega_units,
             'theta_units': theta_units,
+            'gross_delta_notional': abs(delta_notional),
         })
 
-    gross_delta = float(((derivatives_result or {}).get('summary') or {}).get('gross_delta_notional') or 0)
+    gross_delta = sum(item['gross_delta_notional'] for item in valid_options)
     if not valid_options:
         return {
             'status': 'NO_ELIGIBLE_OPTION_GREEKS',
