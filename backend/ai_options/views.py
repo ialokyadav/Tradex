@@ -1521,9 +1521,21 @@ class BrokerPortfolioAggregateRiskView(APIView):
             )
             combined = build_cross_asset_exposure(equity, derivatives)
             stress = build_cross_asset_stress(equity, derivatives)
+            history_derivatives = derivatives
+            has_stale_derivative_marks = any(
+                'stale' in str(item.get('reason') or '').lower()
+                for item in derivatives.get('skipped_positions') or []
+            )
+            if has_stale_derivative_marks:
+                try:
+                    history_derivatives = build_broker_derivatives_exposure(
+                        snapshot, provider, max_quote_age_seconds=18 * 60 * 60
+                    )
+                except (MarketDataError, ValueError, TypeError):
+                    history_derivatives = derivatives
             snapshot_record = (
-                record_broker_equity_snapshot(equity, captured_at=snapshot.get('captured_at'), derivatives_result=derivatives)
-                if equity.get('positions') or derivatives.get('positions')
+                record_broker_equity_snapshot(equity, captured_at=snapshot.get('captured_at'), derivatives_result=history_derivatives)
+                if equity.get('positions') or history_derivatives.get('positions')
                 else {'status': 'NOT_RECORDED_NO_ELIGIBLE_POSITIONS'}
             )
             historical_holdings_var = broker_equity_historical_var()
