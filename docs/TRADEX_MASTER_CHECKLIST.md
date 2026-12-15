@@ -160,7 +160,7 @@ Legend:
 - [~] Add user-ownership tests for saved options scanner configurations, journal reviews and paper-signal linking alongside existing SMC/options flows; a complete permission matrix and security regression suite for every user-owned endpoint remain pending.
 - [x] Dependency, secret and Python static-analysis CI scans (pip-audit, npm audit, Gitleaks and Bandit) are implemented and pass on the latest validated PR head.
 - [~] Confirm the user's personal Upstox API permissions, static-IP requirements, market-data entitlements and applicable data-use terms.
-- [~] Document a simple local backup/restore routine for the SQLite database, `.env` secrets and private media; validate migrations before upgrades.
+- [x] Add local SQLite/private-data/media backup and guarded restore commands with archive validation, SQLite integrity checks and pre-restore safety backup. `.env` remains deliberately excluded and must be stored separately in an encrypted vault; migration validation is still a manual upgrade step.
 - [ ] Complete accessibility, keyboard navigation, responsive behavior and browser compatibility review.
 
 ## 10. Testing and release readiness
