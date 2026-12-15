@@ -385,3 +385,21 @@ TradeX applies no additional corporate-action adjustment. Yahoo OHLC is requeste
 The Market Breadth workspace offers a separate **Full NSE cash equities** scope when Upstox is selected. It loads the NSE cash-equity instrument master and fetches exchange quote snapshots in batches of at most 500 keys, with a 60-second server cache. The response reports universe coverage, advancers/decliners/unchanged, net advances, advancing/declining traded volume and the count of quotes at the current session high/low. Partial quote coverage is shown explicitly.
 
 This is a quote-snapshot breadth calculation, not an official NSE breadth feed. The current V3 quote snapshot does not provide the 52-week high/low history needed to calculate genuine 52-week breakouts; those fields remain unavailable. Yahoo mode stays limited to TradeX's tracked symbol list and is not presented as full-exchange coverage.
+
+### Local backup and restore
+
+Stop the Django backend before restoring. From the backend directory:
+
+```bash
+python manage.py backup_local_data
+```
+
+The command creates a mode-restricted `backups/tradex-local-backup-*.tar.gz` containing a consistent SQLite backup, `private_data/` broker history and `MEDIA_ROOT` files. The archive and destination directory are created with owner-only permissions where the OS supports them. The `.env` file is deliberately excluded; store a separate copy in a password manager or encrypted vault and never commit it.
+
+To restore, first stop the backend and verify the archive path:
+
+```bash
+python manage.py restore_local_data /absolute/path/to/tradex-local-backup-YYYYMMDDTHHMMSSZ.tar.gz --confirm
+```
+
+Restore validates archive paths and file types, checks SQLite integrity, and creates a pre-restore safety archive if a current database exists. Existing private/media directories are retained as `.pre-restore` siblings as an additional local recovery copy. Recreate `.env` secrets separately, then run `python manage.py migrate` and start the backend. Keep backups on a private, encrypted disk; these files contain personal broker portfolio and evidence data.
