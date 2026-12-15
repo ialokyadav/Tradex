@@ -766,6 +766,38 @@ class UpstoxFullMarketQuotesV3Tests(SimpleTestCase):
             self.assertEqual(provider.full_market_quotes([]), {})
         request.assert_not_called()
 
+    def test_exchange_wide_breadth_batches_all_nse_equities_and_calculates_volume(self):
+        provider = UpstoxMarketDataProvider()
+        universe = {f'STOCK{index:04d}': f'NSE_EQ|STOCK{index:04d}' for index in range(501)}
+        provider._instruments = lambda: universe
+        batches = []
+
+        def quotes(keys):
+            batches.append(keys)
+            return {
+                key.replace('|', ':'): {
+                    'instrument_token': key,
+                    'last_price': 101,
+                    'volume': 10,
+                    'ohlc': {'close': 100, 'high': 101, 'low': 99},
+                }
+                for key in keys
+            }
+
+        provider.full_market_quotes = quotes
+        result = provider.exchange_wide_breadth()
+
+        self.assertEqual([len(batch) for batch in batches], [500, 1])
+        self.assertEqual(result['scope'], 'FULL_NSE_CASH_EQUITY')
+        self.assertEqual(result['universe_size'], 501)
+        self.assertEqual(result['received_instruments'], 501)
+        self.assertEqual(result['advancers'], 501)
+        self.assertEqual(result['decliners'], 0)
+        self.assertEqual(result['at_day_high'], 501)
+        self.assertEqual(result['advancing_volume'], 5010)
+        self.assertEqual(result['coverage_percent'], 100)
+        self.assertIsNone(result['new_52_week_highs'])
+
 
 
 
@@ -1013,3 +1045,40 @@ class UpstoxFODerivativesAdapterTests(SimpleTestCase):
         provider.access_token = 'test-token'
         with self.assertRaisesMessage(MarketDataError, '500-contract safety limit'):
             provider.option_greeks([f'NSE_FO|{index}' for index in range(501)])
+
+class ExchangeWideBreadthAPITests(SimpleTestCase):
+    @patch('market.views.get_provider')
+    def test_exchange_scope_returns_upstox_full_universe_payload(self, get_provider_mock):
+        provider = get_provider_mock.return_value
+        provider.name = 'upstox'
+        provider.exchange_wide_breadth.return_value = {
+            'status': 'AVAILABLE',
+            'scope': 'FULL_NSE_CASH_EQUITY',
+            'universe_size': 1800,
+            'received_instruments': 1790,
+            'missing_instruments': 10,
+            'coverage_percent': 99.44,
+            'advancers': 1000,
+            'decliners': 700,
+            'unchanged': 90,
+            'scope_note': 'Full NSE cash-equity snapshot.',
+        }
+
+        response = APIClient().get('/api/market/breadth/?provider=upstox&scope=exchange')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['scope'], 'FULL_NSE_CASH_EQUITY')
+        self.assertEqual(response.data['coverage_percent'], 99.44)
+        provider.exchange_wide_breadth.assert_called_once_with()
+        provider.overview.assert_not_called()
+
+    @patch('market.views.get_provider')
+    def test_yahoo_cannot_claim_full_exchange_breadth(self, get_provider_mock):
+        provider = get_provider_mock.return_value
+        provider.name = 'yahoo'
+
+        response = APIClient().get('/api/market/breadth/?provider=yahoo&scope=exchange')
+
+        self.assertEqual(response.status_code, 501)
+        self.assertIn('Upstox', response.data['detail'])
+        provider.overview.assert_not_called()
