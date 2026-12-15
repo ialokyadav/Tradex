@@ -143,6 +143,45 @@ function MarketStateSync({ stocks, setStocks, selected, setSelected, provider })
 
 
 
+
+function WatchlistAlertSync({ stocks, watchlistAlerts, setWatchlistAlerts, provider, updatedAt, marketSource, notifiedAlertsRef }) {
+  const { ticks } = useMarketData();
+  useEffect(() => {
+    const snapshotAgeSeconds = Math.max(0, Math.floor((Date.now() - updatedAt.getTime()) / 1000));
+    const snapshotFresh = stocks.length > 0
+      && snapshotAgeSeconds <= (provider === 'yahoo' ? 900 : 90)
+      && marketSource !== 'stale'
+      && marketSource !== 'unavailable';
+    const currentPrices = new Map(stocks.map(stock => [stock.symbol, Number(stock.price)]));
+    const stockBySymbol = new Map(stocks.map(stock => [stock.symbol, stock]));
+    const triggered = watchlistAlerts.filter(alert => {
+      const stock = stockBySymbol.get(alert.symbol);
+      const tick = stock?.instrument_key ? ticks[stock.instrument_key] : null;
+      if (!hasFreshWatchlistAlertPrice({ provider, snapshotFresh, receivedAt: tick?.received_at })) return false;
+      return shouldTriggerWatchlistAlert(alert, currentPrices.get(alert.symbol));
+    });
+    if (!triggered.length) return;
+    const triggeredAt = new Date().toISOString();
+    setWatchlistAlerts(current => current.map(alert => {
+      const match = triggered.find(item => item.id === alert.id);
+      if (!match) return alert;
+      return { ...alert, triggeredAt, triggeredPrice: currentPrices.get(alert.symbol), enabled: false };
+    }));
+    triggered.forEach(alert => {
+      if (notifiedAlertsRef.current.has(alert.id)) return;
+      notifiedAlertsRef.current.add(alert.id);
+      try {
+        if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+          new Notification('TradeX price alert', {
+            body: `${alert.symbol} crossed your ${alert.direction} target of ₹${Number(alert.targetPrice).toFixed(2)}.`,
+          });
+        }
+      } catch { /* Browser notifications are optional; the alert remains recorded in the workspace. */ }
+    });
+  }, [stocks, watchlistAlerts, provider, ticks, updatedAt, marketSource, setWatchlistAlerts, notifiedAlertsRef]);
+  return null;
+}
+
 const API = import.meta.env.VITE_API_BASE || '';
 const navItems = [
   { id: 'landing', label: 'Website home', icon: Home, group: 'WEBSITE' },
@@ -494,7 +533,6 @@ function LandingPage({ onOpenDashboard, onSignIn, indices, stocks, sectors, prov
 }
 
 function App() {
-  const { ticks } = useMarketData();
   const [page, setPage] = useState('landing');
   const [provider, setProvider] = useState(() => localStorage.getItem('tradex_provider') || 'upstox');
   const [stocks, setStocks] = useState([]);
@@ -597,37 +635,7 @@ function App() {
     if (watchStocks.length && !watchStocks.some(stock => stock.symbol === alertDraftSymbol)) setAlertDraftSymbol(watchStocks[0].symbol);
   }, [watchStocks, alertDraftSymbol]);
 
-  useEffect(() => {
-    const snapshotAgeSecondsForAlerts = Math.max(0, Math.floor((Date.now() - updatedAt.getTime()) / 1000));
-    const snapshotFresh = stocks.length > 0 && snapshotAgeSecondsForAlerts <= (provider === 'yahoo' ? 900 : 90) && marketSource !== 'stale' && marketSource !== 'unavailable';
-    const currentPrices = new Map(stocks.map(stock => [stock.symbol, Number(stock.price)]));
-    const stockBySymbol = new Map(stocks.map(stock => [stock.symbol, stock]));
-    const triggered = watchlistAlerts.filter(alert => {
-      const stock = stockBySymbol.get(alert.symbol);
-      const tick = stock?.instrument_key ? ticks[stock.instrument_key] : null;
-      if (!hasFreshWatchlistAlertPrice({ provider, snapshotFresh, receivedAt: tick?.received_at })) return false;
-      return shouldTriggerWatchlistAlert(alert, currentPrices.get(alert.symbol));
-    });
-    if (!triggered.length) return;
-    const triggeredAt = new Date().toISOString();
-    setWatchlistAlerts(current => current.map(alert => {
-      const match = triggered.find(item => item.id === alert.id);
-      if (!match) return alert;
-      const price = currentPrices.get(alert.symbol);
-      return { ...alert, triggeredAt, triggeredPrice: price, enabled: false };
-    }));
-    triggered.forEach(alert => {
-      if (notifiedWatchlistAlertsRef.current.has(alert.id)) return;
-      notifiedWatchlistAlertsRef.current.add(alert.id);
-      try {
-        if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
-          new Notification('TradeX price alert', {
-            body: `${alert.symbol} crossed your ${alert.direction} target of ₹${Number(alert.targetPrice).toFixed(2)}.`,
-          });
-        }
-      } catch { /* Browser notifications are optional; the alert remains recorded in the workspace. */ }
-    });
-  }, [stocks, watchlistAlerts, provider, ticks, updatedAt, marketSource]);
+
   useEffect(() => { localStorage.setItem('tradex_journal', JSON.stringify(journal)); }, [journal]);
 
   // When signed in, hydrate personal data from the Django API; keep the local copy as an offline fallback.
@@ -786,7 +794,7 @@ function App() {
 
   if (page === 'landing') return <LandingPage onOpenDashboard={() => setPage('overview')} onSignIn={() => { setPage('overview'); setShowLogin(true); }} indices={indices} stocks={stocks} sectors={sectors} provider={provider}/>;
 
-  return <MarketDataProvider provider={provider} user={user}><div className="app-shell"><MarketStateSync stocks={stocks} setStocks={setStocks} selected={selected} setSelected={setSelected} provider={provider} />
+  return <MarketDataProvider provider={provider} user={user}>\n      <WatchlistAlertSync stocks={stocks} watchlistAlerts={watchlistAlerts} setWatchlistAlerts={setWatchlistAlerts} provider={provider} updatedAt={updatedAt} marketSource={marketSource} notifiedAlertsRef={notifiedWatchlistAlertsRef}/> <div className="app-shell"><MarketStateSync stocks={stocks} setStocks={setStocks} selected={selected} setSelected={setSelected} provider={provider} />
     <aside className={`sidebar ${sidebarOpen ? 'open' : ''}`}>
       <div className="brand-row"><span className="brand-mark">T</span><span className="brand-name">Trade<span>X</span><small>MARKET INTELLIGENCE</small></span><button className="sidebar-close" onClick={() => setSidebarOpen(false)}><X size={18}/></button></div>
       <div className="workspace-select"><div className="workspace-avatar">A</div><div><b>Alpha workspace</b><small>Personal terminal</small></div><ChevronDown size={15}/></div>
