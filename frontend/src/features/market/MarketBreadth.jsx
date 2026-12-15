@@ -42,7 +42,6 @@ export default function MarketBreadth({ provider = 'upstox' }) {
       }),
     ];
     const [breadthResult, sectorResult, healthResult, internalsResult] = await Promise.allSettled(requests);
-    const successes = [breadthResult, sectorResult, healthResult, internalsResult].filter(item => item.status === 'fulfilled');
     if (breadthResult.status === 'fulfilled') setBreadth(breadthResult.value);
     if (sectorResult.status === 'fulfilled') setSectors(sectorResult.value);
     if (healthResult.status === 'fulfilled') setHealth(healthResult.value);
