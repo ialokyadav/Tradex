@@ -14,6 +14,7 @@ import { MarketDataProvider, useMarketData } from './features/market/MarketDataC
 import { applyLiveTickToSnapshot } from './features/market/marketDataUtils.js';
 import { DASHBOARD_REFRESH_OPTIONS, getDashboardSnapshotFreshness, normalizeDashboardRefreshInterval } from './features/market/dashboardRefreshPolicy.js';
 import { hasFreshWatchlistAlertPrice, shouldTriggerWatchlistAlert, sortWatchlistStocks } from './features/market/watchlistUtils.js';
+import { appendActivityEvent, clearActivityEvents, filterActivityEvents, readActivityEvents } from './features/market/localActivityLog.js';
 
 
 function MarketStreamPanel({ provider, user }) {
@@ -188,6 +189,7 @@ const navItems = [
   { id: 'overview', label: 'Overview', icon: LayoutDashboard, group: 'WORKSPACE' },
   { id: 'marketbreadth', label: 'Market Breadth', icon: BarChart3, group: 'WORKSPACE' },
   { id: 'multicharts', label: 'Multi-chart', icon: LayoutGrid, group: 'WORKSPACE' },
+  { id: 'activity', label: 'Activity & diagnostics', icon: Activity, group: 'WORKSPACE' },
   { id: 'marketcalendar', label: 'Market Calendar', icon: CalendarDays, group: 'WORKSPACE' },
   { id: 'orderblocks', label: 'Order blocks', icon: Crosshair, group: 'WORKSPACE' },
   { id: 'smc', label: 'Smart Money Engine', icon: BrainCircuit, group: 'WORKSPACE' },
@@ -580,10 +582,29 @@ function App() {
   const [journal, setJournal] = useState(() => JSON.parse(localStorage.getItem('tradex_journal') || '[]'));
   const [journalForm, setJournalForm] = useState({ symbol: 'SBIN', side: 'Long', entry: '', exit: '', notes: '' });
   const [notice, setNotice] = useState('');
+  const [activityEvents, setActivityEvents] = useState(() => readActivityEvents());
+  const [activityFilter, setActivityFilter] = useState('all');
+  const [activitySearch, setActivitySearch] = useState('');
+  const previousProviderRef = useRef(provider);
+  const logActivity = useCallback((type, message, metadata = {}) => {
+    appendActivityEvent(type, message, metadata);
+    setActivityEvents(readActivityEvents());
+  }, []);
+  const visibleActivityEvents = useMemo(
+    () => filterActivityEvents(activityEvents, activityFilter, activitySearch),
+    [activityEvents, activityFilter, activitySearch],
+  );
 
   useEffect(() => {
     localStorage.setItem('tradex_provider', provider);
   }, [provider]);
+
+  useEffect(() => {
+    if (previousProviderRef.current !== provider) {
+      logActivity('provider', 'Market data provider changed to ' + provider.toUpperCase(), { provider });
+      previousProviderRef.current = provider;
+    }
+  }, [provider, logActivity]);
 
   useEffect(() => {
     let alive = true;
