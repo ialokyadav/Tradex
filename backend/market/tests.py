@@ -122,6 +122,23 @@ class UpstoxMarketDataTests(SimpleTestCase):
         ])
         self.assertEqual(candles[0]['volume'], 20)
 
+    def test_upstox_candle_cursor_returns_only_older_bars(self):
+        provider = UpstoxMarketDataProvider()
+        provider.access_token = 'test-token'
+        provider._instruments = lambda: {'SBIN': 'NSE_EQ|SBIN'}
+        requested = []
+        provider._request = lambda url: requested.append(url) or {
+            'candles': [
+                ['2026-12-14T10:00:00+05:30', 102, 103, 101, 102, 10, 0],
+                ['2026-12-14T09:45:00+05:30', 100, 103, 99, 102, 20, 0],
+            ],
+        }
+
+        candles = provider.candles('SBIN', '15min', 10, before='2026-12-14T10:00:00+05:30')
+
+        self.assertEqual([item['time'] for item in candles], ['2026-12-14T09:45:00+05:30'])
+        self.assertIn('/2026-12-14/2026-11-26', requested[0])
+
 
 class NSEParticipantPositionTests(SimpleTestCase):
     def test_participant_csv_parses_total_long_and_short_contracts(self):
@@ -253,6 +270,26 @@ class YahooFinanceProviderTests(SimpleTestCase):
         self.assertEqual(candles[-1]['close'], 103.0)
         self.assertEqual(candles[-1]['volume'], 1400)
         self.assertIn('+05:30', candles[-1]['time'])
+
+    def test_yahoo_candle_cursor_uses_bounded_date_window_and_filters_newer_bars(self):
+        provider = YahooFinanceProvider()
+        index = pd.date_range('2026-12-14 09:15', periods=3, freq='15min', tz='Asia/Kolkata')
+        frame = pd.DataFrame({
+            'Open': [100.0, 101.0, 102.0],
+            'High': [102.0, 103.0, 104.0],
+            'Low': [99.0, 100.0, 101.0],
+            'Close': [101.0, 102.0, 103.0],
+            'Volume': [1000, 1200, 1400],
+        }, index=index)
+        captured = {}
+        provider._history = lambda *args, **kwargs: (captured.update(kwargs) or None, frame)
+
+        candles = provider.candles('SBIN', '15min', 10, before='2026-12-14T10:00:00+05:30')
+
+        self.assertEqual([item['time'] for item in candles], ['2026-12-14T09:15:00+05:30'])
+        self.assertEqual(captured['start'], '2026-11-27')
+        self.assertEqual(captured['end'], '2026-12-15')
+        self.assertNotIn('period', captured)
 
     def test_yahoo_order_flow_endpoint_says_depth_is_not_supported(self):
         response = APIClient().get('/api/market/order-flow/SBIN/?provider=yahoo')
@@ -1013,3 +1050,28 @@ class UpstoxFODerivativesAdapterTests(SimpleTestCase):
         provider.access_token = 'test-token'
         with self.assertRaisesMessage(MarketDataError, '500-contract safety limit'):
             provider.option_greeks([f'NSE_FO|{index}' for index in range(501)])
+
+class CandlePaginationAPITests(SimpleTestCase):
+    @patch('market.views.get_provider')
+    def test_candle_endpoint_returns_cursor_and_adjustment_policy(self, get_provider_mock):
+        provider = get_provider_mock.return_value
+        provider.name = 'upstox'
+        provider.candles.return_value = [
+            {'time': f'2026-12-14T09:{15 + index:02d}:00+05:30', 'open': 100, 'high': 101, 'low': 99, 'close': 100, 'volume': 10}
+            for index in range(10)
+        ]
+
+        response = APIClient().get('/api/market/candles/SBIN/?provider=upstox&interval=15min&outputsize=10&before=2026-12-14T12:00:00%2B05:30')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.data['has_more'])
+        self.assertEqual(response.data['next_before'], response.data['candles'][0]['time'])
+        self.assertEqual(response.data['adjustment_policy']['mode'], 'NO_ADDITIONAL_TRADEX_ADJUSTMENT')
+        provider.candles.assert_called_once_with('SBIN', '15min', 10, before='2026-12-14T12:00:00+05:30')
+
+    @patch('market.views.get_provider')
+    def test_candle_endpoint_rejects_invalid_page_size(self, get_provider_mock):
+        response = APIClient().get('/api/market/candles/SBIN/?provider=upstox&outputsize=not-a-number')
+
+        self.assertEqual(response.status_code, 502)
+        get_provider_mock.assert_not_called()
