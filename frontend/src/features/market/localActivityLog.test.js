@@ -28,6 +28,10 @@ test('activity events persist only safe, bounded metadata', () => {
   assert.equal(events[0].metadata.symbol, 'NIFTY 50');
   assert.equal('access_token' in events[0].metadata, false);
   assert.equal('password' in events[0].metadata, false);
+  const redacted = appendActivityEvent('system', 'Bearer super-secret token=hidden', { note: 'refresh_token=private' }, storage, now);
+  assert.equal(redacted.message.includes('super-secret'), false);
+  assert.equal(redacted.message.includes('hidden'), false);
+  assert.equal(readActivityEvents(storage)[0].metadata.note, 'refresh_token=[redacted]');
 });
 
 test('activity events are capped at 500 and sorted newest first', () => {
