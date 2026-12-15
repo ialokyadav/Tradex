@@ -599,7 +599,8 @@ function App() {
 
   useEffect(() => {
     const liveTickFresh = provider === 'upstox' && Number.isFinite(tickAgeSeconds) && tickAgeSeconds <= 30;
-    const snapshotFresh = stocks.length > 0 && !snapshotIsStale && marketSource !== 'stale' && marketSource !== 'unavailable';
+    const snapshotAgeSecondsForAlerts = Math.max(0, Math.floor((Date.now() - updatedAt.getTime()) / 1000));
+    const snapshotFresh = stocks.length > 0 && snapshotAgeSecondsForAlerts <= (provider === 'yahoo' ? 900 : 90) && marketSource !== 'stale' && marketSource !== 'unavailable';
     if (!liveTickFresh && !snapshotFresh) return;
     const currentPrices = new Map(stocks.map(stock => [stock.symbol, Number(stock.price)]));
     const triggered = watchlistAlerts.filter(alert => {
@@ -624,7 +625,7 @@ function App() {
         }
       } catch { /* Browser notifications are optional; the alert remains recorded in the workspace. */ }
     });
-  }, [stocks, watchlistAlerts, provider, tickAgeSeconds, snapshotIsStale, marketSource]);
+  }, [stocks, watchlistAlerts, provider, tickAgeSeconds, updatedAt, marketSource]);
   useEffect(() => { localStorage.setItem('tradex_journal', JSON.stringify(journal)); }, [journal]);
 
   // When signed in, hydrate personal data from the Django API; keep the local copy as an offline fallback.
