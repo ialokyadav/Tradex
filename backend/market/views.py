@@ -332,7 +332,7 @@ class ProviderHealthView(APIView):
 
 
 class MarketBreadthView(APIView):
-    """Compute breadth only from the real, successfully returned tracked-stock universe."""
+    """Return tracked-universe or provider-backed full-NSE cash-equity breadth."""
 
     permission_classes = [AllowAny]
     authentication_classes = []
@@ -347,6 +347,7 @@ class MarketBreadthView(APIView):
         decliners = sum(1 for item in stocks if float(item.get('change') or 0) < -0.01)
         unchanged = len(stocks) - advancers - decliners
         return Response({
+            'scope': 'TRACKED_UNIVERSE',
             'source': data.get('source'),
             'updated_at': data.get('updated_at'),
             'universe_size': len(stocks),
