@@ -494,6 +494,7 @@ function LandingPage({ onOpenDashboard, onSignIn, indices, stocks, sectors, prov
 }
 
 function App() {
+  const { tickAgeSeconds } = useMarketData();
   const [page, setPage] = useState('landing');
   const [provider, setProvider] = useState(() => localStorage.getItem('tradex_provider') || 'upstox');
   const [stocks, setStocks] = useState([]);
@@ -597,6 +598,9 @@ function App() {
   }, [watchlist, alertDraftSymbol]);
 
   useEffect(() => {
+    const liveTickFresh = provider === 'upstox' && Number.isFinite(tickAgeSeconds) && tickAgeSeconds <= 30;
+    const snapshotFresh = stocks.length > 0 && !snapshotIsStale && marketSource !== 'stale' && marketSource !== 'unavailable';
+    if (!liveTickFresh && !snapshotFresh) return;
     const currentPrices = new Map(stocks.map(stock => [stock.symbol, Number(stock.price)]));
     const triggered = watchlistAlerts.filter(alert => {
       return shouldTriggerWatchlistAlert(alert, currentPrices.get(alert.symbol));
@@ -620,7 +624,7 @@ function App() {
         }
       } catch { /* Browser notifications are optional; the alert remains recorded in the workspace. */ }
     });
-  }, [stocks, watchlistAlerts]);
+  }, [stocks, watchlistAlerts, provider, tickAgeSeconds, snapshotIsStale, marketSource]);
   useEffect(() => { localStorage.setItem('tradex_journal', JSON.stringify(journal)); }, [journal]);
 
   // When signed in, hydrate personal data from the Django API; keep the local copy as an offline fallback.
