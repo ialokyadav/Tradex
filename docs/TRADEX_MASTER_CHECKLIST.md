@@ -44,7 +44,7 @@ Legend:
 - [x] Persistent user chart drawings: horizontal levels, two-point trendlines, Fibonacci retracement levels and price/time rectangles.
 - [~] Persistent two-up/four-up multi-chart layouts, linked timeframe controls and timestamp-synchronized crosshairs are implemented; custom indicator parameters remain pending.
 - [~] Horizontal levels, trendlines, Fibonacci retracements, rectangles, persistent two-up/four-up layouts, linked timeframes and synchronized crosshairs are implemented; custom indicator parameters remain pending.
-- [~] Per-symbol Classic, Trend, Intraday, Volatility and All-indicator chart templates are implemented; custom indicator period/deviation parameters remain pending.
+- [~] Per-symbol Classic, Trend, Intraday, Volatility and All-indicator chart templates are implemented with saved per-symbol indicator visibility; custom indicator period/deviation parameters remain pending.
 - [ ] Add historical candle pagination and documented corporate-action adjustment behavior.
 - [x] Add optional Upstox V3 Protobuf streaming worker, Redis Channels fanout, reconnect/backoff, heartbeats, authenticated ASGI browser subscriptions and a server-side instrument allowlist.
 - [x] Overview stream panel shows only received ticks, last-tick freshness, worker heartbeat and explicit not-running/unsupported-provider states.
