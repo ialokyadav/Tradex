@@ -2826,3 +2826,14 @@ class LocalBackupRestoreTests(SimpleTestCase):
                 archive.addfile(info, io.BytesIO(b'x'))
             with self.assertRaisesMessage(ValueError, 'Unsafe path'):
                 restore_local_backup(archive_path, confirm=True)
+
+    def test_restore_rejects_environment_secret_files(self):
+        with TemporaryDirectory() as temporary:
+            archive_path = Path(temporary) / 'env.tar.gz'
+            with tarfile.open(archive_path, 'w:gz') as archive:
+                info = tarfile.TarInfo('private_data/.env.production')
+                info.size = 1
+                import io
+                archive.addfile(info, io.BytesIO(b'x'))
+            with self.assertRaisesMessage(ValueError, 'Environment secret files'):
+                restore_local_backup(archive_path, confirm=True)
