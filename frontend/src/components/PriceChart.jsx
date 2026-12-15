@@ -3,7 +3,7 @@ import React, { useEffect, useState } from 'react';
 function candleTimeKey(candle) {
   const value = candle?.time ?? candle?.timestamp ?? candle?.ts;
   if (value == null) return '';
-  const numeric = typeof value === 'number' || /^\\d+(?:\\.\\d+)?$/.test(String(value).trim())
+  const numeric = typeof value === 'number' || /^\d+(?:\.\d+)?$/.test(String(value).trim())
     ? Number(value) : null;
   const timestamp = numeric != null ? (numeric < 1e12 ? numeric * 1000 : numeric) : Date.parse(value);
   return Number.isFinite(timestamp) ? String(Math.round(timestamp)) : String(value);
