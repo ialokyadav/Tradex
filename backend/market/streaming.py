@@ -20,6 +20,30 @@ from django.core.cache import cache
 logger = logging.getLogger(__name__)
 STREAM_STATUS_CACHE_KEY = 'tradex_upstox_market_stream_status'
 
+RECONNECT_BASE_SECONDS = 1
+RECONNECT_MAX_SECONDS = 30
+STABLE_CONNECTION_SECONDS = 30
+
+
+def reconnect_delay(attempt):
+    """Bounded exponential backoff for successive failed or unstable connections."""
+    try:
+        number = max(1, int(attempt))
+    except (TypeError, ValueError, OverflowError):
+        number = 1
+    return min(RECONNECT_MAX_SECONDS, RECONNECT_BASE_SECONDS * (2 ** min(number - 1, 10)))
+
+
+def connection_was_stable(opened_at, closed_at, threshold=STABLE_CONNECTION_SECONDS):
+    """Only reset retry history after a connection remained open for the stability window."""
+    if opened_at is None or closed_at is None:
+        return False
+    try:
+        duration = float(closed_at) - float(opened_at)
+    except (TypeError, ValueError, OverflowError):
+        return False
+    return duration >= threshold
+
 
 def market_tick_group_name(instrument_key):
     digest = sha256(str(instrument_key).encode('utf-8')).hexdigest()[:32]
@@ -280,13 +304,12 @@ def run_upstox_market_stream(instrument_keys=None, mode='full'):
         def on_open(ws):
             nonlocal opened_at, reconnect_attempt
             opened_at = time.monotonic()
-            reconnect_attempt = 0
             request = subscription_message(keys, mode)
             ws.send(request, opcode=websocket.ABNF.OPCODE_BINARY)
             _set_stream_status(
                 status='CONNECTED',
                 connected_at=datetime.now(timezone.utc).isoformat(),
-                reconnect_attempt=0,
+                reconnect_attempt=reconnect_attempt,
                 last_error=None,
             )
 
@@ -333,10 +356,15 @@ def run_upstox_market_stream(instrument_keys=None, mode='full'):
             _set_stream_status(status='RECONNECTING', last_error='WebSocket connection error; see local service logs.')
 
         def on_close(ws, close_status_code, close_msg):
+            nonlocal reconnect_attempt
+            closed_monotonic = time.monotonic()
+            if connection_was_stable(opened_at, closed_monotonic):
+                reconnect_attempt = 0
             _set_stream_status(
                 status='RECONNECTING',
                 closed_at=datetime.now(timezone.utc).isoformat(),
                 close_code=close_status_code,
+                reconnect_attempt=reconnect_attempt,
                 last_error='WebSocket connection closed.' if close_msg else None,
             )
 
@@ -359,7 +387,9 @@ def run_upstox_market_stream(instrument_keys=None, mode='full'):
             logger.warning('Upstox market stream reconnecting after %s.', type(exc).__name__)
             _set_stream_status(status='RECONNECTING', last_error=f'{type(exc).__name__}: authorization/socket attempt failed')
 
+        if connection_was_stable(opened_at, time.monotonic()):
+            reconnect_attempt = 0
         reconnect_attempt += 1
-        delay = min(30, 2 ** min(reconnect_attempt - 1, 5))
+        delay = reconnect_delay(reconnect_attempt)
         _set_stream_status(status='RECONNECTING', reconnect_attempt=reconnect_attempt, next_retry_seconds=delay)
         time.sleep(delay)
