@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite --host 0.0.0.0",
     "build": "vite build",
-    "test": "node --test src/features/market/marketDataUtils.test.js src/features/market/dashboardRefreshPolicy.test.js",
+    "test": "node --test src/features/market/marketDataUtils.test.js src/features/market/dashboardRefreshPolicy.test.js src/features/market/marketWidgetRefreshPolicy.test.js",
     "preview": "vite preview --host 0.0.0.0"
   },
   "dependencies": {
