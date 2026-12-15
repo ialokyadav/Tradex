@@ -2,13 +2,20 @@ const STORAGE_KEY = 'tradex_local_activity_log';
 const MAX_EVENTS = 500;
 const BLOCKED_METADATA_KEY = /(token|secret|password|authorization|credential|cookie|url|access.?key)/i;
 
+function safeText(value, maxLength) {
+  return String(value ?? '')
+    .replace(/\\bBearer\\s+[^\\s]+/gi, 'Bearer [redacted]')
+    .replace(/(access_token|refresh_token|token|secret|password)=([^&\\s]+)/gi, '$1=[redacted]')
+    .slice(0, maxLength);
+}
+
 function safeMetadata(metadata = {}) {
   if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)) return {};
   return Object.fromEntries(
     Object.entries(metadata)
       .filter(([key, value]) => !BLOCKED_METADATA_KEY.test(key) && ['string', 'number', 'boolean'].includes(typeof value))
       .slice(0, 12)
-      .map(([key, value]) => [String(key).slice(0, 40), typeof value === 'string' ? value.slice(0, 120) : value]),
+      .map(([key, value]) => [String(key).slice(0, 40), typeof value === 'string' ? safeText(value, 120) : value]),
   );
 }
 
@@ -29,7 +36,7 @@ export function appendActivityEvent(type, message, metadata = {}, storage = glob
     id: now.getTime().toString(36) + '-' + Math.random().toString(36).slice(2, 9),
     timestamp: now.toISOString(),
     type: String(type || 'system').slice(0, 32),
-    message: String(message || '').slice(0, 200),
+    message: safeText(message || '', 200),
     metadata: safeMetadata(metadata),
   };
   try {
