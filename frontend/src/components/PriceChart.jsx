@@ -71,14 +71,16 @@ export default function PriceChart({ stock, provider, linkedRange, onLinkedRange
   const [chartSource, setChartSource] = useState('loading');
   const [orderBlocks, setOrderBlocks] = useState([]);
   const [structure, setStructure] = useState(null);
+  const [indicatorsSymbol, setIndicatorsSymbol] = useState(stock.symbol);
   const [indicators, setIndicators] = useState(() => {
     try {
-      const saved = JSON.parse(localStorage.getItem('tradex_chart_indicators') || '{}');
+      const saved = JSON.parse(localStorage.getItem('tradex_chart_indicators_' + stock.symbol) || '{}');
       return { ema20: false, ema50: false, vwap: false, bollinger: false, ...saved };
     } catch {
       return { ema20: false, ema50: false, vwap: false, bollinger: false };
     }
   });
+  const [chartTemplate, setChartTemplate] = useState(() => localStorage.getItem('tradex_chart_template_' + stock.symbol) || 'custom');
   const [levelsSymbol, setLevelsSymbol] = useState(stock.symbol);
   const [manualLevels, setManualLevels] = useState(() => {
     try { return JSON.parse(localStorage.getItem('tradex_chart_levels_' + stock.symbol) || '[]'); }
@@ -206,6 +208,18 @@ export default function PriceChart({ stock, provider, linkedRange, onLinkedRange
     catch { /* Browser storage may be disabled. */ }
   }, [drawings, stock.symbol, drawingsSymbol]);
 
+  function applyChartTemplate(template) {
+    const presets = {
+      classic: { ema20: false, ema50: false, vwap: false, bollinger: false },
+      trend: { ema20: true, ema50: true, vwap: false, bollinger: false },
+      intraday: { ema20: true, ema50: false, vwap: true, bollinger: false },
+      volatility: { ema20: false, ema50: false, vwap: false, bollinger: true },
+      all: { ema20: true, ema50: true, vwap: true, bollinger: true },
+    };
+    if (presets[template]) setIndicators(presets[template]);
+    setChartTemplate(template);
+  }
+
   const indicatorButtons = [
     ['ema20', 'EMA 20'],
     ['ema50', 'EMA 50'],
@@ -213,7 +227,7 @@ export default function PriceChart({ stock, provider, linkedRange, onLinkedRange
     ['bollinger', 'BB 20,2'],
   ].map(([key, label]) => (
     <button key={key} className={'icon-tool ' + (indicators[key] ? 'active' : '')}
-      onClick={() => setIndicators(current => ({ ...current, [key]: !current[key] }))}
+      onClick={() => { setIndicators(current => ({ ...current, [key]: !current[key] })); setChartTemplate('custom'); }}
       title={'Toggle ' + label}>{label}</button>
   ));
 
@@ -222,7 +236,7 @@ export default function PriceChart({ stock, provider, linkedRange, onLinkedRange
       <div className="chart-toolbar">
         <div className="symbol-meta"><span className="symbol-mark">{stock.symbol.slice(0, 1)}</span><div><strong>{stock.symbol}</strong><small>{stock.name}</small></div></div>
         <div className="chart-tools">
-          {['5m', '15m', '1H', '4H', '1D'].map(value => <button key={value} onClick={() => setRange(value)} className={'time-btn ' + (range === value ? 'active' : '')}>{value}</button>)}{indicatorButtons}
+          {['5m', '15m', '1H', '4H', '1D'].map(value => <button key={value} onClick={() => setRange(value)} className={'time-btn ' + (range === value ? 'active' : '')}>{value}</button>)}{indicatorButtons}<select className="select-dark" aria-label="Chart template" value={chartTemplate} onChange={event => applyChartTemplate(event.target.value)}><option value="custom">Custom</option><option value="classic">Classic</option><option value="trend">Trend</option><option value="intraday">Intraday</option><option value="volatility">Volatility</option><option value="all">All indicators</option></select>
         </div>
       </div>
       <div className="empty-state">{chartSource === 'loading' ? 'Loading ' + (provider === 'yahoo' ? 'Yahoo Finance' : 'Upstox') + ' candles…' : 'No candle data returned by ' + (provider === 'yahoo' ? 'Yahoo Finance' : 'Upstox') + '. Switch providers or choose another interval. No sample candles are displayed.'}</div>
