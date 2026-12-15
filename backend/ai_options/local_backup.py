@@ -133,6 +133,8 @@ def create_local_backup(output_dir=None):
 def _safe_archive_members(archive):
     allowed_roots = {'database.sqlite3', 'manifest.json', 'private_data', 'media'}
     members = archive.getmembers()
+    if len(members) > 100000 or sum(member.size for member in members if member.isfile()) > 20 * 1024 * 1024 * 1024:
+        raise ValueError('Backup archive exceeds the local restore safety limits.')
     for member in members:
         path = PurePosixPath(member.name)
         if path.is_absolute() or '..' in path.parts or not path.parts or path.parts[0] not in allowed_roots:
