@@ -2592,6 +2592,7 @@ class BrokerPortfolioAggregateRiskAPITests(TestCase):
                 self.assertEqual(response.data['snapshot_record']['status'], 'RECORDED')
                 self.assertEqual(response.data['historical_holdings_var']['status'], 'INSUFFICIENT_HISTORY')
                 self.assertEqual(response.data['historical_holdings_var']['snapshot_count'], 1)
+                self.assertEqual(response.data['snapshot_record']['positions'], 2)
                 self.assertEqual(response.data['derivatives']['positions'][0]['greeks_source'], 'UPSTOX_V3_OPTION_GREEK')
                 provider.option_greeks.assert_called_once_with(['NSE_FO|OPTION1'])
 
@@ -2697,7 +2698,15 @@ class BrokerPortfolioHistoryTests(SimpleTestCase):
                             'quantity_units': 10,
                             'last_price': price,
                         }],
-                    }, captured_at=captured_at.isoformat())
+                    }, captured_at=captured_at.isoformat(), derivatives_result={
+                        'positions': [{
+                            'instrument_key': 'NSE_FO|TESTCE',
+                            'trading_symbol': 'TEST CE',
+                            'segment': 'NSE_FO',
+                            'quantity_units': 2,
+                            'last_price': 10 - index * 0.01,
+                        }],
+                    })
                     self.assertEqual(recorded['status'], 'RECORDED')
 
                 result = broker_equity_historical_var()
