@@ -839,17 +839,14 @@ class YahooFinanceProvider:
         if cached is not None:
             return cached
 
-        history_kwargs = {}
+        history_kwargs = {'interval': yahoo_interval}
         if cursor:
             end_date = cursor.astimezone(ZoneInfo('Asia/Kolkata')).date() + timedelta(days=1)
             start_date = end_date - timedelta(days=page_window_days)
-            history_kwargs = {'start': start_date.isoformat(), 'end': end_date.isoformat()}
-        _, frame = self._history(
-            self._ticker_symbol(symbol),
-            period=period,
-            interval=yahoo_interval,
-            **history_kwargs,
-        )
+            history_kwargs.update({'start': start_date.isoformat(), 'end': end_date.isoformat()})
+        else:
+            history_kwargs['period'] = period
+        _, frame = self._history(self._ticker_symbol(symbol), **history_kwargs)
 
         if interval == '4h':
             frame = frame.resample('4h').agg({
