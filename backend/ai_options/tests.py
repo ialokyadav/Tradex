@@ -1567,6 +1567,32 @@ class WeightedPortfolioMetricTests(SimpleTestCase):
         self.assertEqual(result['observations'], 0)
         self.assertNotIn('annualized_volatility_percent', result)
 
+    def test_historical_var_reports_empirical_var_and_expected_shortfall(self):
+        returns = [0.01] * 95 + [-0.02, -0.03, -0.04, -0.05, -0.06]
+        from .portfolio import historical_var_metrics
+        result = historical_var_metrics(returns)
+        self.assertEqual(result['method'], 'EMPIRICAL_HISTORICAL')
+        self.assertEqual(result['confidence_levels']['95']['status'], 'AVAILABLE')
+        self.assertGreater(result['confidence_levels']['95']['expected_shortfall_loss_percent'], 0)
+        self.assertGreaterEqual(
+            result['confidence_levels']['95']['expected_shortfall_loss_percent'],
+            result['confidence_levels']['95']['var_loss_percent'],
+        )
+        self.assertEqual(result['confidence_levels']['99']['status'], 'AVAILABLE')
+
+    def test_historical_var_abstains_below_minimum_history(self):
+        from .portfolio import historical_var_metrics
+        result = historical_var_metrics([0.01, -0.02] * 20)
+        self.assertEqual(result['confidence_levels']['95']['status'], 'INSUFFICIENT_HISTORY')
+        self.assertEqual(result['confidence_levels']['99']['status'], 'INSUFFICIENT_HISTORY')
+        self.assertIsNone(result['confidence_levels']['95']['var_loss_percent'])
+
+    def test_weighted_metrics_include_historical_var_for_complete_aligned_returns(self):
+        result = weighted_portfolio_metrics(self._series(), {'AAA': 60, 'BBB': 40})
+        self.assertIn('historical_var', result)
+        self.assertEqual(result['historical_var']['observations'], 30)
+        self.assertEqual(result['historical_var']['confidence_levels']['95']['status'], 'INSUFFICIENT_HISTORY')
+
     def test_weighted_metrics_validate_weights(self):
         series = self._series()
         with self.assertRaises(ValueError):
@@ -1604,6 +1630,8 @@ class WeightedPortfolioCorrelationAPITests(TestCase):
         self.assertGreater(risk['annualized_volatility_percent'], 0)
         self.assertAlmostEqual(risk['concentration_hhi'], 0.52, places=4)
         self.assertEqual(len(risk['risk_contributions']), 2)
+        self.assertEqual(risk['historical_var']['method'], 'EMPIRICAL_HISTORICAL')
+        self.assertEqual(risk['historical_var']['confidence_levels']['95']['status'], 'INSUFFICIENT_HISTORY')
 
     def test_weighted_risk_is_unavailable_when_one_symbol_has_no_real_returns(self):
         class Provider:
