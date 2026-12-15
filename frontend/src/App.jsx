@@ -11,6 +11,7 @@ import SmartMoneyScanner from './features/smc/SmartMoneyScanner';
 import OptionsTerminal from './features/options/OptionsTerminal';
 import MarketBreadth from './features/market/MarketBreadth';
 import { MarketDataProvider, useMarketData } from './features/market/MarketDataContext';
+import { applyLiveTickToSnapshot } from './features/market/marketDataUtils.js';
 
 
 function MarketStreamPanel({ provider, user }) {
@@ -61,38 +62,10 @@ function MarketStateSync({ stocks, setStocks, selected, setSelected, provider })
   const { ticks, tickAgeSeconds } = useMarketData();
   useEffect(() => {
     if (provider !== 'upstox') return;
-    const applyTick = item => {
-      const tick = item?.instrument_key ? ticks[item.instrument_key] : null;
-      const age = tick?.received_at ? Date.now() - new Date(tick.received_at).getTime() : Infinity;
-      const hasFreshTick = Number.isFinite(age) && age >= -5000 && age <= 30000 && tick?.ltp != null;
-      if (!hasFreshTick) {
-        if (item.price_source !== 'UPSTOX_V3_LIVE') return item;
-        return {
-          ...item,
-          price: item.provider_snapshot_price ?? item.price,
-          change: item.provider_snapshot_change ?? item.change,
-          price_source: 'UPSTOX_REST_SNAPSHOT',
-          last_price_updated_at: null,
-        };
-      }
-      const price = Number(tick.ltp);
-      if (!Number.isFinite(price) || price <= 0) return item;
-      const previousClose = Number(item.previous_close);
-      const change = Number.isFinite(previousClose) && previousClose > 0
-        ? Number(((price - previousClose) / previousClose * 100).toFixed(2))
-        : item.change;
-      const tickTimestamp = tick.exchange_timestamp || tick.received_at;
-      if (item.price === price && item.last_price_updated_at === tickTimestamp) return item;
-      return {
-        ...item,
-        provider_snapshot_price: item.provider_snapshot_price ?? item.price,
-        provider_snapshot_change: item.provider_snapshot_change ?? item.change,
-        price,
-        change,
-        last_price_updated_at: tickTimestamp,
-        price_source: 'UPSTOX_V3_LIVE',
-      };
-    };
+    const applyTick = item => applyLiveTickToSnapshot(
+      item,
+      item?.instrument_key ? ticks[item.instrument_key] : null,
+    );
     setStocks(current => {
       let changed = false;
       const next = current.map(item => {
