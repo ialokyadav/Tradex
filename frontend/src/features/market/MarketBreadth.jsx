@@ -13,12 +13,13 @@ export default function MarketBreadth({ provider = 'upstox' }) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [breadthScope, setBreadthScope] = useState('tracked');
-  const [refreshSeconds, setRefreshSeconds] = useState(() => normalizeMarketWidgetRefreshInterval(localStorage.getItem('tradex_market_breadth_refresh_seconds'), provider));
+  const [refreshSeconds, setRefreshSeconds] = useState(() => { try { return normalizeMarketWidgetRefreshInterval(localStorage.getItem('tradex_market_breadth_refresh_seconds'), provider); } catch { return normalizeMarketWidgetRefreshInterval(null, provider); } });
   const [lastUpdatedAt, setLastUpdatedAt] = useState(null);
   const [freshnessNow, setFreshnessNow] = useState(Date.now());
 
   const refresh = useCallback(async () => {
     setLoading(true);
+    setError('');
     const requests = [
       fetch(`${API}/api/market/breadth/?provider=${encodeURIComponent(provider)}&scope=${encodeURIComponent(breadthScope)}`).then(async response => {
         const data = await response.json();
@@ -49,7 +50,7 @@ export default function MarketBreadth({ provider = 'upstox' }) {
     const failures = [breadthResult, sectorResult, internalsResult].filter(item => item.status === 'rejected');
     if (failures.length) setError(failures.map(item => item.reason?.message).join(' · '));
     else setError('');
-    if (successes.length) {
+    if (breadthResult.status === 'fulfilled') {
       setLastUpdatedAt(new Date());
       setFreshnessNow(Date.now());
     }
@@ -74,7 +75,8 @@ export default function MarketBreadth({ provider = 'upstox' }) {
   }, [provider]);
 
   useEffect(() => {
-    localStorage.setItem('tradex_market_breadth_refresh_seconds', String(refreshSeconds));
+    try { localStorage.setItem('tradex_market_breadth_refresh_seconds', String(refreshSeconds)); }
+    catch { /* Browser storage may be disabled. */ }
   }, [refreshSeconds]);
 
   useEffect(() => {
@@ -92,12 +94,6 @@ export default function MarketBreadth({ provider = 'upstox' }) {
 
   const freshness = getMarketWidgetFreshness(lastUpdatedAt, freshnessNow, provider, Boolean(lastUpdatedAt));
 
-
-  useEffect(() => {
-    if (provider === 'yahoo' && breadthScope === 'exchange') setBreadthScope('tracked');
-  }, [provider, breadthScope]);
-
-  useEffect(() => { refresh(); }, [provider, breadthScope]);
 
   const tiles = [
     ['ADVANCERS', breadth?.advancers],
