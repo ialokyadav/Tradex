@@ -659,6 +659,44 @@ function App() {
     setNotice(watchlist.includes(symbol) ? `${symbol} removed from watchlist` : `${symbol} added to watchlist`);
     setTimeout(() => setNotice(''), 2200);
   }
+
+  async function saveWatchlistAlert(event) {
+    event.preventDefault();
+    const targetPrice = Number(alertDraftPrice);
+    if (!watchlist.includes(alertDraftSymbol)) {
+      setAlertDraftError('Choose a symbol already in your watchlist.');
+      return;
+    }
+    if (!Number.isFinite(targetPrice) || targetPrice <= 0) {
+      setAlertDraftError('Enter a valid target price greater than zero.');
+      return;
+    }
+    try {
+      if (typeof Notification !== 'undefined' && Notification.permission === 'default') {
+        await Notification.requestPermission();
+      }
+    } catch { /* Local in-app alerts remain available without browser permission. */ }
+    const alert = {
+      id: alertDraftSymbol + '-' + Date.now(),
+      symbol: alertDraftSymbol,
+      direction: alertDraftDirection,
+      targetPrice,
+      enabled: true,
+      createdAt: new Date().toISOString(),
+      triggeredAt: null,
+    };
+    setWatchlistAlerts(current => [alert, ...current]);
+    setAlertDraftPrice('');
+    setAlertDraftError('');
+    setNotice(alertDraftSymbol + ' price alert saved locally');
+    setTimeout(() => setNotice(''), 2200);
+  }
+
+  function removeWatchlistAlert(alertId) {
+    notifiedWatchlistAlertsRef.current.delete(alertId);
+    setWatchlistAlerts(current => current.filter(alert => alert.id !== alertId));
+  }
+
   const refreshMarket = useCallback(async ({ silent = false } = {}) => {
     if (!stocks.length) setMarketSource('loading');
     setIsRefreshing(true);
