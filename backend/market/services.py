@@ -377,6 +377,8 @@ class UpstoxMarketDataProvider:
             change = net_change / close * 100 if close else 0
             item = dict(base)
             item.update({
+                'instrument_key': stock_keys.get(base['symbol']),
+                'previous_close': close if close > 0 else None,
                 'price': last_price,
                 'change': round(change, 2),
                 'high': float(quote.get('ohlc', {}).get('high') or last_price),
@@ -400,6 +402,8 @@ class UpstoxMarketDataProvider:
             indices.append({
                 'symbol': base['symbol'],
                 'label': base['label'],
+                'instrument_key': index_keys.get(base['symbol']),
+                'previous_close': close if close > 0 else None,
                 'value': float(quote['last_price']),
                 'change': round(net_change / close * 100, 2) if close else 0,
             })
