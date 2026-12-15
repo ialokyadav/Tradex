@@ -37,7 +37,7 @@ from .premium_ml import forecast_chain_premiums, train_premium_forecaster
 from .risk import calculate_position_risk
 from .signals import build_recommendation
 from .paper import evaluate_paper_signal
-from .portfolio import build_broker_derivatives_exposure, build_broker_equity_exposure, build_cross_asset_exposure, build_cross_asset_stress, build_correlation_matrix, daily_returns, weighted_portfolio_metrics
+from .portfolio import build_broker_derivatives_exposure, build_broker_equity_exposure, build_cross_asset_exposure, build_cross_asset_stress, build_cross_asset_volatility_time_stress, build_correlation_matrix, daily_returns, weighted_portfolio_metrics
 from .portfolio_history import broker_equity_historical_var, record_broker_equity_snapshot
 
 
@@ -1521,6 +1521,7 @@ class BrokerPortfolioAggregateRiskView(APIView):
             )
             combined = build_cross_asset_exposure(equity, derivatives)
             stress = build_cross_asset_stress(equity, derivatives)
+            volatility_time_stress = build_cross_asset_volatility_time_stress(derivatives)
             history_derivatives = derivatives
             has_stale_derivative_marks = any(
                 'stale' in str(item.get('reason') or '').lower()
@@ -1547,6 +1548,7 @@ class BrokerPortfolioAggregateRiskView(APIView):
                 'derivatives': derivatives,
                 'combined': combined,
                 'stress': stress,
+                'volatility_time_stress': volatility_time_stress,
                 'snapshot_record': snapshot_record,
                 'historical_holdings_var': historical_holdings_var,
                 'disclaimer': 'Read-only analysis of the current Upstox broker snapshot. No orders are placed, modified or cancelled.',
