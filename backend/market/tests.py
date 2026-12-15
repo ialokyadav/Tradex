@@ -1077,5 +1077,5 @@ class CandlePaginationAPITests(SimpleTestCase):
     def test_candle_endpoint_rejects_invalid_page_size(self, get_provider_mock):
         response = APIClient().get('/api/market/candles/SBIN/?provider=upstox&outputsize=not-a-number')
 
-        self.assertEqual(response.status_code, 502)
+        self.assertEqual(response.status_code, 400)
         get_provider_mock.assert_not_called()
