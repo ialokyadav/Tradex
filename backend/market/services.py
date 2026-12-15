@@ -581,14 +581,16 @@ class UpstoxMarketDataProvider:
         )
         if not universe:
             raise MarketDataError('The Upstox instrument master returned no NSE cash-equity instruments.')
-        if len(universe) > 10000:
+        master_universe_size = len(universe)
+        if master_universe_size > 10000:
             universe = universe[:10000]
 
         advancers = decliners = unchanged = 0
         advancing_volume = declining_volume = unchanged_volume = 0.0
         volume_instruments = 0
         at_day_high = at_day_low = 0
-        received = missing = 0
+        received = 0
+        missing = master_universe_size - len(universe)
         quote_timestamp = None
 
         for offset in range(0, len(universe), 500):
@@ -651,10 +653,11 @@ class UpstoxMarketDataProvider:
             'status': 'AVAILABLE' if missing == 0 else 'PARTIAL',
             'source': self.name,
             'scope': 'FULL_NSE_CASH_EQUITY',
-            'universe_size': len(universe),
+            'universe_size': master_universe_size,
+            'requested_instruments': len(universe),
             'received_instruments': received,
             'missing_instruments': missing,
-            'coverage_percent': round(received / len(universe) * 100, 2),
+            'coverage_percent': round(received / master_universe_size * 100, 2),
             'advancers': advancers,
             'decliners': decliners,
             'unchanged': unchanged,
