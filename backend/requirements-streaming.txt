@@ -1,0 +1,3 @@
+# Optional dependencies for the Upstox V3 streaming worker.
+# Install after backend/requirements.txt. This SDK ships the official V3 protobuf message definitions.
+upstox-python-sdk==2.32.0
