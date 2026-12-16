@@ -67,8 +67,8 @@ function sessionVwapSeries(candles) {
 export default function PriceChart({ stock, provider, linkedRange, onLinkedRangeChange, syncCrosshairTime, onSyncCrosshairTimeChange }) {
   const { ticks } = useMarketData();
   const liveTick = provider === 'upstox' && stock.instrument_key ? ticks[stock.instrument_key] : null;
-  const liveTickFresh = isFreshMarketTick(liveTick);
-  const liveTickPrice = liveTickFresh && Number.isFinite(Number(liveTick?.ltp)) && Number(liveTick.ltp) > 0 ? Number(liveTick.ltp) : null;
+  const liveTickFresh = isFreshMarketTick(liveTick) && Number.isFinite(Number(liveTick?.ltp)) && Number(liveTick.ltp) > 0;
+  const liveTickPrice = liveTickFresh ? Number(liveTick.ltp) : null;
   const [localRange, setLocalRange] = useState('15m');
   const range = linkedRange || localRange;
   const setRange = value => { setLocalRange(value); onLinkedRangeChange?.(value); };
