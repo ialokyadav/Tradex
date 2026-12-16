@@ -205,3 +205,5 @@ This branch is a substantial enterprise-grade private trading workstation founda
 - [x] Extend private daily broker snapshot history to supported MCX commodity and NSE/BSE currency futures, retaining normalized broker quantities and quote units; exclude historical intervals when quote units are missing or change between snapshots.
 
 - [x] Add a read-only Upstox broker portfolio margin estimate for currently open supported F&O positions, validating official instrument-master membership, supported segment/product, and lot-size multiples; report omitted cash/unsupported/stale product positions and cap each broker request at 20 legs. No order placement or Yahoo/demo fallback.
+
+- [x] Live broker portfolio margin refresh policy: persisted Off/5/15-minute interval, active only while the Portfolio Margin workspace is open and Upstox is selected, overlap prevention, last-success age/stale warning, and last-good estimate retention on refresh failure.
