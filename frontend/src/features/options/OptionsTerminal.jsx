@@ -146,8 +146,9 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
   const [brokerAggregateRiskLoading, setBrokerAggregateRiskLoading] = useState(false);
   const [portfolioRiskRefreshSeconds, setPortfolioRiskRefreshSeconds] = useState(() => {
     try {
-      const saved = Number(localStorage.getItem('tradex_portfolio_risk_refresh_seconds'));
-      return [0, 60, 300, 900].includes(saved) ? saved : 300;
+      const saved = localStorage.getItem('tradex_portfolio_risk_refresh_seconds');
+      const parsed = saved == null ? 300 : Number(saved);
+      return [0, 60, 300, 900].includes(parsed) ? parsed : 300;
     } catch { return 300; }
   });
   const [portfolioRiskCheckedAt, setPortfolioRiskCheckedAt] = useState(null);
