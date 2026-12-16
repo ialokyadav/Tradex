@@ -301,3 +301,19 @@
   font: inherit;
   font-size: 12px;
 }
+
+
+/* Synchronized multi-chart workspace */
+.multichart-controls { margin-bottom: 16px; padding: 16px 18px; }
+.multichart-controls .panel-heading { margin-bottom: 14px; }
+.multichart-selectors { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.multichart-selectors label { display: grid; gap: 7px; color: var(--muted, #8b93a7); font-size: 11px; }
+.multichart-selectors select { width: 100%; min-width: 0; border: 1px solid var(--border, rgba(255,255,255,.14)); border-radius: 7px; padding: 9px 10px; background: var(--surface, #111827); color: var(--text, #e5e7eb); font: inherit; }
+.multichart-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.multichart-card { min-width: 0; overflow: hidden; }
+.multichart-card .panel-heading { padding: 14px 16px 0; }
+.multichart-card .chart-wrap { min-width: 0; }
+.multichart-card .chart-tools { flex-wrap: wrap; }
+.multichart-card .price-svg { width: 100%; }
+@media (max-width: 900px) { .multichart-selectors { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 680px) { .multichart-grid { grid-template-columns: 1fr; } .multichart-selectors { grid-template-columns: 1fr 1fr; } }
