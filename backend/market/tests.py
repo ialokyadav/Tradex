@@ -1235,6 +1235,7 @@ class CandlePaginationAPITests(SimpleTestCase):
 
 
     def test_yahoo_empty_older_page_is_not_counted_as_provider_failure(self):
+        cache.clear()
         provider = YahooFinanceProvider()
         provider._history = lambda *args, **kwargs: (None, pd.DataFrame())
         candles = provider.candles('SBIN', '15min', 10, before='2026-12-14T10:00:00+05:30')
