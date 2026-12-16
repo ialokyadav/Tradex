@@ -394,7 +394,7 @@ Generate a 32-byte URL-safe key once and store it securely outside the repositor
 
 `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`
 
-Set `TRADEX_BACKUP_KEY` in your local environment, then run these commands from `backend/`:
+Store the generated key in your local ignored `.env` file or OS secret manager (never commit it), export it as `TRADEX_BACKUP_KEY`, then run these commands from `backend/`:
 
 - `python manage.py backup_tradex` — creates a `.trdx` AES-256-GCM encrypted archive under `backend/backups/` by default. Set `TRADEX_BACKUP_DIR` to choose another directory.
 - `python manage.py verify_tradex_backup /path/to/backup.trdx` — decrypts to a temporary directory and verifies the authentication tag, archive paths and all file checksums without changing the database.
