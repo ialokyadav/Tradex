@@ -734,7 +734,7 @@ def build_broker_derivatives_exposure(snapshot, provider, max_quote_age_seconds=
             'skipped_count': len(skipped),
         },
         'skipped_positions': skipped,
-        'method': 'Signed broker net quantities are treated as underlying units. Equity/index options use Upstox V3 option Greeks; futures use unit delta. Delta notional is first-order delta × signed quantity × fresh underlying mark. All derivative and underlying marks must have a verifiable V3 exchange timestamp within the configured freshness limit.',
+        'method': 'Signed broker net quantities are treated as underlying units. Equity/index options use Upstox V3 option Greeks; futures use unit delta. Commodity/currency futures multiply broker net quantity by the broker-reported position multiplier. Delta notional is first-order delta × normalized signed quantity × fresh derivative mark. All derivative and required underlying marks must have a verifiable V3 exchange timestamp within the configured freshness limit.',
         'limitations': [
             'Delta notional is a first-order directional exposure estimate, not market value, margin, VaR, liquidation value or a forecast.',
             'Upstox-reported theta and vega are exposed in provider units; no unverified per-day or per-volatility-point conversion is applied.',
