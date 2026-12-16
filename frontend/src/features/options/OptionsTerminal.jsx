@@ -2109,7 +2109,7 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
         {legs.length>1 && <button onClick={()=>setLegs(legs.filter((_,i)=>i!==index))}>Remove leg</button>}
       </div>)}
       <div className="options-toolbar"><label>Expiry spot center <input type="number" value={scenario} onChange={e => setScenario(e.target.value)} placeholder={chain ? String(chain.spot) : 'Enter value'}/></label><button onClick={()=>setLegs([...legs,{type:'PE',side:'BUY',strike:'25800',premium:'100',quantity:'1'}])} disabled={legs.length>=8}>Add option leg</button><button onClick={calculatePayoff}>Calculate payoff</button></div>
-      <div className="options-empty">Payoff uses the premium and quantity you enter. Use broker quotes to fill these values; this calculator does not assume a lot size or margin requirement.</div>
+      <div className="options-empty">Equity legs use the stock / ETF entry price and share quantity you enter; option legs use premium and contract units. Enter actual broker quotes and match covered-call share quantities to the option contract multiplier yourself. This expiry calculator does not assume a lot size or margin requirement.</div>
       {payoffRisk && <div className="options-kpis">
         <div><small>MAXIMUM PROFIT</small><b className="positive">{payoffRisk.max_profit_unlimited ? 'UNLIMITED' : money(payoffRisk.maximum_profit)}</b></div>
         <div><small>MAXIMUM LOSS</small><b className="negative">{payoffRisk.max_loss_unlimited ? 'UNLIMITED' : money(payoffRisk.maximum_loss)}</b></div>
