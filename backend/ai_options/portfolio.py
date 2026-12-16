@@ -1015,14 +1015,14 @@ def build_cross_asset_stress_scenarios(equity_result, derivatives_result, sector
                 segment == 'NCD_FO' or underlying_type == 'CURRENCY'
             ):
                 shock_pct = scenario['currency_shock_pct']
-            elif scenario['bank_underlying_shock_pct'] is not None and (
+            elif scenario.get('bank_underlying_shock_pct') is not None and (
                 'BANK' in underlying or 'BANK' in sector.upper()
             ):
-                shock_pct = scenario['bank_underlying_shock_pct']
-            elif scenario['it_underlying_shock_pct'] is not None and (
+                shock_pct = scenario.get('bank_underlying_shock_pct')
+            elif scenario.get('it_underlying_shock_pct') is not None and (
                 sector.upper() == 'IT' or underlying in ('NIFTY IT', 'NIFTYIT', 'CNX IT')
             ):
-                shock_pct = scenario['it_underlying_shock_pct']
+                shock_pct = scenario.get('it_underlying_shock_pct')
             derivative_pnl += delta_notional * shock_pct / 100.0
             derivative_count += 1
 
