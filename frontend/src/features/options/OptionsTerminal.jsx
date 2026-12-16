@@ -4,6 +4,12 @@ import { overlayQuoteWithLiveTick } from '../market/marketDataUtils.js';
 import { MARKET_WIDGET_REFRESH_OPTIONS, getMarketWidgetFreshness, normalizeMarketWidgetRefreshInterval } from '../market/marketWidgetRefreshPolicy.js';
 
 const API = import.meta.env.VITE_API_BASE || '';
+const CONTRACT_MASTER_REFRESH_OPTIONS = [0, 3600, 21600, 43200, 86400];
+const normalizeContractMasterRefreshInterval = value => {
+  const parsed = Number(value);
+  return CONTRACT_MASTER_REFRESH_OPTIONS.includes(parsed) ? parsed : 21600;
+};
+const contractRefreshLabel = seconds => seconds === 0 ? 'Off' : seconds === 3600 ? '1 hour' : seconds === 21600 ? '6 hours' : seconds === 43200 ? '12 hours' : '24 hours';
 const fmt = value => value == null ? '—' : Number(value).toLocaleString('en-IN', { maximumFractionDigits: 2 });
 const money = value => value == null ? '—' : '₹' + fmt(value);
 const premiumAttributionLabel = item => {
@@ -58,6 +64,15 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
   const [savedScanLoading, setSavedScanLoading] = useState(false);
   const [contracts, setContracts] = useState(null);
   const [contractsLoading, setContractsLoading] = useState(false);
+  const [contractsRefreshSeconds, setContractsRefreshSeconds] = useState(() => {
+    try { return normalizeContractMasterRefreshInterval(localStorage.getItem('tradex_options_contracts_refresh_seconds')); }
+    catch { return 21600; }
+  });
+  const [contractsUpdatedAt, setContractsUpdatedAt] = useState(null);
+  const [contractsFreshnessNow, setContractsFreshnessNow] = useState(Date.now());
+  const [contractsRefreshError, setContractsRefreshError] = useState('');
+  const [contractsRefreshing, setContractsRefreshing] = useState(false);
+  const contractsRefreshInFlightRef = useRef(false);
   const [chainWindow, setChainWindow] = useState('all');
   const [historyData, setHistoryData] = useState(null);
   const [historyFilter, setHistoryFilter] = useState({ strike: '', option_type: 'CE' });
@@ -307,18 +322,53 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
     }));
   }
 
-  async function loadContracts() {
-    setContractsLoading(true); setError(''); setContracts(null);
+  const loadContracts = useCallback(async ({ silent = false } = {}) => {
+    if (contractsRefreshInFlightRef.current) return;
+    if (provider !== 'upstox') {
+      setContracts(null);
+      setContractsUpdatedAt(null);
+      setContractsRefreshError('Yahoo Finance does not provide this NIFTY derivatives contract master.');
+      return;
+    }
+    contractsRefreshInFlightRef.current = true;
+    if (silent) setContractsRefreshing(true);
+    else { setContractsLoading(true); setError(''); }
+    setContractsRefreshError('');
     try {
-      const query = new URLSearchParams({ provider });
+      const query = new URLSearchParams({ provider: 'upstox' });
       if (expiry) query.set('expiry', expiry);
       const response = await fetch(`${API}/api/options/contracts/?${query}`);
       const data = await response.json();
-      if (!response.ok) throw new Error(data.detail || 'Contract master unavailable.');
+      if (!response.ok) throw new Error(data.detail || 'Upstox contract master unavailable.');
+      if (!data || !Array.isArray(data.contracts) || !data.source || !String(data.source).toLowerCase().includes('upstox')) {
+        throw new Error('Contract master integrity check failed: expected an Upstox-sourced contract list.');
+      }
+      const keys = new Set();
+      for (const item of data.contracts) {
+        const valid = item && typeof item.instrument_key === 'string' && item.instrument_key.trim()
+          && typeof item.expiry === 'string' && /^\\d{4}-\\d{2}-\\d{2}$/.test(item.expiry)
+          && ['CE', 'PE'].includes(String(item.instrument_type).toUpperCase())
+          && Number.isFinite(Number(item.strike_price)) && Number(item.strike_price) >= 0
+          && Number.isFinite(Number(item.lot_size)) && Number(item.lot_size) > 0
+          && Number.isFinite(Number(item.tick_size)) && Number(item.tick_size) > 0
+          && Number.isFinite(Number(item.freeze_quantity)) && Number(item.freeze_quantity) > 0;
+        if (!valid || keys.has(item.instrument_key)) {
+          throw new Error('Contract master integrity check failed: invalid or duplicate instrument specification. The previous valid snapshot has been retained.');
+        }
+        keys.add(item.instrument_key);
+      }
       setContracts(data);
-    } catch (err) { setError(err.message); }
-    finally { setContractsLoading(false); }
-  }
+      setContractsUpdatedAt(new Date());
+      setContractsFreshnessNow(Date.now());
+    } catch (err) {
+      setContractsRefreshError(err.message || 'Contract master refresh failed.');
+      if (!contracts) setError(err.message || 'Upstox contract master unavailable.');
+    } finally {
+      contractsRefreshInFlightRef.current = false;
+      if (silent) setContractsRefreshing(false);
+      else setContractsLoading(false);
+    }
+  }, [provider, expiry, contracts]);
 
   function exportChainCsv() {
     if (!chain?.chain?.length) return;
@@ -958,6 +1008,8 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
   const chainFreshness = getMarketWidgetFreshness(chainUpdatedAt, chainFreshnessNow, provider, Boolean(chain));
   const expiryFreshness = getMarketWidgetFreshness(expiryUpdatedAt, expiryFreshnessNow, provider, Boolean(expiryData));
   const scannerFreshness = getMarketWidgetFreshness(scannerUpdatedAt, scannerFreshnessNow, provider, Boolean(scannerData));
+  const contractsAgeSeconds = contractsUpdatedAt ? Math.max(0, Math.floor((contractsFreshnessNow - contractsUpdatedAt.getTime()) / 1000)) : null;
+  const contractsIsStale = contractsAgeSeconds !== null && contractsAgeSeconds >= (contractsRefreshSeconds > 0 ? contractsRefreshSeconds * 2 : 86400);
 
   async function trainModel() {
     setTraining(true); setTrainingResult(null); setError('');
@@ -1263,8 +1315,37 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
     if (tab === 'strategy') loadStrategyPresets();
     if (tab === 'journal') { loadOptionJournal(); loadStrategyPresets(); loadPaperSignals(); }
     if (tab === 'paper') loadPaperSignals();
-    if (tab === 'contracts') loadContracts();
+    if (tab === 'contracts' && provider === 'upstox') loadContracts();
   }, [tab, provider]);
+
+  useEffect(() => {
+    setContractsRefreshSeconds(current => normalizeContractMasterRefreshInterval(current));
+  }, [provider]);
+
+  useEffect(() => {
+    try { localStorage.setItem('tradex_options_contracts_refresh_seconds', String(contractsRefreshSeconds)); }
+    catch { /* Browser storage may be disabled. */ }
+  }, [contractsRefreshSeconds]);
+
+  useEffect(() => {
+    if (provider !== 'upstox') {
+      setContracts(null);
+      setContractsUpdatedAt(null);
+      setContractsRefreshError('');
+    }
+  }, [provider]);
+
+  useEffect(() => {
+    if (tab !== 'contracts' || provider !== 'upstox' || contractsRefreshSeconds === 0 || !contracts) return undefined;
+    const timer = window.setInterval(() => loadContracts({ silent: true }), contractsRefreshSeconds * 1000);
+    return () => window.clearInterval(timer);
+  }, [tab, provider, expiry, contractsRefreshSeconds, contracts, loadContracts]);
+
+  useEffect(() => {
+    if (!contractsUpdatedAt) return undefined;
+    const timer = window.setInterval(() => setContractsFreshnessNow(Date.now()), 10000);
+    return () => window.clearInterval(timer);
+  }, [contractsUpdatedAt]);
 
   useEffect(() => {
     if (tab !== 'alerts') return undefined;
@@ -1308,6 +1389,7 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
     {tab === 'chain' && chainRefreshError && chain && <div className="options-refresh-warning">Refresh failed; showing last successful option-chain snapshot. {chainRefreshError}</div>}
     {tab === 'expiry' && expiryRefreshError && expiryData && <div className="options-refresh-warning">Refresh failed; showing the last successful expiry analytics. {expiryRefreshError}</div>}
     {tab === 'scanner' && scannerRefreshError && scannerData && <div className="options-refresh-warning">Refresh failed; showing the last successful scanner results. {scannerRefreshError}</div>}
+    {tab === 'contracts' && contractsRefreshError && contracts && <div className="options-refresh-warning">Contract master refresh failed; showing the last validated Upstox snapshot. {contractsRefreshError}</div>}
     {loading && <div className="options-empty">Loading data from {provider === 'upstox' ? 'Upstox' : 'Yahoo Finance'}…</div>}
 
     {tab === 'scanner' && <>
@@ -1395,8 +1477,11 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
       <div className="options-toolbar">
         <label>Underlying <b>NIFTY 50</b></label>
         <label>Expiry <input value={expiry} onChange={e => setExpiry(e.target.value)} placeholder="Blank = all available expiries"/></label>
-        <button onClick={loadContracts} disabled={contractsLoading}>{contractsLoading ? 'Refreshing…' : 'Refresh contract master'}</button>
+        <label>Auto refresh <select value={contractsRefreshSeconds} onChange={e => setContractsRefreshSeconds(normalizeContractMasterRefreshInterval(e.target.value))}>{CONTRACT_MASTER_REFRESH_OPTIONS.map(value => <option key={value} value={value}>{contractRefreshLabel(value)}</option>)}</select></label>
+        <button onClick={() => loadContracts()} disabled={contractsLoading || contractsRefreshing || provider !== 'upstox'}>{contractsLoading || contractsRefreshing ? 'Refreshing…' : 'Refresh contract master'}</button>
+        {contractsUpdatedAt && <small className={'options-chain-freshness ' + (contractsIsStale ? 'stale' : '')}>{contractsIsStale ? 'STALE' : 'UPDATED'} · {contractsAgeSeconds >= 3600 ? Math.floor(contractsAgeSeconds / 3600) + 'h' : Math.floor(contractsAgeSeconds / 60) + 'm'}</small>}
       </div>
+      {provider !== 'upstox' && <div className="options-empty">Yahoo Finance does not provide this supported NIFTY derivatives contract master. Switch to Upstox; no substitute contract specifications are shown.</div>}
       <div className="options-empty">Lot size, tick size and freeze quantity are read from the broker contract master on each refresh. Use the current specifications; do not use old lot sizes for new expiries.</div>
       {contracts && <>
         <div className="options-kpis"><div><small>VALID CONTRACTS</small><b>{fmt(contracts.count)}</b></div><div><small>REJECTED ROWS</small><b>{fmt(contracts.rejected_rows)}</b></div><div><small>EXPIRY FILTER</small><b>{contracts.expiry_filter || 'All upcoming'}</b></div><div><small>SOURCE</small><b>{contracts.source.toUpperCase()}</b></div></div>
