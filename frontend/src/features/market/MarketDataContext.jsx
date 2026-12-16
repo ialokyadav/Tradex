@@ -138,7 +138,7 @@ export function MarketDataProvider({ provider, user, children }) {
     const freshTickCount = tickRows.filter(tick => isFreshMarketTick(tick, now)).length;
     const latestBrowserTick = tickRows.reduce((latest, tick) => {
       const timestamp = tick?.received_at ? new Date(tick.received_at).getTime() : NaN;
-      return Number.isFinite(timestamp) && (!latest || timestamp > latest.getTime()) ? new Date(timestamp) : latest;
+      return Number.isFinite(timestamp) && timestamp <= now + 5000 && (!latest || timestamp > latest.getTime()) ? new Date(timestamp) : latest;
     }, null);
     const tickAgeSeconds = latestBrowserTick
       ? Math.max(0, Math.floor((now - latestBrowserTick.getTime()) / 1000)) : null;
