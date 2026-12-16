@@ -5,6 +5,7 @@ artifacts. It deliberately excludes environment files, broker credentials,
 Django API tokens and sessions.
 """
 import base64
+import binascii
 import hashlib
 import io
 import json
@@ -51,7 +52,7 @@ def _backup_key():
         )
     try:
         key = base64.urlsafe_b64decode(encoded.encode('ascii'))
-    except (ValueError, UnicodeEncodeError) as exc:
+    except (binascii.Error, ValueError, UnicodeEncodeError) as exc:
         raise RuntimeError('TRADEX_BACKUP_KEY must be a URL-safe base64 32-byte key.') from exc
     if len(key) != 32:
         raise RuntimeError('TRADEX_BACKUP_KEY must decode to exactly 32 bytes.')
