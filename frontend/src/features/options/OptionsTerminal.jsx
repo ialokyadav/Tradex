@@ -108,6 +108,12 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
   const [brokerPortfolioMarginFreshnessNow, setBrokerPortfolioMarginFreshnessNow] = useState(Date.now());
   const [brokerPortfolioMarginRefreshError, setBrokerPortfolioMarginRefreshError] = useState('');
   const brokerPortfolioMarginInFlightRef = useRef(false);
+  const [brokerFundsSnapshot, setBrokerFundsSnapshot] = useState(null);
+  const [brokerFundsLoading, setBrokerFundsLoading] = useState(false);
+  const [brokerFundsCheckedAt, setBrokerFundsCheckedAt] = useState(null);
+  const [brokerFundsFreshnessNow, setBrokerFundsFreshnessNow] = useState(Date.now());
+  const [brokerFundsRefreshError, setBrokerFundsRefreshError] = useState('');
+  const brokerFundsInFlightRef = useRef(false);
   const [chargeSchedule, setChargeSchedule] = useState({ brokerage_per_order: '0', exchange_transaction_percent: '0', stt_percent: '0', gst_percent: '0', sebi_per_crore: '0', stamp_duty_percent: '0' });
   const [greeksSurface, setGreeksSurface] = useState(null);
   const [strategyPresets, setStrategyPresets] = useState([]);
@@ -360,6 +366,44 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
     } catch (err) { setError(err.message); }
     finally { setMarginEstimateLoading(false); }
   }
+
+  const loadBrokerFundsSnapshot = useCallback(async ({ silent = false } = {}) => {
+    if (brokerFundsInFlightRef.current) return;
+    const token = localStorage.getItem('tradex_token');
+    if (!token) {
+      const message = 'Sign in to request your Upstox account funds and margin breakdown.';
+      setBrokerFundsRefreshError(message);
+      if (!silent) setError(message);
+      return;
+    }
+    if (provider !== 'upstox') {
+      const message = 'Account funds and margin are available only through Upstox.';
+      setBrokerFundsRefreshError(message);
+      if (!silent) setError(message);
+      return;
+    }
+    brokerFundsInFlightRef.current = true;
+    setBrokerFundsLoading(true);
+    if (!silent) setError('');
+    try {
+      const response = await fetch(`${API}/api/options/portfolio/broker/funds/`, {
+        headers: { Authorization: `Token ${token}` },
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Upstox account funds unavailable.');
+      setBrokerFundsSnapshot(data);
+      setBrokerFundsCheckedAt(new Date());
+      setBrokerFundsFreshnessNow(Date.now());
+      setBrokerFundsRefreshError('');
+    } catch (err) {
+      const message = err.message || 'Upstox account funds unavailable.';
+      setBrokerFundsRefreshError(message);
+      if (!silent) setError(message);
+    } finally {
+      brokerFundsInFlightRef.current = false;
+      setBrokerFundsLoading(false);
+    }
+  }, [provider]);
 
   const estimateLiveBrokerPortfolioMargin = useCallback(async ({ silent = false } = {}) => {
     if (brokerPortfolioMarginInFlightRef.current) return;
@@ -1208,6 +1252,22 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
   }, [tab, provider, brokerPortfolioMarginRefreshSeconds, estimateLiveBrokerPortfolioMargin]);
 
   useEffect(() => {
+    if (tab !== 'margin' || provider !== 'upstox' || brokerPortfolioMarginRefreshSeconds === 0) return undefined;
+    loadBrokerFundsSnapshot({ silent: true });
+    const timer = window.setInterval(
+      () => loadBrokerFundsSnapshot({ silent: true }),
+      brokerPortfolioMarginRefreshSeconds * 1000,
+    );
+    return () => window.clearInterval(timer);
+  }, [tab, provider, brokerPortfolioMarginRefreshSeconds, loadBrokerFundsSnapshot]);
+
+  useEffect(() => {
+    if (!brokerFundsCheckedAt) return undefined;
+    const timer = window.setInterval(() => setBrokerFundsFreshnessNow(Date.now()), 10000);
+    return () => window.clearInterval(timer);
+  }, [brokerFundsCheckedAt]);
+
+  useEffect(() => {
     if (!brokerPortfolioMarginCheckedAt) return undefined;
     const timer = window.setInterval(() => setBrokerPortfolioMarginFreshnessNow(Date.now()), 10000);
     return () => window.clearInterval(timer);
@@ -1244,6 +1304,12 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
   const brokerPortfolioMarginIsStale = brokerPortfolioMarginRefreshSeconds > 0
     && brokerPortfolioMarginAgeSeconds !== null
     && brokerPortfolioMarginAgeSeconds > brokerPortfolioMarginRefreshSeconds * 2;
+  const brokerFundsAgeSeconds = brokerFundsCheckedAt
+    ? Math.max(0, Math.floor((brokerFundsFreshnessNow - brokerFundsCheckedAt.getTime()) / 1000))
+    : null;
+  const brokerFundsIsStale = brokerPortfolioMarginRefreshSeconds > 0
+    && brokerFundsAgeSeconds !== null
+    && brokerFundsAgeSeconds > brokerPortfolioMarginRefreshSeconds * 2;
   const historyAgeSeconds = historyCheckedAt ? Math.max(0, Math.floor((historyFreshnessNow - historyCheckedAt.getTime()) / 1000)) : null;
   const historyIsStale = historyAgeSeconds !== null && historyAgeSeconds > (historyRefreshSeconds || 300) * 2;
   const contractsAgeSeconds = contractsUpdatedAt ? Math.max(0, Math.floor((contractsFreshnessNow - contractsUpdatedAt.getTime()) / 1000)) : null;
