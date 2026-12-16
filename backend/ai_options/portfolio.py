@@ -399,11 +399,11 @@ def _provider_quote_map(payload):
 
 
 def build_broker_derivatives_exposure(snapshot, provider, max_quote_age_seconds=60):
-    """Aggregate actual supported NSE/BSE equity/index F&O positions from Upstox.
+    """Aggregate supported NSE/BSE equity/index options and equity/index/MCX/currency futures.
 
-    Options use Upstox's own option-Greeks endpoint; futures use unit delta.
-    Both require timestamped V3 exchange quote marks. Quantity is the signed
-    broker net quantity in underlying units, not a count of lots.
+    NSE/BSE equity/index options use Upstox V3 option Greeks. Futures across
+    supported NSE/BSE, MCX and currency segments use unit delta. Commodity and
+    currency options are excluded until validated broker Greeks are available.
     """
     if not isinstance(snapshot, dict):
         raise ValueError('Broker portfolio snapshot must be an object.')
@@ -448,12 +448,23 @@ def build_broker_derivatives_exposure(snapshot, provider, max_quote_age_seconds=
             'detail': 'No non-zero open derivatives positions were returned.',
         }
 
-    contract_map = provider.option_contracts_for_keys([item['instrument_key'] for item in active])
+    contract_map = provider.margin_instruments_for_keys([item['instrument_key'] for item in active])
     matched = []
     for position in active:
         contract = contract_map.get(position['instrument_key'])
         if not contract:
-            skipped.append({'instrument': position['trading_symbol'], 'reason': 'Not found in the current supported NSE/BSE equity/index F&O instrument master.'})
+            skipped.append({'instrument': position['trading_symbol'], 'reason': 'Not found in the current supported Upstox margin instrument master.'})
+            continue
+        segment = str(contract.get('segment') or '').upper()
+        kind = str(contract.get('instrument_type') or '').upper()
+        if segment not in ('NSE_FO', 'BSE_FO', 'MCX_FO', 'NCD_FO') or kind not in ('CE', 'PE', 'FUT'):
+            skipped.append({'instrument': position['trading_symbol'], 'reason': 'Only supported F&O contracts are included in derivatives risk.'})
+            continue
+        if kind in ('CE', 'PE') and (
+            segment not in ('NSE_FO', 'BSE_FO')
+            or str(contract.get('underlying_type') or '').upper() not in ('EQUITY', 'INDEX')
+        ):
+            skipped.append({'instrument': position['trading_symbol'], 'reason': 'Options outside NSE/BSE equity/index contracts are excluded until broker Greeks are validated for that segment.'})
             continue
         matched.append((position, contract))
 
@@ -466,7 +477,7 @@ def build_broker_derivatives_exposure(snapshot, provider, max_quote_age_seconds=
             'underlyings': [],
             'summary': {'position_count': 0, 'delta_notional': 0, 'gross_delta_notional': 0},
             'skipped_positions': skipped,
-            'detail': 'No open NSE/BSE equity/index futures or options matched the current broker instrument master.',
+            'detail': 'No open supported NSE/BSE equity/index options or supported NSE/BSE/MCX/currency futures matched the current broker instrument master.',
         }
 
     option_keys = [
@@ -518,7 +529,7 @@ def build_broker_derivatives_exposure(snapshot, provider, max_quote_age_seconds=
             continue
 
         underlying_key = str(contract.get('underlying_key') or '')
-        underlying_symbol = str(contract.get('underlying_symbol') or 'Unknown')
+        underlying_symbol = str(contract.get('underlying_symbol') or symbol)
         if kind == 'FUT':
             delta = 1.0
             gamma = theta = vega = iv = None
@@ -571,6 +582,7 @@ def build_broker_derivatives_exposure(snapshot, provider, max_quote_age_seconds=
             'trading_symbol': symbol,
             'underlying_key': underlying_key,
             'underlying_symbol': underlying_symbol,
+            'history_symbol': symbol if kind == 'FUT' else underlying_symbol,
             'underlying_type': contract.get('underlying_type'),
             'segment': contract.get('segment'),
             'instrument_type': kind,
@@ -619,11 +631,11 @@ def build_broker_derivatives_exposure(snapshot, provider, max_quote_age_seconds=
             'skipped_count': len(skipped),
         },
         'skipped_positions': skipped,
-        'method': 'Signed broker net quantities are treated as underlying units. Equity/index options use Upstox V3 option Greeks; futures use unit delta. Delta notional is first-order delta × signed quantity × fresh underlying mark. All derivative and underlying marks must have a verifiable V3 exchange timestamp within the configured freshness limit.',
+        'method': 'Signed broker net quantities are treated as underlying units. NSE/BSE equity/index options use Upstox V3 option Greeks; supported NSE/BSE, MCX and currency futures use unit delta. Futures delta notional uses the fresh futures mark. Every derivative quote must have a verifiable V3 exchange timestamp within the configured freshness limit.',
         'limitations': [
             'Delta notional is a first-order directional exposure estimate, not market value, margin, VaR, liquidation value or a forecast.',
             'Upstox-reported theta and vega are exposed in provider units; no unverified per-day or per-volatility-point conversion is applied.',
-            'Only current NSE/BSE equity/index CE/PE and FUT contracts are included. Currency, commodity, debt and expired contracts are excluded.',
+            'NSE/BSE equity/index CE/PE options and supported NSE/BSE, MCX and currency FUT contracts are included. MCX/currency options and debt instruments are excluded until their broker Greeks and valuation conventions are validated.',
             'No missing/stale quote or Greek is substituted with Yahoo or synthetic data.',
         ],
         'disclaimer': 'Read-only analysis of actual Upstox broker positions. No orders are placed, modified or cancelled.',
@@ -927,6 +939,33 @@ def build_cross_asset_stress_scenarios(equity_result, derivatives_result, sector
             'bank_underlying_shock_pct': None,
             'it_underlying_shock_pct': None,
         },
+        {
+            'id': 'commodity_selloff_10',
+            'name': 'Commodity futures selloff',
+            'description': 'Supported MCX commodity futures fall 10%; other exposures fall 2%.',
+            'equity_default_shock_pct': -2.0,
+            'derivative_default_shock_pct': -2.0,
+            'sector_shocks_pct': {},
+            'commodity_shock_pct': -10.0,
+        },
+        {
+            'id': 'currency_shock_down_3',
+            'name': 'Currency futures down 3%',
+            'description': 'Supported currency futures fall 3%; other exposures fall 2%.',
+            'equity_default_shock_pct': -2.0,
+            'derivative_default_shock_pct': -2.0,
+            'sector_shocks_pct': {},
+            'currency_shock_pct': -3.0,
+        },
+        {
+            'id': 'currency_shock_up_3',
+            'name': 'Currency futures up 3%',
+            'description': 'Supported currency futures rise 3%; other exposures fall 2%.',
+            'equity_default_shock_pct': -2.0,
+            'derivative_default_shock_pct': -2.0,
+            'sector_shocks_pct': {},
+            'currency_shock_pct': 3.0,
+        },
     ]
 
     def finite_number(value):
@@ -966,14 +1005,24 @@ def build_cross_asset_stress_scenarios(equity_result, derivatives_result, sector
             underlying = str(position.get('underlying_symbol') or '').strip().upper()
             sector = sector_by_symbol.get(underlying, '')
             shock_pct = scenario['derivative_default_shock_pct']
-            if scenario['bank_underlying_shock_pct'] is not None and (
+            segment = str(position.get('segment') or '').upper()
+            underlying_type = str(position.get('underlying_type') or '').upper()
+            if scenario.get('commodity_shock_pct') is not None and (
+                segment == 'MCX_FO' or underlying_type == 'COMMODITY'
+            ):
+                shock_pct = scenario['commodity_shock_pct']
+            elif scenario.get('currency_shock_pct') is not None and (
+                segment == 'NCD_FO' or underlying_type == 'CURRENCY'
+            ):
+                shock_pct = scenario['currency_shock_pct']
+            elif scenario.get('bank_underlying_shock_pct') is not None and (
                 'BANK' in underlying or 'BANK' in sector.upper()
             ):
-                shock_pct = scenario['bank_underlying_shock_pct']
-            elif scenario['it_underlying_shock_pct'] is not None and (
+                shock_pct = scenario.get('bank_underlying_shock_pct')
+            elif scenario.get('it_underlying_shock_pct') is not None and (
                 sector.upper() == 'IT' or underlying in ('NIFTY IT', 'NIFTYIT', 'CNX IT')
             ):
-                shock_pct = scenario['it_underlying_shock_pct']
+                shock_pct = scenario.get('it_underlying_shock_pct')
             derivative_pnl += delta_notional * shock_pct / 100.0
             derivative_count += 1
 
@@ -1007,8 +1056,10 @@ def build_cross_asset_stress_scenarios(equity_result, derivatives_result, sector
                 'equity_default_shock_pct': scenario['equity_default_shock_pct'],
                 'derivative_default_underlying_shock_pct': scenario['derivative_default_shock_pct'],
                 'sector_shocks_pct': scenario['sector_shocks_pct'],
-                'bank_underlying_shock_pct': scenario['bank_underlying_shock_pct'],
-                'it_underlying_shock_pct': scenario['it_underlying_shock_pct'],
+                'bank_underlying_shock_pct': scenario.get('bank_underlying_shock_pct'),
+                'it_underlying_shock_pct': scenario.get('it_underlying_shock_pct'),
+                'commodity_shock_pct': scenario.get('commodity_shock_pct'),
+                'currency_shock_pct': scenario.get('currency_shock_pct'),
             },
         })
 
