@@ -140,6 +140,10 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
   const [selectedBrokerFillIds, setSelectedBrokerFillIds] = useState([]);
   const [brokerFillJournalTradeId, setBrokerFillJournalTradeId] = useState('');
   const [brokerFillLinkRole, setBrokerFillLinkRole] = useState('ENTRY');
+  const [brokerChargeSegment, setBrokerChargeSegment] = useState('FO');
+  const [brokerTradeCharges, setBrokerTradeCharges] = useState(null);
+  const [brokerTradeChargesLoading, setBrokerTradeChargesLoading] = useState(false);
+  const [brokerTradeChargesError, setBrokerTradeChargesError] = useState('');
   const [chargeSchedule, setChargeSchedule] = useState({ brokerage_per_order: '0', exchange_transaction_percent: '0', stt_percent: '0', gst_percent: '0', sebi_per_crore: '0', stamp_duty_percent: '0' });
   const [greeksSurface, setGreeksSurface] = useState(null);
   const [strategyPresets, setStrategyPresets] = useState([]);
@@ -701,6 +705,29 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
       if (!response.ok && response.status !== 204) throw new Error('Unable to delete journal trade.');
       await loadOptionJournal();
     } catch (err) { setError(err.message); }
+  }
+
+  async function loadBrokerTradeCharges() {
+    const token = localStorage.getItem('tradex_token');
+    if (!token || provider !== 'upstox') return;
+    setBrokerTradeChargesLoading(true);
+    setBrokerTradeChargesError('');
+    setBrokerTradeCharges(null);
+    try {
+      const query = new URLSearchParams({
+        start_date: brokerTradeStartDate,
+        end_date: brokerTradeEndDate,
+        segment: brokerChargeSegment,
+        provider: 'upstox',
+      });
+      const response = await fetch(`${API}/api/options/portfolio/broker/trade-charges/?${query}`, {
+        headers: { Authorization: `Token ${token}` },
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Official broker trade charges are unavailable.');
+      setBrokerTradeCharges(data);
+    } catch (err) { setBrokerTradeChargesError(err.message); }
+    finally { setBrokerTradeChargesLoading(false); }
   }
 
   async function loadBrokerTradeHistory(page = 1) {
@@ -2469,6 +2496,22 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
         <div className="options-toolbar"><button type="button" disabled={brokerTradeHistoryLoading || brokerTradePage <= 1} onClick={()=>loadBrokerTradeHistory(brokerTradePage-1)}>Previous page</button><button type="button" disabled={brokerTradeHistoryLoading || !brokerTradeHistory.pagination?.total_pages || brokerTradePage >= brokerTradeHistory.pagination.total_pages} onClick={()=>loadBrokerTradeHistory(brokerTradePage+1)}>Next page</button></div>
         <p className="options-footnote">{brokerTradeHistory.disclaimer} Upstox exposes up to the last three financial years of history. Importing stores a private local copy for linking; it does not infer broker charges.</p>
       </>}
+      <section className="options-risk-policy">
+        <div className="options-panel-heading"><div><h3>Official Upstox trade charges</h3><p>Broker-reported aggregate charges for one segment and financial-year date range; this is not a per-trade allocation.</p></div></div>
+        <div className="options-toolbar strategy-inputs">
+          <label>Charge segment <select value={brokerChargeSegment} onChange={event=>{setBrokerChargeSegment(event.target.value);setBrokerTradeCharges(null);}}><option value="EQ">Equity</option><option value="FO">Futures &amp; Options</option><option value="COM">Commodity</option><option value="CD">Currency derivatives</option></select></label>
+          <button type="button" disabled={brokerTradeChargesLoading || provider !== 'upstox'} onClick={loadBrokerTradeCharges}>{brokerTradeChargesLoading ? 'Fetching charges…' : 'Fetch official charges for selected dates'}</button>
+        </div>
+        {brokerTradeChargesError && <div className="options-error">{brokerTradeChargesError}</div>}
+        {brokerTradeCharges && <><div className="options-kpis">
+          <div><small>TOTAL BROKER CHARGES</small><b>{money(brokerTradeCharges.charges_breakdown.total)}</b></div>
+          <div><small>BROKERAGE</small><b>{money(brokerTradeCharges.charges_breakdown.brokerage)}</b></div>
+          <div><small>GST</small><b>{money(brokerTradeCharges.charges_breakdown.taxes.gst)}</b></div>
+          <div><small>STT</small><b>{money(brokerTradeCharges.charges_breakdown.taxes.stt)}</b></div>
+          <div><small>STAMP DUTY</small><b>{money(brokerTradeCharges.charges_breakdown.taxes.stamp_duty)}</b></div>
+          <div><small>TRANSACTION / SEBI</small><b>{money(brokerTradeCharges.charges_breakdown.charges.transaction)} / {money(brokerTradeCharges.charges_breakdown.charges.sebi_turnover)}</b></div>
+        </div><p className="options-footnote">{brokerTradeCharges.start_date} to {brokerTradeCharges.end_date} · {brokerTradeCharges.segment} · FY {brokerTradeCharges.financial_year}. {brokerTradeCharges.disclaimer}</p></>}
+      </section>
       <section className="options-risk-policy">
         <div className="options-panel-heading"><div><h3>Private imported fills · Journal reconciliation</h3><p>Import is idempotent by Upstox trade ID. Select option fills for the same NIFTY contract and link them as entry or exit to a journal trade.</p></div><button type="button" disabled={localBrokerFillsLoading} onClick={loadLocalBrokerFills}>{localBrokerFillsLoading ? 'Refreshing…' : 'Refresh imported fills'}</button></div>
         {brokerFillsError && <div className="options-error">{brokerFillsError}</div>}
