@@ -1862,6 +1862,7 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
             <div><small>LOCAL SNAPSHOTS</small><b>{brokerAggregateRisk.historical_holdings_var.snapshot_count ?? 0}</b></div>
           </div>
           <p className="options-footnote">Snapshot write: {brokerAggregateRisk.snapshot_record?.status || 'NOT REPORTED'} · 99% estimates require 100 usable intervals. Currency/commodity futures are included only when the provider quote unit matches across snapshots. {brokerAggregateRisk.historical_holdings_var.limitations?.join(' ')}</p>
+          {brokerAggregateRisk.historical_holdings_var.recent_history_exclusions?.length > 0 && <p className="options-footnote">Historical VaR exclusions: {brokerAggregateRisk.historical_holdings_var.recent_history_exclusions.map(item=>item.instrument+': '+item.reason).join(' · ')}</p>}
         </>}
         <p className="options-footnote">{brokerAggregateRisk.combined.limitations?.join(' ')}</p>
       </section>}
