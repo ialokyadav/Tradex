@@ -3,6 +3,7 @@
 Artifacts and the registry live under the ignored private artifacts directory. The
 registry never downloads models and only activates files that already exist locally.
 """
+import hashlib
 import json
 import os
 import re
@@ -123,6 +124,22 @@ def _resolve_artifact(relative_path):
     return path
 
 
+def _artifact_sha256(path):
+    digest = hashlib.sha256()
+    with Path(path).open('rb') as artifact:
+        for chunk in iter(lambda: artifact.read(1024 * 1024), b''):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _verify_artifact(entry, path):
+    if not path.is_file():
+        raise RuntimeError('Active model artifact is missing; no fallback model was substituted.')
+    expected = entry.get('sha256')
+    if expected and _artifact_sha256(path) != expected:
+        raise RuntimeError('Active model artifact checksum mismatch; the model was not loaded.')
+
+
 def register_model(model_type, version, provider, artifact_path, metadata, interval=None, activate_if_none=True):
     """Register a fully written artifact; the first version becomes active by default."""
     _validate_model_identity(model_type, version)
@@ -146,6 +163,7 @@ def register_model(model_type, version, provider, artifact_path, metadata, inter
             'provider': provider,
             'interval': interval,
             'artifact_path': relative_path,
+            'sha256': _artifact_sha256(resolved_path),
             'trained_at': metadata.get('trained_at') or _utc_now(),
             'metrics': metadata.get('metrics') or {},
             'data_coverage': metadata.get('data') or metadata.get('training_data') or {},
@@ -191,8 +209,7 @@ def get_active_model(model_type, provider, interval=None):
         if not entry:
             raise RuntimeError('Active model registry entry is missing; no model was loaded.')
         artifact_path = _resolve_artifact(entry.get('artifact_path', ''))
-        if not artifact_path.is_file():
-            raise RuntimeError('Active model artifact is missing; no fallback model was substituted.')
+        _verify_artifact(entry, artifact_path)
         return {**entry, 'artifact_path': str(artifact_path)}
 
 
@@ -209,6 +226,8 @@ def activate_model(model_type, version):
         artifact_path = _resolve_artifact(entry.get('artifact_path', ''))
         if not artifact_path.is_file():
             raise ValueError('Model artifact is missing; activation was not changed.')
+        if entry.get('sha256') and _artifact_sha256(artifact_path) != entry['sha256']:
+            raise ValueError('Model artifact checksum mismatch; activation was not changed.')
         key = _active_key(model_type, entry.get('provider'), entry.get('interval'))
         previous_version = registry['active_versions'].get(key)
         if previous_version == version:
@@ -251,8 +270,7 @@ def active_models():
             entry = next((item for item in registry['models'] if item.get('version') == version), None)
             if entry:
                 artifact_path = _resolve_artifact(entry.get('artifact_path', ''))
-                if artifact_path.is_file():
-                    active.append({**entry, 'artifact_path': str(artifact_path), 'registry_key': key})
+                active.append({**entry, 'artifact_path': str(artifact_path), 'registry_key': key})
         return active
 
 
