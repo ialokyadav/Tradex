@@ -46,8 +46,8 @@ Legend:
 - [x] Custom EMA periods and Bollinger period/deviation parameters; settings persist in browser storage.
 - [~] Full per-symbol chart-template presets and linked timeframe controls across chart panels remain pending.
 - [~] Cursor-based historical candle pagination for Upstox and Yahoo is implemented with bounded per-interval lookback windows and a chart Load older candles control. Provider retention limits still apply. Corporate-action data and adjustment support remain pending; TradeX applies no additional split/dividend adjustment, so raw provider OHLC can retain event-related discontinuities.
-- [x] Add optional Upstox V3 Protobuf streaming worker, Redis Channels fanout, reconnect/backoff, heartbeats, authenticated ASGI browser subscriptions and a server-side instrument allowlist.
-- [x] Overview stream panel shows only received ticks, last-tick freshness, worker heartbeat and explicit not-running/unsupported-provider states.
+- [x] Add optional Upstox V3 Protobuf streaming worker, Redis Channels fanout, exponential jittered reconnect backoff that resets only after a stable connection, heartbeat/tick/error counters, auth-failure stop behavior, authenticated ASGI browser subscriptions and a server-side instrument allowlist.
+- [x] Overview stream panel shows only received ticks, last-tick freshness, worker heartbeat age, stale/degraded/auth-error states, reconnect delay and decode/publish error counters; browser reconnects use bounded backoff and stop retrying rejected credentials.
 - [~] Live Upstox credential/entitlement/Redis smoke test, option-contract subscriptions, connection orchestration across multiple workers, and load/backpressure testing remain pending; Yahoo remains REST-only.
 
 ## 4. Smart Money Concepts (SMC)
@@ -172,7 +172,7 @@ Legend:
 
 ## 10. Testing and release readiness
 - [x] Latest integration PR CI passed backend Django tests, frontend Vite build, dependency audits, Bandit and Gitleaks; live broker smoke tests and browser E2E remain pending.
-- [x] Streaming tests cover WebSocket auth, allowlists, subscribe/unsubscribe, tick fanout, headers and decoding real Upstox V3 Protobuf packet structures.
+- [x] Streaming tests cover WebSocket auth, allowlists, subscribe/unsubscribe, tick fanout, headers, V3 Protobuf decoding, reconnect backoff bounds and stale-heartbeat classification.
 - [x] Add portfolio-correlation tests for return calculation, pairwise timestamp alignment, minimum observation count, unavailable symbols and authentication.
 - [x] Add weighted portfolio tests for HHI, effective positions, volatility, variance contribution and missing-date abstention.
 - [x] Add API and evaluator tests for paper-signal capture, user scoping, abstention behavior, new-candle gating and outcome labels.
@@ -181,7 +181,7 @@ Legend:
 - [x] Latest-head backend/frontend CI and security workflows pass, including the private journal screenshot evidence changes.
 - [ ] Add frontend component/integration tests and browser-based end-to-end workflows.
 - [ ] Add opt-in live Upstox smoke tests that never store credentials in CI.
-- [ ] Add load, timeout, retry, concurrency, reconnect and stale-data tests.
+- [~] Unit tests cover bounded reconnect backoff and stale-heartbeat classification. Full live Upstox/Redis smoke, network fault injection, concurrent worker orchestration, load/backpressure and browser E2E remain pending.
 - [ ] Complete manual QA for Upstox and Yahoo modes, including market-hours and closed-market behavior.
 - [ ] Complete local security review, personal Upstox entitlement verification and performance testing on the target MacBook.
 

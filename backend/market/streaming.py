@@ -6,6 +6,7 @@ normalized ticks to Django Channels groups; it never synthesizes market values.
 import json
 import logging
 import os
+import random
 import re
 import time
 import uuid
@@ -197,6 +198,26 @@ def _broadcast_tick(channel_layer, payload):
     )
 
 
+def reconnect_delay(attempt, maximum=30):
+    """Exponential reconnect backoff with bounded jitter."""
+    try:
+        attempt = max(1, int(attempt))
+        maximum = max(1.0, float(maximum))
+    except (TypeError, ValueError, OverflowError):
+        attempt, maximum = 1, 30.0
+    ceiling = min(maximum, float(2 ** min(attempt - 1, 10)))
+    return round(random.uniform(max(0.25, ceiling * 0.8), min(maximum, ceiling * 1.2)), 2)
+
+
+def connection_was_stable(opened_at, closed_at, stable_seconds=60):
+    if opened_at is None or closed_at is None:
+        return False
+    try:
+        return max(0.0, float(closed_at) - float(opened_at)) >= max(1.0, float(stable_seconds))
+    except (TypeError, ValueError, OverflowError):
+        return False
+
+
 def run_upstox_market_stream(instrument_keys=None, mode='full'):
     """Run a reconnecting upstream V3 socket and fan out ticks through Redis Channels."""
     import websocket
@@ -219,11 +240,11 @@ def run_upstox_market_stream(instrument_keys=None, mode='full'):
         raise ImproperlyConfigured('Set TRADEX_STREAM_INSTRUMENT_KEYS in .env or pass --instruments.')
     if set(keys) - set(allowed):
         raise ImproperlyConfigured('Requested stream instruments must also be listed in TRADEX_STREAM_INSTRUMENT_KEYS.')
+    if mode not in ('ltpc', 'full'):
+        raise ValueError('mode must be ltpc or full.')
     limit = 1500 if mode == 'full' else 5000
     if len(keys) > limit:
         raise ImproperlyConfigured(f'Upstox V3 {mode} mode supports at most {limit} instruments in this worker configuration.')
-    if mode not in ('ltpc', 'full'):
-        raise ValueError('mode must be ltpc or full.')
 
     channel_layer = get_channel_layer()
     if channel_layer is None:
@@ -231,83 +252,172 @@ def run_upstox_market_stream(instrument_keys=None, mode='full'):
 
     reconnect_attempt = 0
     tick_count = 0
+    message_count = 0
+    decode_error_count = 0
+    publish_error_count = 0
+    empty_packet_count = 0
+    connection_count = 0
     last_status_write = 0.0
+    last_tick_at = None
+    last_message_at = None
+    current_error = None
+    fatal_error = None
+    try:
+        stable_seconds = max(10.0, float(os.getenv('TRADEX_STREAM_STABLE_CONNECTION_SECONDS', '60')))
+    except (TypeError, ValueError):
+        stable_seconds = 60.0
+    try:
+        maximum_backoff = max(1.0, float(os.getenv('TRADEX_STREAM_MAX_RECONNECT_SECONDS', '30')))
+    except (TypeError, ValueError):
+        maximum_backoff = 30.0
+    worker_started_at = datetime.now(timezone.utc).isoformat()
+    worker_instance_id = uuid.uuid4().hex
+
     _set_stream_status(
         status='CONNECTING',
         provider='upstox',
         mode=mode,
         instruments=keys,
+        worker_instance_id=worker_instance_id,
+        worker_started_at=worker_started_at,
         connected_at=None,
         last_tick_at=None,
+        last_message_at=None,
+        last_heartbeat_at=None,
         tick_count=0,
+        message_count=0,
+        decode_error_count=0,
+        publish_error_count=0,
+        empty_packet_count=0,
+        connection_count=0,
+        reconnect_count=0,
         reconnect_attempt=0,
+        next_retry_seconds=None,
+        last_connection_duration_seconds=None,
+        closed_at=None,
+        close_code=None,
+        stopped_at=None,
         last_error=None,
     )
 
     while True:
         opened_at = None
+        current_error = None
+        fatal_error = None
 
         def on_open(ws):
-            nonlocal opened_at, reconnect_attempt
+            nonlocal opened_at, connection_count, last_tick_at, last_message_at, last_status_write, current_error
             opened_at = time.monotonic()
-            reconnect_attempt = 0
+            connection_count += 1
+            last_tick_at = None
+            last_message_at = None
+            last_status_write = 0.0
+            current_error = None
             request = subscription_message(keys, mode)
             ws.send(request, opcode=websocket.ABNF.OPCODE_BINARY)
             _set_stream_status(
                 status='CONNECTED',
                 connected_at=datetime.now(timezone.utc).isoformat(),
-                reconnect_attempt=0,
+                connection_count=connection_count,
+                reconnect_count=max(0, connection_count - 1),
+                reconnect_attempt=reconnect_attempt,
+                next_retry_seconds=None,
+                last_tick_at=None,
+                last_message_at=None,
+                last_heartbeat_at=None,
+                last_connection_duration_seconds=None,
+                closed_at=None,
+                close_code=None,
                 last_error=None,
             )
 
         def on_message(ws, message):
-            nonlocal tick_count, last_status_write
+            nonlocal tick_count, message_count, decode_error_count, publish_error_count
+            nonlocal empty_packet_count, last_status_write, last_tick_at, last_message_at, current_error
+            message_count += 1
+            last_message_at = datetime.now(timezone.utc).isoformat()
             if not isinstance(message, (bytes, bytearray)):
-                _set_stream_status(last_error='Upstox returned a non-binary V3 feed packet.')
-                return
-            try:
-                ticks = decode_upstox_feed(message)
-                for tick in ticks:
-                    _broadcast_tick(channel_layer, tick)
-                    tick_count += 1
-                now = time.monotonic()
-                if now - last_status_write >= 3:
-                    _set_stream_status(
-                        status='CONNECTED',
-                        last_tick_at=datetime.now(timezone.utc).isoformat(),
-                        tick_count=tick_count,
-                        reconnect_attempt=reconnect_attempt,
-                        last_error=None,
-                    )
-                    last_status_write = now
-            except Exception as exc:
-                logger.exception('Failed to decode or publish Upstox V3 feed packet.')
-                _set_stream_status(last_error=f'Feed decode/publish error: {type(exc).__name__}')
+                decode_error_count += 1
+                current_error = 'Upstox returned a non-binary V3 feed packet.'
+            else:
+                try:
+                    ticks = decode_upstox_feed(message)
+                    if not ticks:
+                        empty_packet_count += 1
+                    message_error = None
+                    for tick in ticks:
+                        try:
+                            _broadcast_tick(channel_layer, tick)
+                            tick_count += 1
+                            last_tick_at = datetime.now(timezone.utc).isoformat()
+                        except Exception as exc:
+                            publish_error_count += 1
+                            message_error = f'Channel publish failed: {type(exc).__name__}'
+                            logger.exception('Failed to publish Upstox V3 market tick.')
+                    if message_error:
+                        current_error = message_error
+                    elif ticks:
+                        current_error = None
+                except Exception as exc:
+                    decode_error_count += 1
+                    current_error = f'Feed decode failed: {type(exc).__name__}'
+                    logger.exception('Failed to decode Upstox V3 feed packet.')
+
+            now = time.monotonic()
+            if now - last_status_write >= 3 or last_status_write == 0:
+                _set_stream_status(
+                    status='DEGRADED' if current_error else 'CONNECTED',
+                    last_message_at=last_message_at,
+                    last_tick_at=last_tick_at,
+                    tick_count=tick_count,
+                    message_count=message_count,
+                    decode_error_count=decode_error_count,
+                    publish_error_count=publish_error_count,
+                    empty_packet_count=empty_packet_count,
+                    reconnect_attempt=reconnect_attempt,
+                    last_error=current_error,
+                )
+                last_status_write = now
 
         def on_ping(ws, message):
             _set_stream_status(
-                status='CONNECTED',
+                status='DEGRADED' if current_error else 'CONNECTED',
                 last_heartbeat_at=datetime.now(timezone.utc).isoformat(),
                 reconnect_attempt=reconnect_attempt,
+                last_error=current_error,
             )
 
         def on_pong(ws, message):
             _set_stream_status(
-                status='CONNECTED',
+                status='DEGRADED' if current_error else 'CONNECTED',
                 last_heartbeat_at=datetime.now(timezone.utc).isoformat(),
                 reconnect_attempt=reconnect_attempt,
+                last_error=current_error,
             )
 
         def on_error(ws, error):
-            logger.warning('Upstox market stream error: %s', error)
-            _set_stream_status(status='RECONNECTING', last_error=str(error)[:240])
+            nonlocal current_error, fatal_error
+            message = str(error).replace(token, '[REDACTED]') if token else str(error)
+            current_error = message[:240]
+            if any(marker in message.lower() for marker in ('401', '403', 'unauthorized', 'forbidden')):
+                fatal_error = 'Upstox rejected the WebSocket credentials or permissions. Update UPSTOX_ACCESS_TOKEN and restart the worker.'
+                _set_stream_status(status='AUTH_ERROR', last_error=fatal_error)
+                logger.error('Upstox WebSocket authentication/permission failure.')
+                return
+            logger.warning('Upstox market stream error: %s', message)
+            _set_stream_status(status='RECONNECTING', last_error=current_error)
 
         def on_close(ws, close_status_code, close_msg):
+            nonlocal current_error
+            duration = max(0.0, time.monotonic() - opened_at) if opened_at is not None else None
+            if close_msg and not fatal_error:
+                current_error = str(close_msg).replace(token, '[REDACTED]')[:240] if token else str(close_msg)[:240]
             _set_stream_status(
-                status='RECONNECTING',
+                status='AUTH_ERROR' if fatal_error else 'RECONNECTING',
                 closed_at=datetime.now(timezone.utc).isoformat(),
                 close_code=close_status_code,
-                last_error=str(close_msg)[:240] if close_msg else None,
+                last_connection_duration_seconds=round(duration, 2) if duration is not None else None,
+                last_error=fatal_error or current_error,
             )
 
         app = websocket.WebSocketApp(
@@ -327,10 +437,30 @@ def run_upstox_market_stream(instrument_keys=None, mode='full'):
             _set_stream_status(status='STOPPED', stopped_at=datetime.now(timezone.utc).isoformat())
             raise
         except Exception as exc:
-            logger.exception('Upstox market stream loop failed.')
-            _set_stream_status(status='RECONNECTING', last_error=f'{type(exc).__name__}: {exc}'[:240])
+            current_error = f'{type(exc).__name__}: {exc}'.replace(token, '[REDACTED]')[:240]
+            logger.error('Upstox market stream loop failed: %s', current_error)
+            _set_stream_status(status='RECONNECTING', last_error=current_error)
 
+        if fatal_error:
+            _set_stream_status(status='AUTH_ERROR', stopped_at=datetime.now(timezone.utc).isoformat(), last_error=fatal_error)
+            raise ImproperlyConfigured(fatal_error)
+
+        closed_at = time.monotonic()
+        duration = max(0.0, closed_at - opened_at) if opened_at is not None else None
+        if connection_was_stable(opened_at, closed_at, stable_seconds):
+            reconnect_attempt = 0
         reconnect_attempt += 1
-        delay = min(30, 2 ** min(reconnect_attempt - 1, 5))
-        _set_stream_status(status='RECONNECTING', reconnect_attempt=reconnect_attempt, next_retry_seconds=delay)
-        time.sleep(delay)
+        delay = reconnect_delay(reconnect_attempt, maximum_backoff)
+        _set_stream_status(
+            status='RECONNECTING',
+            reconnect_attempt=reconnect_attempt,
+            reconnect_count=max(0, connection_count - 1),
+            next_retry_seconds=delay,
+            last_connection_duration_seconds=round(duration, 2) if duration is not None else None,
+            last_error=current_error,
+        )
+        try:
+            time.sleep(delay)
+        except KeyboardInterrupt:
+            _set_stream_status(status='STOPPED', stopped_at=datetime.now(timezone.utc).isoformat())
+            raise
