@@ -1222,6 +1222,7 @@ class OptionMarginEstimateView(APIView):
                 {'detail': 'Official broker margin estimates are available only through Upstox; Yahoo Finance has no margin API.'},
                 status=status.HTTP_400_BAD_REQUEST,
             )
+        today = timezone.localdate()
         expiry_raw = str(request.data.get('expiry') or '').strip()
         expiry_filter = None
         if expiry_raw:
@@ -1229,7 +1230,7 @@ class OptionMarginEstimateView(APIView):
                 expiry_filter = date.fromisoformat(expiry_raw)
             except ValueError:
                 return Response({'detail': 'Optional expiry filter must use YYYY-MM-DD.'}, status=status.HTTP_400_BAD_REQUEST)
-            if expiry_filter < date.today():
+            if expiry_filter < today:
                 return Response({'detail': 'Expiry filter must not be in the past.'}, status=status.HTTP_400_BAD_REQUEST)
 
         raw_instruments = request.data.get('instruments')
@@ -1291,7 +1292,7 @@ class OptionMarginEstimateView(APIView):
             except (TypeError, ValueError, InvalidOperation, OverflowError):
                 return Response({'detail': f'Instrument {instrument_key} has invalid expiry or lot/freeze metadata in the Upstox master.'},
                                 status=status.HTTP_400_BAD_REQUEST)
-            if contract_expiry < date.today():
+            if contract_expiry < today:
                 return Response({'detail': f'Instrument {instrument_key} has expired.'}, status=status.HTTP_400_BAD_REQUEST)
             if expiry_filter and contract_expiry != expiry_filter:
                 return Response({'detail': f'Instrument {instrument_key} does not match the requested expiry filter.'},
@@ -1963,7 +1964,7 @@ class OptionContractMasterView(APIView):
                 if str(provider_name).lower() != 'upstox':
                     return Response({'detail': 'The supported multi-asset margin contract master is available only through Upstox.'}, status=status.HTTP_400_BAD_REQUEST)
                 contracts = get_provider('upstox').option_contract_master()
-                today = date.today()
+                today = timezone.localdate()
                 supported = []
                 for item in contracts:
                     segment = str(item.get('segment') or '').upper()
