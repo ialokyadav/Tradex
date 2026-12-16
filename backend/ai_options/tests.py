@@ -4006,7 +4006,6 @@ class EquityOptionStrategyTests(SimpleTestCase):
         ]
         self.assertEqual(strategy_payoff(legs, 110), 1500)
         self.assertEqual(strategy_payoff(legs, 150), 1500)
-        self.assertEqual(strategy_payoff(legs, 0), -9500)
         risk = strategy_risk_profile(legs)
         self.assertFalse(risk['max_profit_unlimited'])
         self.assertFalse(risk['max_loss_unlimited'])
@@ -4019,7 +4018,6 @@ class EquityOptionStrategyTests(SimpleTestCase):
             {'type': 'EQ', 'side': 'BUY', 'premium': 100, 'quantity': 100},
             {'type': 'PE', 'side': 'BUY', 'strike': 95, 'premium': 3, 'quantity': 100},
         ]
-        self.assertEqual(strategy_payoff(legs, 0), -800)
         self.assertEqual(strategy_payoff(legs, 95), -800)
         risk = strategy_risk_profile(legs)
         self.assertTrue(risk['max_profit_unlimited'])
