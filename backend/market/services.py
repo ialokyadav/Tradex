@@ -541,17 +541,10 @@ class UpstoxMarketDataProvider:
         cache.set('tradex_upstox_overview', payload, timeout=30)
         return payload
 
-    def option_contracts_for_keys(self, instrument_keys):
-        """Return supported NSE/BSE, currency and commodity F&O contract metadata for requested keys.
-
-        The official complete instrument master is cached locally for 12 hours.
-        No broker order or account mutation is performed.
-        """
+    def option_contract_master(self):
+        """Return the cached supported Upstox F&O contract master without account mutation."""
         from django.core.cache import cache
 
-        requested = {str(key).strip() for key in (instrument_keys or []) if str(key).strip()}
-        if not requested:
-            return {}
         cached = cache.get('tradex_upstox_supported_fo_master_v2')
         if cached is None:
             try:
@@ -605,9 +598,16 @@ class UpstoxMarketDataProvider:
                     'qty_multiplier': row.get('qty_multiplier'),
                 })
             cache.set('tradex_upstox_supported_fo_master_v2', cached, timeout=60 * 60 * 12)
+        return cached
+
+    def option_contracts_for_keys(self, instrument_keys):
+        """Return contract metadata for requested keys from the cached full F&O master."""
+        requested = {str(key).strip() for key in (instrument_keys or []) if str(key).strip()}
+        if not requested:
+            return {}
         return {
             str(row['instrument_key']): row
-            for row in cached
+            for row in self.option_contract_master()
             if str(row.get('instrument_key') or '') in requested
         }
 
