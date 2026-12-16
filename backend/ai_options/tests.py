@@ -2418,6 +2418,94 @@ class BrokerPortfolioMarginEstimateAPITests(TestCase):
         self.assertEqual(response.status_code, 403)
 
 
+class BrokerPortfolioFundsAPITests(TestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(
+            username='broker-funds-user', password='test-password-123', is_staff=True,
+        )
+        self.client = APIClient()
+        self.client.force_authenticate(user=self.user)
+
+    @patch('ai_options.views.get_provider')
+    def test_returns_normalized_upstox_v3_cash_pledge_and_unavailable_funds(self, get_provider_mock):
+        get_provider_mock.return_value.funds_and_margin_v3.return_value = {
+            'available_to_trade': {
+                'total': 5379.03,
+                'cash_available_to_trade': {
+                    'total': 5117.34,
+                    'cash': {
+                        'opening_balance': 5137.34, 'added_today': 110,
+                        'withdrawn_today': -130, 'amount_from_stock_sale': 0,
+                        'unpaid_charges': 0,
+                    },
+                    'margin_used': {
+                        'total': 100, 'mtf': 5,
+                        'loss': {'total': 20, 'realised': 8, 'unrealised': 12},
+                        'span_exposure': 50, 'cash_margin_var_elm': 25,
+                        'premium_present': 10,
+                        'delivery_margin': {'total': 10, 'equity': 8, 'fo_settlement': 2},
+                    },
+                },
+                'pledge_available_to_trade': {
+                    'total': 261.69,
+                    'margin_from_pledge': {'total': 263.49, 'equity': 263.49, 'mutual_funds': 0},
+                    'margin_used': {
+                        'total': 1.8, 'mtf': 0, 'span_exposure': 0,
+                        'cash_margin_var_elm': 1.8, 'premium_present': 0,
+                        'delivery_margin': {'total': 0, 'equity': 0, 'fo_settlement': 0},
+                    },
+                },
+            },
+            'unavailable_to_trade': {
+                'cash_unavailable_to_trade': {
+                    'unsettled_profit': {'todays_profit': 3, 'previous_days': 4},
+                },
+                'pledge_unavailable_to_trade': {'equity': 12, 'mutual_funds': 6},
+            },
+        }
+
+        response = self.client.get('/api/options/portfolio/broker/funds/')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['source'], 'upstox')
+        self.assertEqual(response.data['status'], 'AVAILABLE')
+        funds = response.data['funds']
+        self.assertEqual(funds['available_to_trade']['total'], 5379.03)
+        self.assertEqual(funds['available_to_trade']['cash_available_to_trade']['margin_used']['loss']['unrealised'], 12)
+        self.assertEqual(funds['available_to_trade']['pledge_available_to_trade']['margin_from_pledge']['equity'], 263.49)
+        self.assertEqual(funds['unavailable_to_trade']['cash_unavailable_to_trade']['unsettled_profit']['previous_days'], 4)
+        get_provider_mock.return_value.funds_and_margin_v3.assert_called_once()
+
+    @patch('ai_options.views.get_provider')
+    def test_invalid_fund_numeric_value_is_not_replaced_with_zero(self, get_provider_mock):
+        get_provider_mock.return_value.funds_and_margin_v3.return_value = {
+            'available_to_trade': {
+                'total': 'not-a-number',
+                'cash_available_to_trade': {},
+                'pledge_available_to_trade': {},
+            },
+            'unavailable_to_trade': {},
+        }
+        response = self.client.get('/api/options/portfolio/broker/funds/')
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.data['status'], 'UNAVAILABLE')
+
+    @patch('ai_options.views.get_provider')
+    def test_yahoo_is_not_used_as_a_broker_funds_fallback(self, get_provider_mock):
+        response = self.client.get('/api/options/portfolio/broker/funds/?provider=yahoo')
+        self.assertEqual(response.status_code, 400)
+        get_provider_mock.assert_not_called()
+
+    def test_requires_authentication_and_broker_account_allowlist(self):
+        self.client.force_authenticate(user=None)
+        response = self.client.get('/api/options/portfolio/broker/funds/')
+        self.assertEqual(response.status_code, 401)
+        user = get_user_model().objects.create_user(username='untrusted-funds-user', password='test-password-123')
+        self.client.force_authenticate(user=user)
+        response = self.client.get('/api/options/portfolio/broker/funds/')
+        self.assertEqual(response.status_code, 403)
+
+
 class BrokerPortfolioSnapshotAPITests(TestCase):
     def setUp(self):
         self.user = get_user_model().objects.create_user(username='broker-portfolio-user', password='test-password-123', is_staff=True)
