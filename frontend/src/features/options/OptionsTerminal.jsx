@@ -114,6 +114,20 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
   const [brokerFundsFreshnessNow, setBrokerFundsFreshnessNow] = useState(Date.now());
   const [brokerFundsRefreshError, setBrokerFundsRefreshError] = useState('');
   const brokerFundsInFlightRef = useRef(false);
+  const [brokerTradeHistory, setBrokerTradeHistory] = useState(null);
+  const [brokerTradeHistoryLoading, setBrokerTradeHistoryLoading] = useState(false);
+  const [brokerTradeHistoryError, setBrokerTradeHistoryError] = useState('');
+  const [brokerTradeStartDate, setBrokerTradeStartDate] = useState(() => {
+    const now = new Date();
+    return `${now.getFullYear() - (now.getMonth() < 3 ? 1 : 0)}-04-01`;
+  });
+  const [brokerTradeEndDate, setBrokerTradeEndDate] = useState(() => {
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  });
+  const [brokerTradeSegment, setBrokerTradeSegment] = useState('FO');
+  const [brokerTradePage, setBrokerTradePage] = useState(1);
+  const [brokerTradePageSize, setBrokerTradePageSize] = useState(100);
   const [chargeSchedule, setChargeSchedule] = useState({ brokerage_per_order: '0', exchange_transaction_percent: '0', stt_percent: '0', gst_percent: '0', sebi_per_crore: '0', stamp_duty_percent: '0' });
   const [greeksSurface, setGreeksSurface] = useState(null);
   const [strategyPresets, setStrategyPresets] = useState([]);
@@ -366,6 +380,38 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
     } catch (err) { setError(err.message); }
     finally { setMarginEstimateLoading(false); }
   }
+
+  const loadBrokerTradeHistory = useCallback(async (page = 1) => {
+    const token = localStorage.getItem('tradex_token');
+    if (!token) { setBrokerTradeHistoryError('Sign in to view your Upstox executed trades.'); return; }
+    if (provider !== 'upstox') { setBrokerTradeHistoryError('Broker executed trades are available only from Upstox.'); return; }
+    if (!brokerTradeStartDate || !brokerTradeEndDate || brokerTradeStartDate > brokerTradeEndDate) {
+      setBrokerTradeHistoryError('Choose a valid start and end date.');
+      return;
+    }
+    setBrokerTradeHistoryLoading(true);
+    setBrokerTradeHistoryError('');
+    try {
+      const query = new URLSearchParams({
+        start_date: brokerTradeStartDate,
+        end_date: brokerTradeEndDate,
+        page_number: String(page),
+        page_size: String(brokerTradePageSize),
+      });
+      if (brokerTradeSegment) query.set('segment', brokerTradeSegment);
+      const response = await fetch(`${API}/api/options/portfolio/broker/trades/?${query.toString()}`, {
+        headers: { Authorization: `Token ${token}` },
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Upstox executed-trade history unavailable.');
+      setBrokerTradeHistory(data);
+      setBrokerTradePage(data.pagination?.page_number || page);
+    } catch (err) {
+      setBrokerTradeHistoryError(err.message || 'Upstox executed-trade history unavailable.');
+    } finally {
+      setBrokerTradeHistoryLoading(false);
+    }
+  }, [provider, brokerTradeStartDate, brokerTradeEndDate, brokerTradeSegment, brokerTradePageSize]);
 
   const loadBrokerFundsSnapshot = useCallback(async ({ silent = false } = {}) => {
     if (brokerFundsInFlightRef.current) return;
