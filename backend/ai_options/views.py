@@ -1486,7 +1486,11 @@ class BrokerPortfolioHoldingsRiskView(APIView):
             }, status=status.HTTP_400_BAD_REQUEST)
         try:
             snapshot = get_provider('upstox').portfolio_snapshot()
-            result = build_broker_equity_exposure(snapshot)
+            sector_overrides = {
+                item['symbol']: item['sector']
+                for item in PortfolioSectorMapping.objects.filter(user=request.user).values('symbol', 'sector')
+            }
+            result = build_broker_equity_exposure(snapshot, sector_overrides=sector_overrides)
             return Response(result)
         except MarketDataError as exc:
             return Response({
@@ -1526,6 +1530,8 @@ class BrokerPortfolioSectorMappingListCreateView(APIView):
             )
         except ValueError as exc:
             return Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        except IntegrityError:
+            return Response({'detail': 'A mapping already exists for this symbol.'}, status=status.HTTP_409_CONFLICT)
         return Response(
             {'id': item.id, 'symbol': item.symbol, 'sector': item.sector},
             status=status.HTTP_201_CREATED if created else status.HTTP_200_OK,
