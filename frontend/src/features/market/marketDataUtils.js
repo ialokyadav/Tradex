@@ -62,3 +62,20 @@ export function applyLiveTickToSnapshot(item, tick, now = Date.now(), maxAgeMs =
     price_source: 'UPSTOX_V3_LIVE',
   };
 }
+
+
+export function summarizeMarketTicks(ticks, now = Date.now(), maxAgeMs = 30000) {
+  const rows = Object.values(ticks || {});
+  const freshTickCount = rows.filter(tick => isFreshMarketTick(tick, now, maxAgeMs)).length;
+  const latestTimestamp = rows.reduce((latest, tick) => {
+    const timestamp = tick?.received_at ? new Date(tick.received_at).getTime() : NaN;
+    return Number.isFinite(timestamp) && timestamp <= now + 5000 && (latest == null || timestamp > latest) ? timestamp : latest;
+  }, null);
+  const tickAgeSeconds = latestTimestamp == null ? null : Math.max(0, Math.floor((now - latestTimestamp) / 1000));
+  return {
+    freshTickCount,
+    latestBrowserTickAt: latestTimestamp == null ? null : new Date(latestTimestamp),
+    tickAgeSeconds,
+    freshness: freshTickCount > 0 ? 'RECENT TICK' : tickAgeSeconds == null ? 'NO TICK YET' : 'STALE',
+  };
+}
