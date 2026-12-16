@@ -9,6 +9,7 @@ import PriceChart from './components/PriceChart';
 import StockTable from './components/StockTable';
 import SmartMoneyScanner from './features/smc/SmartMoneyScanner';
 import OptionsTerminal from './features/options/OptionsTerminal';
+import AIModelRegistry from './features/options/AIModelRegistry';
 import MarketBreadth from './features/market/MarketBreadth';
 
 
@@ -176,6 +177,7 @@ const navItems = [
   { id: 'orderblocks', label: 'Order blocks', icon: Crosshair, group: 'WORKSPACE' },
   { id: 'smc', label: 'Smart Money Engine', icon: BrainCircuit, group: 'WORKSPACE' },
   { id: 'options', label: 'Options Terminal', icon: TrendingUp, group: 'WORKSPACE' },
+  { id: 'aimodels', label: 'AI Model Registry', icon: BrainCircuit, group: 'WORKSPACE' },
   { id: 'liquidity', label: 'Liquidity board', icon: Activity, group: 'WORKSPACE' },
   { id: 'xray', label: 'Market X-Ray', icon: BarChart3, group: 'WORKSPACE' },
   { id: 'institutional', label: 'Institutional flow', icon: Users, group: 'WORKSPACE' },
@@ -886,6 +888,7 @@ function App() {
         {page === 'orderblocks' && selected && <><div className="section-row"><div className="section-caption"><span className="section-number">01</span><div><h2>Order-block scanner</h2><p>Candidate zones inferred from the selected candle feed</p></div></div><div className="filter-pills"><button className={filter === 'all' ? 'active' : ''} onClick={() => setFilter('all')}>All</button><button className={filter === 'bullish' ? 'active' : ''} onClick={() => setFilter('bullish')}>Bullish</button><button className={filter === 'bearish' ? 'active' : ''} onClick={() => setFilter('bearish')}>Bearish</button></div></div><div className="analysis-grid full-analysis"><section className="panel chart-panel"><div className="panel-heading"><div><h3>Market structure chart</h3><p>{selected.symbol} · Price zones overlay</p></div><select className="select-dark" value={selected.symbol} onChange={e => setSelected(stocks.find(s => s.symbol === e.target.value) || selected)}>{stocks.map(s => <option value={s.symbol} key={s.symbol}>{s.symbol}</option>)}</select></div><PriceChart stock={selected} provider={provider}/></section><ZoneCard stock={selected}/></div><SmartMoneyPanel stock={selected} provider={provider}/><div className="zone-list">{stocks.filter(s => filter === 'all' || s.side === filter).sort((a,b) => b.strength-a.strength).map(s => <button key={s.symbol} onClick={() => setSelected(s)} className={`zone-row ${selected.symbol === s.symbol ? 'chosen' : ''}`}><span className={`zone-dot ${s.side}`}/><b>{s.symbol}</b><span>{s.signal}</span><span className={s.change >= 0 ? 'up' : 'down'}>{signed(s.change)}</span><strong>{s.strength}/100</strong></button>)}</div></>}
 
         {page === 'options' && <OptionsTerminal provider={provider}/>}
+        {page === 'aimodels' && <AIModelRegistry apiBase={API} provider={provider} user={user} onLogin={() => setShowLogin(true)}/>}
 
         {page === 'marketbreadth' && <MarketBreadth provider={provider}/>}
 
