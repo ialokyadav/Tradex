@@ -1155,6 +1155,7 @@ def _option_journal_signal_attribution(trades):
     underlying_outcomes = {}
     premium_statuses = {}
     associated_net_pnl = {}
+    broker_fill_gross_pnl = {}
     for trade in linked:
         signal = trade.paper_signal
         outcome = signal.outcome
@@ -1165,6 +1166,9 @@ def _option_journal_signal_attribution(trades):
             direction = 1 if trade.side == 'BUY' else -1
             net = (trade.exit_premium - trade.entry_premium) * trade.quantity * direction - trade.charges
             associated_net_pnl[outcome] = associated_net_pnl.get(outcome, Decimal('0')) + net
+        fill_pnl = _broker_fill_reconciliation(trade).get('gross_realized_pnl')
+        if fill_pnl is not None:
+            broker_fill_gross_pnl[outcome] = broker_fill_gross_pnl.get(outcome, 0.0) + float(fill_pnl)
     return {
         'linked_trade_count': len(linked),
         'underlying_signal_outcomes': underlying_outcomes,
@@ -1172,9 +1176,13 @@ def _option_journal_signal_attribution(trades):
         'closed_trade_net_pnl_by_signal_outcome': {
             key: round(float(value), 2) for key, value in associated_net_pnl.items()
         },
+        'broker_fill_gross_realized_pnl_by_signal_outcome': {
+            key: round(value, 2) for key, value in broker_fill_gross_pnl.items()
+        },
         'method': (
             'Associational grouping only. Paper-signal underlying outcomes and option premium marks are not proof '
-            'that a journal trade was filled because of the signal; closed P&L uses manual journal fills and charges.'
+            'that a journal trade was filled because of the signal; manual journal P&L uses user-entered prices/charges, '
+            'while broker-fill P&L is gross and excludes unprovided broker charges.'
         ),
     }
 
