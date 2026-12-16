@@ -422,8 +422,12 @@ class ModelDriftView(APIView):
         provider = str(request.data.get('provider', '')).lower() or None
         if provider not in (None, 'upstox', 'yahoo'):
             return Response({'detail': 'provider must be upstox or yahoo.'}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            reports = run_model_drift_checks(provider)
+        except RuntimeError as exc:
+            return Response({'detail': str(exc)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
         return Response({
-            'reports': run_model_drift_checks(provider),
+            'reports': reports,
             'execution': 'READ_ONLY_NO_AUTOMATIC_RETRAIN_OR_DEACTIVATION',
         })
 
