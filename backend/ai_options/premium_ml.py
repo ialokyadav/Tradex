@@ -2,8 +2,10 @@
 import json
 import math
 from collections import defaultdict
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from pathlib import Path
+
+from .model_registry import get_active_model, new_model_version, register_model
 
 MODEL_DIR = Path(__file__).resolve().parent / 'artifacts'
 MODEL_PATH = MODEL_DIR / 'nifty_option_premium.json'
@@ -306,14 +308,22 @@ def train_premium_forecaster(provider_name='upstox', expiry=None):
         np.asarray([item['target'] for item in pre_holdout], dtype=float),
         verbose=False,
     )
-    MODEL_DIR.mkdir(parents=True, exist_ok=True)
-    final.save_model(str(MODEL_PATH))
+    version = new_model_version()
+    version_dir = MODEL_DIR / 'nifty_option_premium'
+    version_dir.mkdir(parents=True, exist_ok=True)
+    version_path = version_dir / f'{version}.json'
+    final.save_model(str(version_path))
+    trained_at = datetime.now(timezone.utc).isoformat()
     metadata = {
+        'model_type': 'nifty_option_premium',
+        'version': version,
         'model': 'XGBoostRegressor',
         'features': FEATURES,
         'provider': provider_name,
         'expiry_filter': expiry,
-        'trained_at': datetime.utcnow().isoformat() + 'Z',
+        'trained_at': trained_at,
+        'training_data_start': snapshots[0].captured_at.isoformat() if snapshots else None,
+        'training_data_end': snapshots[-1].captured_at.isoformat() if snapshots else None,
         'data': summary,
         'metrics': metrics,
         'train_cut': train_cut.isoformat(),
@@ -322,8 +332,19 @@ def train_premium_forecaster(provider_name='upstox', expiry=None):
         'probabilities_calibrated': False,
         'forecast_is_not_a_trade_signal': True,
     }
-    META_PATH.write_text(json.dumps(metadata, indent=2))
-    return {'status': 'TRAINED', 'data': summary, 'metrics': metrics, 'model': metadata['model']}
+    (version_dir / f'{version}.meta.json').write_text(json.dumps(metadata, indent=2), encoding='utf-8')
+    registry_entry = register_model(
+        'nifty_option_premium', version, provider_name, version_path, metadata,
+    )
+    return {
+        'status': 'TRAINED',
+        'data': summary,
+        'metrics': metrics,
+        'model': metadata['model'],
+        'model_version': version,
+        'registry_status': registry_entry['status'],
+        'activated': registry_entry['status'] == 'ACTIVE',
+    }
 
 
 def format_premium_shap_values(raw_values, expected_value):
@@ -382,16 +403,24 @@ def explain_premium_features(model, feature_vector):
 def forecast_chain_premiums(chain, provider_name='upstox'):
     if provider_name != 'upstox':
         return {'status': 'UNSUPPORTED_PROVIDER', 'detail': 'Yahoo Finance does not provide the supported NIFTY option-chain history.'}
-    if not MODEL_PATH.exists() or not META_PATH.exists():
-        return {'status': 'MODEL_UNAVAILABLE', 'detail': 'The options-premium model has not been trained from a sufficiently large real Upstox history.'}
     try:
+        active = get_active_model('nifty_option_premium', provider_name)
+        if active:
+            model_path = active['artifact_path']
+            metadata = active['metadata']
+            model_version = active['version']
+        elif MODEL_PATH.exists() and META_PATH.exists():
+            model_path = str(MODEL_PATH)
+            metadata = json.loads(META_PATH.read_text(encoding='utf-8'))
+            model_version = 'legacy'
+        else:
+            return {'status': 'MODEL_UNAVAILABLE', 'detail': 'No active options-premium model is registered. Train from a sufficiently large real Upstox history and activate a version.'}
         import numpy as np
         from xgboost import XGBRegressor
-        metadata = json.loads(META_PATH.read_text())
         if metadata.get('provider') != provider_name:
-            return {'status': 'MODEL_PROVIDER_MISMATCH', 'detail': 'Train the model with the currently selected provider.'}
+            return {'status': 'MODEL_PROVIDER_MISMATCH', 'detail': 'Train or activate a model for the currently selected provider.'}
         model = XGBRegressor()
-        model.load_model(str(MODEL_PATH))
+        model.load_model(str(model_path))
         now = datetime.now().astimezone()
         forecasts = []
         for row in chain.get('chain', []):
@@ -435,6 +464,7 @@ def forecast_chain_premiums(chain, provider_name='upstox'):
             'status': 'FORECAST_ONLY',
             'provider': provider_name,
             'model': metadata.get('model'),
+            'model_version': model_version,
             'trained_at': metadata.get('trained_at'),
             'holdout_metrics': metadata.get('metrics'),
             'data_coverage': metadata.get('data'),
@@ -443,3 +473,82 @@ def forecast_chain_premiums(chain, provider_name='upstox'):
         }
     except Exception as exc:
         return {'status': 'MODEL_UNAVAILABLE', 'detail': f'Options-premium inference unavailable: {exc}'}
+
+
+def _parse_training_timestamp(value):
+    if not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(str(value).replace('Z', '+00:00'))
+    except (TypeError, ValueError):
+        return None
+    return parsed.replace(tzinfo=timezone.utc) if parsed.tzinfo is None else parsed.astimezone(timezone.utc)
+
+
+def monitor_premium_drift(provider_name='upstox', minimum_samples=50):
+    """Evaluate the active premium model on retained snapshots captured after training."""
+    if provider_name != 'upstox':
+        return {'status': 'UNSUPPORTED_PROVIDER', 'model_type': 'nifty_option_premium', 'provider': provider_name}
+    from .models import OptionChainSnapshot
+
+    active = get_active_model('nifty_option_premium', provider_name)
+    if not active:
+        return {'status': 'NO_ACTIVE_MODEL', 'model_type': 'nifty_option_premium', 'provider': provider_name}
+    metadata = active['metadata']
+    training_end = _parse_training_timestamp(metadata.get('training_data_end'))
+    if training_end is None:
+        return {'status': 'BASELINE_UNAVAILABLE', 'model_version': active['version'], 'reason': 'Training snapshot end timestamp is missing.'}
+    snapshots = list(
+        OptionChainSnapshot.objects.filter(provider=provider_name, underlying='NIFTY')
+        .order_by('-captured_at')[:3000]
+    )
+    snapshots.reverse()
+    samples, _ = build_training_samples(snapshots)
+    new_samples = [
+        item for item in samples
+        if item['captured_at'].astimezone(timezone.utc) > training_end
+        and item['label_at'].astimezone(timezone.utc) > training_end
+    ]
+    if len(new_samples) < minimum_samples:
+        return {
+            'status': 'INSUFFICIENT_NEW_DATA',
+            'model_type': 'nifty_option_premium',
+            'model_version': active['version'],
+            'provider': provider_name,
+            'new_labeled_samples': len(new_samples),
+            'minimum_samples': minimum_samples,
+            'training_data_end': metadata.get('training_data_end'),
+        }
+    try:
+        import numpy as np
+        from sklearn.metrics import mean_absolute_error, mean_squared_error
+        from xgboost import XGBRegressor
+        model = XGBRegressor()
+        model.load_model(active['artifact_path'])
+        matrix = np.asarray([item['features'] for item in new_samples], dtype=float)
+        actual = np.asarray([item['target'] for item in new_samples], dtype=float)
+        predictions = model.predict(matrix)
+        mae = float(mean_absolute_error(actual, predictions))
+        rmse = float(mean_squared_error(actual, predictions) ** 0.5)
+        directional_accuracy = float(np.mean(np.sign(predictions) == np.sign(actual)) * 100)
+        baseline_mae = (metadata.get('metrics') or {}).get('baseline_mean_return_mae')
+        training_mae = (metadata.get('metrics') or {}).get('mae_return')
+        threshold = 1.5
+        drift_detected = bool(
+            baseline_mae is not None and mae > float(baseline_mae)
+        ) or bool(training_mae is not None and float(training_mae) > 0 and mae > float(training_mae) * threshold)
+        return {
+            'status': 'DRIFT_DETECTED' if drift_detected else 'STABLE',
+            'model_type': 'nifty_option_premium',
+            'model_version': active['version'],
+            'provider': provider_name,
+            'sample_count': len(new_samples),
+            'observed_from': new_samples[0]['captured_at'].isoformat(),
+            'observed_to': new_samples[-1]['label_at'].isoformat(),
+            'metrics': {'mae_return': mae, 'rmse_return': rmse, 'directional_accuracy_percent': directional_accuracy},
+            'baseline_metrics': {'holdout_mae_return': training_mae, 'mean_return_baseline_mae': baseline_mae},
+            'thresholds': {'mae_above_mean_baseline': True, 'holdout_mae_multiplier': threshold},
+            'action': 'REVIEW_MODEL; NO_AUTOMATIC_RETRAIN_OR_DEACTIVATION',
+        }
+    except Exception as exc:
+        return {'status': 'MONITORING_UNAVAILABLE', 'model_version': active['version'], 'reason': f'{type(exc).__name__}: {exc}'}
