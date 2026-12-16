@@ -1992,7 +1992,7 @@ class BrokerPortfolioHistoricalRiskView(APIView):
                     exposures[symbol] = exposures.get(symbol, 0.0) + value
 
             for item in derivatives.get('positions') or []:
-                symbol = str(item.get('underlying_symbol') or '').strip().upper()
+                symbol = str(item.get('history_symbol') or item.get('underlying_symbol') or '').strip().upper()
                 try:
                     value = float((item.get('exposure') or {}).get('delta_notional'))
                 except (TypeError, ValueError, OverflowError):
