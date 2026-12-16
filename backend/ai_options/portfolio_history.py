@@ -43,9 +43,9 @@ def record_broker_equity_snapshot(equity_result, captured_at=None, derivatives_r
     positions = []
     position_sources = (
         ('CASH_EQUITY_ETF', equity_result),
-        ('EQUITY_INDEX_DERIVATIVE', derivatives_result),
+        ('DERIVATIVE', derivatives_result),
     )
-    for asset_class, result in position_sources:
+    for source_class, result in position_sources:
         for item in (result or {}).get('positions') or []:
             try:
                 instrument_key = str(item.get('instrument_key') or '').strip()
@@ -56,13 +56,42 @@ def record_broker_equity_snapshot(equity_result, captured_at=None, derivatives_r
                     continue
             except (TypeError, ValueError, OverflowError):
                 continue
+            segment = str(item.get('segment') or '').upper()
+            underlying_type = str(item.get('underlying_type') or '').upper()
+            if source_class == 'CASH_EQUITY_ETF':
+                asset_class = 'CASH_EQUITY_ETF'
+            elif underlying_type == 'COM' or segment == 'MCX_FO':
+                asset_class = 'COMMODITY_FUTURE'
+            elif underlying_type == 'CUR' or segment in ('NCD_FO', 'BCD_FO'):
+                asset_class = 'CURRENCY_FUTURE'
+            elif underlying_type == 'IRD':
+                asset_class = 'INTEREST_RATE_DERIVATIVE'
+            elif 'INDEX' in underlying_type:
+                asset_class = 'INDEX_DERIVATIVE'
+            else:
+                asset_class = 'EQUITY_DERIVATIVE'
+            quote_unit = str(item.get('price_quote_unit') or '').strip()
+            history_eligible = True
+            history_exclusion_reason = ''
+            if asset_class in ('COMMODITY_FUTURE', 'CURRENCY_FUTURE') and not quote_unit:
+                history_eligible = False
+                history_exclusion_reason = 'Provider contract quote unit is missing; cross-session contract-price units cannot be verified.'
+            if asset_class == 'INTEREST_RATE_DERIVATIVE':
+                history_eligible = False
+                history_exclusion_reason = 'Interest-rate derivatives are not included in historical holdings VaR.'
             positions.append({
                 'instrument_key': instrument_key,
                 'trading_symbol': str(item.get('trading_symbol') or instrument_key),
-                'segment': str(item.get('segment') or ''),
+                'segment': segment,
                 'asset_class': asset_class,
+                'underlying_symbol': item.get('underlying_symbol'),
+                'underlying_type': underlying_type or None,
                 'instrument_type': item.get('instrument_type'),
                 'expiry': item.get('expiry'),
+                'price_quote_unit': quote_unit or None,
+                'quantity_multiplier': item.get('quantity_multiplier'),
+                'history_var_eligible': history_eligible,
+                'history_exclusion_reason': history_exclusion_reason,
                 'quote_timestamp': item.get('quote_timestamp'),
                 'quote_age_seconds': item.get('quote_age_seconds'),
                 'quantity_units': quantity,
@@ -74,7 +103,7 @@ def record_broker_equity_snapshot(equity_result, captured_at=None, derivatives_r
         'session_date': captured.date().isoformat(),
         'captured_at': captured.isoformat(),
         'provider': 'upstox',
-        'scope': 'CASH_EQUITY_ETF_AND_EQUITY_INDEX_FO',
+        'scope': 'CASH_EQUITY_ETF_AND_SUPPORTED_FO',
         'positions': positions,
         'gross_exposure': round(sum(abs(item['market_value']) for item in positions), 2),
     }
@@ -126,7 +155,7 @@ def _load_snapshots():
         try:
             with path.open('r', encoding='utf-8') as handle:
                 item = json.load(handle)
-            if item.get('scope') in ('CASH_EQUITY_ETF_ONLY', 'CASH_EQUITY_ETF_AND_EQUITY_INDEX_FO') and item.get('session_date'):
+            if item.get('scope') in ('CASH_EQUITY_ETF_ONLY', 'CASH_EQUITY_ETF_AND_EQUITY_INDEX_FO', 'CASH_EQUITY_ETF_AND_SUPPORTED_FO') and item.get('session_date'):
                 snapshots.append(item)
         except (OSError, ValueError, TypeError):
             continue
@@ -162,8 +191,12 @@ def broker_equity_historical_var():
         for item in current.get('positions') or []:
             try:
                 price = float(item.get('last_price'))
-                if item.get('instrument_key') and isfinite(price) and price > 0:
-                    current_prices[str(item['instrument_key'])] = price
+                if item.get('instrument_key') and item.get('history_var_eligible', True) and isfinite(price) and price > 0:
+                    current_prices[str(item['instrument_key'])] = {
+                        'price': price,
+                        'quote_unit': str(item.get('price_quote_unit') or '').strip(),
+                        'asset_class': item.get('asset_class') or '',
+                    }
             except (TypeError, ValueError, OverflowError):
                 continue
 
@@ -171,23 +204,34 @@ def broker_equity_historical_var():
         covered_gross = 0.0
         pnl = 0.0
         common_count = 0
+        class_counts = {}
+        history_exclusions = []
         for item in previous_positions:
             try:
                 key = str(item.get('instrument_key') or '')
                 quantity = float(item.get('quantity_units'))
                 old_price = float(item.get('last_price'))
                 exposure = abs(quantity * old_price)
+                asset_class = str(item.get('asset_class') or '')
                 if not key or not all(isfinite(value) for value in (quantity, old_price, exposure)) or old_price <= 0:
                     continue
             except (TypeError, ValueError, OverflowError):
                 continue
+            if not item.get('history_var_eligible', True):
+                history_exclusions.append({'instrument': item.get('trading_symbol') or key, 'reason': item.get('history_exclusion_reason') or 'Position is not eligible for historical VaR.'})
+                continue
             prior_gross += exposure
-            new_price = current_prices.get(key)
-            if new_price is None:
+            current_mark = current_prices.get(key)
+            if current_mark is None:
+                continue
+            old_quote_unit = str(item.get('price_quote_unit') or '').strip()
+            if asset_class in ('COMMODITY_FUTURE', 'CURRENCY_FUTURE') and (not old_quote_unit or current_mark['quote_unit'] != old_quote_unit):
+                history_exclusions.append({'instrument': item.get('trading_symbol') or key, 'reason': 'Contract quote unit is missing or changed between snapshots; the mark-to-market interval is excluded.'})
                 continue
             covered_gross += exposure
-            pnl += quantity * (new_price - old_price)
+            pnl += quantity * (current_mark['price'] - old_price)
             common_count += 1
+            class_counts[asset_class] = class_counts.get(asset_class, 0) + 1
 
         coverage = covered_gross / prior_gross if prior_gross > 0 else 0.0
         if prior_gross <= 0 or coverage < MIN_COVERAGE_RATIO or common_count == 0:
@@ -204,20 +248,21 @@ def broker_equity_historical_var():
             'calendar_gap_days': gap,
             'mark_coverage_percent': round(coverage * 100, 2),
             'positions_marked': common_count,
+            'asset_class_positions': class_counts,
         })
 
     metrics = historical_var_metrics(returns)
-    metrics['denominator'] = 'prior-session gross marked cash-equity/ETF plus supported equity/index F&O exposure'
+    metrics['denominator'] = 'prior-session gross marked cash-equity/ETF plus eligible matched supported F&O exposure'
     metrics['limitations'] = [
-        'This includes supported NSE/BSE cash-equity/ETF holdings and matched equity/index F&O contracts only; cash balance, leverage, external deposits/withdrawals, commodity/currency/debt instruments and account NAV are excluded.',
+        'This includes supported cash-equity/ETF holdings, matched equity/index F&O and matched currency/commodity futures only when contract quote units are present and unchanged; cash balance, leverage, external deposits/withdrawals, interest-rate/debt instruments and account NAV are excluded.',
         'Each interval marks prior-session signed quantities using matching current broker marks. Intraday trades, dividends, corporate actions, expired or missing contracts and position changes can make returns incomplete.',
-        'The gross denominator uses cash-equity/ETF market value, futures notional and options premium market value; it is not account NAV or delta-adjusted capital.',
+        'The gross denominator uses marked cash-equity/ETF value and matched derivative contract notional using normalized broker quantities; it is not account NAV or delta-adjusted capital.',
         'Only intervals with at least 80% gross-notional mark coverage and no more than three calendar days between snapshots are included.',
         'Empirical VaR and Expected Shortfall are historical estimates, not forecasts, maximum-loss guarantees, broker margin or liquidation estimates.',
     ]
     return {
         'status': 'AVAILABLE' if metrics['confidence_levels']['95']['status'] == 'AVAILABLE' else 'INSUFFICIENT_HISTORY',
-        'scope': 'CASH_EQUITY_ETF_AND_EQUITY_INDEX_FO',
+        'scope': 'CASH_EQUITY_ETF_AND_SUPPORTED_FO',
         'source': 'UPSTOX_BROKER_SNAPSHOTS',
         'storage': 'PRIVATE_LOCAL_FILES',
         'snapshot_count': len(snapshots),
@@ -227,9 +272,10 @@ def broker_equity_historical_var():
         'maximum_calendar_gap_days': MAX_SESSION_GAP_DAYS,
         'historical_var': metrics,
         'recent_intervals': intervals[-10:],
+        'recent_history_exclusions': history_exclusions[-20:] if 'history_exclusions' in locals() else [],
         'limitations': [
             'This includes supported NSE/BSE cash-equity/ETF holdings and matched equity/index F&O contracts only; cash balance, leverage, external deposits/withdrawals, commodity/currency/debt instruments and account NAV are excluded.',
-            'Returns mark prior-session signed quantities using instruments present in both snapshots. Trades during the interval, missing marks and position changes can make the result incomplete.',
+            'Returns mark prior-session signed quantities using instruments present in both snapshots. Commodity/currency contracts with missing or changed quote units are excluded. Trades during the interval, missing marks and position changes can make the result incomplete.',
             'Snapshots are captured only when the broker portfolio risk view is requested. Missing sessions and gaps longer than four calendar days are excluded; 95% requires 60 usable intervals and 99% requires 100.',
             'VaR and Expected Shortfall are empirical historical estimates, not forecasts, maximum-loss guarantees, broker margin or liquidation estimates.',
         ],
