@@ -330,3 +330,22 @@ class SavedOptionsScan(models.Model):
         constraints = [
             models.UniqueConstraint(fields=['user', 'name'], name='uniq_user_options_scan_name'),
         ]
+
+
+class PortfolioSectorMapping(models.Model):
+    """User-owned sector metadata overrides for broker portfolio risk analysis."""
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name='tradex_portfolio_sector_mappings',
+    )
+    symbol = models.CharField(max_length=32)
+    sector = models.CharField(max_length=64)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['symbol']
+        constraints = [
+            models.UniqueConstraint(fields=['user', 'symbol'], name='uniq_user_portfolio_sector_symbol'),
+        ]
