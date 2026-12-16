@@ -37,7 +37,7 @@ from .premium_ml import forecast_chain_premiums, train_premium_forecaster
 from .risk import calculate_position_risk
 from .signals import build_recommendation
 from .paper import evaluate_paper_signal
-from .portfolio import build_broker_derivatives_exposure, build_broker_equity_exposure, build_cross_asset_exposure, build_cross_asset_stress_scenarios, build_historical_portfolio_risk, build_correlation_matrix, daily_returns, weighted_portfolio_metrics
+from .portfolio import build_broker_derivatives_exposure, build_broker_equity_exposure, build_cross_asset_exposure, build_cross_asset_stress_scenarios, build_broker_stress_coverage, build_historical_portfolio_risk, build_correlation_matrix, daily_returns, weighted_portfolio_metrics
 
 
 class OptionsChainView(APIView):
@@ -1873,6 +1873,57 @@ def _broker_funds_margin_payload(raw):
             'Upstox documents a daily funds-service maintenance window from 00:00 to 05:30 IST; the endpoint may be unavailable during that period.',
         ],
     }
+
+
+class BrokerPortfolioStressCoverageView(APIView):
+    """Compare live broker available-to-trade funds with cross-asset stress losses."""
+    permission_classes = [IsAuthenticated, IsBrokerAccountUser]
+
+    def get(self, request):
+        from django.core.cache import cache
+
+        cache_key = f'tradex_broker_stress_coverage_{request.user.pk}'
+        cached = cache.get(cache_key)
+        if cached is not None:
+            return Response(cached)
+        try:
+            provider = get_provider('upstox')
+            snapshot = provider.portfolio_snapshot()
+            sector_mappings = list(
+                PortfolioSectorMapping.objects.filter(user=request.user).values('symbol', 'sector')
+            )
+            sector_overrides = {item['symbol']: item['sector'] for item in sector_mappings}
+            equity = build_broker_equity_exposure(snapshot, sector_overrides=sector_overrides)
+            derivatives = build_broker_derivatives_exposure(
+                snapshot,
+                provider,
+                max_quote_age_seconds=os.getenv('TRADEX_OPTIONS_MAX_QUOTE_AGE_SECONDS', '60'),
+            )
+            stress = build_cross_asset_stress_scenarios(
+                equity,
+                derivatives,
+                sector_overrides=sector_overrides,
+            )
+            funds = _broker_funds_margin_payload(provider.funds_and_margin())
+            result = build_broker_stress_coverage(stress, funds)
+            result.update({
+                'source': 'upstox',
+                'captured_at': snapshot.get('captured_at'),
+                'funds_status': funds.get('status'),
+                'stress_status': stress.get('status'),
+                'disclaimer': 'Read-only comparison of actual Upstox available-to-trade funds and estimated portfolio stress losses. No orders are placed, modified or cancelled.',
+            })
+            cache.set(cache_key, result, timeout=10)
+            return Response(result)
+        except MarketDataError as exc:
+            result = {
+                'status': 'UNAVAILABLE',
+                'source': 'upstox',
+                'detail': str(exc),
+                'scenarios': [],
+            }
+            cache.set(cache_key, result, timeout=5)
+            return Response(result, status=status.HTTP_503_SERVICE_UNAVAILABLE)
 
 
 class BrokerFundsMarginView(APIView):
