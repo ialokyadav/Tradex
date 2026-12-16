@@ -1374,12 +1374,58 @@ class EncryptedTradeXBackupTests(SimpleTestCase):
             with self.assertRaisesMessage(ValueError, 'path traversal'):
                 _extract_and_verify(archive_path, root / 'extract')
 
+    def test_backup_verification_checks_manifest_and_encryption(self):
+        import hashlib
+        import json
+        import os
+        import tarfile
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        from cryptography.fernet import Fernet
+        from config.backup import _encrypt_file, verify_backup_file
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            stage = root / 'stage'
+            stage.mkdir()
+            database = stage / 'database.json'
+            database.write_text('[]', encoding='utf-8')
+            manifest = {
+                'format_version': 1,
+                'created_at': '2026-12-17T00:00:00+00:00',
+                'database_engine': 'sqlite3',
+                'media_file_count': 0,
+                'model_artifact_file_count': 0,
+                'files': {
+                    'database.json': {
+                        'sha256': hashlib.sha256(database.read_bytes()).hexdigest(),
+                        'size_bytes': database.stat().st_size,
+                    },
+                },
+            }
+            manifest_path = stage / 'manifest.json'
+            manifest_path.write_text(json.dumps(manifest), encoding='utf-8')
+            archive_path = root / 'backup.tar.gz'
+            with tarfile.open(archive_path, 'w:gz') as archive:
+                archive.add(manifest_path, arcname='manifest.json', recursive=False)
+                archive.add(database, arcname='database.json', recursive=False)
+            key = Fernet.generate_key()
+            encrypted_path = root / 'backup.trdx'
+            _encrypt_file(archive_path, encrypted_path, __import__('base64').urlsafe_b64decode(key))
+            with patch.dict(os.environ, {'TRADEX_BACKUP_KEY': key.decode()}):
+                result = verify_backup_file(encrypted_path)
+            self.assertEqual(result['status'], 'VERIFIED')
+            self.assertEqual(result['file_count'], 1)
+
     def test_sensitive_files_are_excluded_from_backup_walk(self):
         from config.backup import _is_sensitive_file
 
         self.assertTrue(_is_sensitive_file('/media/.env'))
         self.assertTrue(_is_sensitive_file('/media/client.pem'))
         self.assertTrue(_is_sensitive_file('/media/private.key'))
+        self.assertTrue(_is_sensitive_file('/media/upstox_access_token.txt'))
+        self.assertTrue(_is_sensitive_file('/media/.env.backup'))
         self.assertFalse(_is_sensitive_file('/media/chart.png'))
 
     def test_backup_key_must_be_a_32_byte_urlsafe_key(self):
