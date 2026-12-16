@@ -1,6 +1,6 @@
 from django.db import IntegrityError, transaction
 from django.test import SimpleTestCase
-from .analytics import option_analytics, strategy_payoff
+from .analytics import calendar_diagonal_strategy_payoff, option_analytics, strategy_payoff
 from .greeks import black_scholes_greeks
 from .risk import calculate_position_risk
 
@@ -3901,4 +3901,98 @@ class MultiUnderlyingOptionJournalTests(TestCase):
         }, format='json')
         self.assertEqual(response.status_code, 400)
         self.assertIn('same underlying', response.data['detail'])
+
+
+
+class CalendarDiagonalStrategyTests(TestCase):
+    def test_calendar_strategy_uses_intrinsic_for_expired_leg_and_bsm_for_live_leg(self):
+        from datetime import date, timedelta
+        valuation = date.today()
+        near_expiry = valuation + timedelta(days=4)
+        far_expiry = valuation + timedelta(days=34)
+        target = near_expiry
+        result = calendar_diagonal_strategy_payoff(
+            legs=[
+                {
+                    'expiry': near_expiry.isoformat(),
+                    'option_type': 'CE',
+                    'side': 'SELL',
+                    'strike': 25000,
+                    'entry_premium': 100,
+                    'quantity': 25,
+                    'implied_volatility_percent': 20,
+                },
+                {
+                    'expiry': far_expiry.isoformat(),
+                    'option_type': 'CE',
+                    'side': 'BUY',
+                    'strike': 25000,
+                    'entry_premium': 200,
+                    'quantity': 25,
+                    'implied_volatility_percent': 22,
+                },
+            ],
+            spot_scenarios=[26000, 24000, 25000],
+            target_date=target.isoformat(),
+            risk_free_rate_percent=7,
+            charges=25,
+            valuation_date=valuation.isoformat(),
+        )
+        self.assertEqual(result['status'], 'AVAILABLE')
+        self.assertEqual([row['spot'] for row in result['scenarios']], [24000, 25000, 26000])
+        middle = result['scenarios'][1]
+        self.assertEqual(middle['legs'][0]['valuation_method'], 'INTRINSIC_AT_EXPIRY')
+        self.assertEqual(middle['legs'][1]['valuation_method'], 'BLACK_SCHOLES_MARK_TO_MODEL')
+        self.assertEqual(middle['legs'][1]['remaining_days'], 30)
+        self.assertEqual(middle['charges'], 25)
+        self.assertEqual(middle['net_pnl_after_supplied_charges'], middle['gross_pnl'] - 25)
+
+    def test_calendar_strategy_rejects_target_after_all_expiries(self):
+        from datetime import date, timedelta
+        valuation = date.today()
+        expiry = valuation + timedelta(days=5)
+        with self.assertRaisesMessage(ValueError, 'Target date cannot be later than every option expiry'):
+            calendar_diagonal_strategy_payoff(
+                legs=[
+                    {'expiry': expiry.isoformat(), 'option_type': 'CE', 'side': 'BUY', 'strike': 25000, 'entry_premium': 100, 'quantity': 25, 'implied_volatility_percent': 20},
+                    {'expiry': expiry.isoformat(), 'option_type': 'PE', 'side': 'SELL', 'strike': 25000, 'entry_premium': 100, 'quantity': 25, 'implied_volatility_percent': 20},
+                ],
+                spot_scenarios=[24000, 25000, 26000],
+                target_date=(expiry + timedelta(days=1)).isoformat(),
+                valuation_date=valuation.isoformat(),
+            )
+
+    def test_calendar_strategy_rejects_missing_or_invalid_iv(self):
+        from datetime import date, timedelta
+        valuation = date.today()
+        expiry = valuation + timedelta(days=5)
+        with self.assertRaisesMessage(ValueError, 'implied volatility must be greater than 0'):
+            calendar_diagonal_strategy_payoff(
+                legs=[
+                    {'expiry': expiry.isoformat(), 'option_type': 'CE', 'side': 'BUY', 'strike': 25000, 'entry_premium': 100, 'quantity': 25, 'implied_volatility_percent': 0},
+                    {'expiry': expiry.isoformat(), 'option_type': 'PE', 'side': 'SELL', 'strike': 25000, 'entry_premium': 100, 'quantity': 25, 'implied_volatility_percent': 20},
+                ],
+                spot_scenarios=[24000, 25000, 26000],
+                target_date=(valuation + timedelta(days=2)).isoformat(),
+                valuation_date=valuation.isoformat(),
+            )
+
+    def test_calendar_diagonal_endpoint_returns_scenario_surface(self):
+        from datetime import date, timedelta
+        valuation = date.today()
+        near_expiry = valuation + timedelta(days=4)
+        far_expiry = valuation + timedelta(days=34)
+        response = APIClient().post('/api/options/strategy/calendar-diagonal/', {
+            'target_date': near_expiry.isoformat(),
+            'risk_free_rate_percent': 7,
+            'charges': 0,
+            'spot_scenarios': [24000, 25000, 26000],
+            'legs': [
+                {'expiry': near_expiry.isoformat(), 'option_type': 'CE', 'side': 'SELL', 'strike': 25000, 'entry_premium': 100, 'quantity': 25, 'implied_volatility_percent': 20},
+                {'expiry': far_expiry.isoformat(), 'option_type': 'CE', 'side': 'BUY', 'strike': 25000, 'entry_premium': 200, 'quantity': 25, 'implied_volatility_percent': 22},
+            ],
+        }, format='json')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['scenario_count'], 3)
+        self.assertEqual(response.data['scenarios'][1]['legs'][0]['valuation_method'], 'INTRINSIC_AT_EXPIRY')
 
