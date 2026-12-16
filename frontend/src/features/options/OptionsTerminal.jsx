@@ -1021,8 +1021,8 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
     if (provider !== 'upstox') { setError('Switch to Upstox to calculate broker stress coverage.'); return; }
     setBrokerStressCoverageLoading(true); setBrokerStressCoverage(null); setError('');
     try {
-      const response = await fetch(\`\${API}/api/options/portfolio/broker/stress-coverage/\`, {
-        headers: { Authorization: \`Token \${token}\` },
+      const response = await fetch(`${API}/api/options/portfolio/broker/stress-coverage/`, {
+        headers: { Authorization: `Token ${token}` },
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.detail || 'Broker stress coverage unavailable.');
