@@ -1056,8 +1056,10 @@ def build_cross_asset_stress_scenarios(equity_result, derivatives_result, sector
                 'equity_default_shock_pct': scenario['equity_default_shock_pct'],
                 'derivative_default_underlying_shock_pct': scenario['derivative_default_shock_pct'],
                 'sector_shocks_pct': scenario['sector_shocks_pct'],
-                'bank_underlying_shock_pct': scenario['bank_underlying_shock_pct'],
-                'it_underlying_shock_pct': scenario['it_underlying_shock_pct'],
+                'bank_underlying_shock_pct': scenario.get('bank_underlying_shock_pct'),
+                'it_underlying_shock_pct': scenario.get('it_underlying_shock_pct'),
+                'commodity_shock_pct': scenario.get('commodity_shock_pct'),
+                'currency_shock_pct': scenario.get('currency_shock_pct'),
             },
         })
 
