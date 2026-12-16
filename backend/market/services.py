@@ -515,7 +515,7 @@ class UpstoxMarketDataProvider:
                     'price_quote_unit': row.get('price_quote_unit'),
                     'qty_multiplier': row.get('qty_multiplier'),
                 })
-            cache.set('tradex_upstox_supported_fo_master_v1', cached, timeout=60 * 60 * 12)
+            cache.set('tradex_upstox_supported_fo_master_v2', cached, timeout=60 * 60 * 12)
         return {
             str(row['instrument_key']): row
             for row in cached
