@@ -482,9 +482,9 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
     if (!brokerSectorMappingSymbol.trim() || !brokerSectorMappingSector.trim()) { setError('Enter both a symbol and a sector.'); return; }
     setBrokerSectorMappingLoading(true); setError('');
     try {
-      const response = await fetch(\`\${API}/api/options/portfolio/broker/sector-mappings/\`, {
+      const response = await fetch(`${API}/api/options/portfolio/broker/sector-mappings/`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: \`Token \${token}\` },
+        headers: { 'Content-Type': 'application/json', Authorization: `Token ${token}` },
         body: JSON.stringify({ symbol: brokerSectorMappingSymbol, sector: brokerSectorMappingSector }),
       });
       const data = await response.json();
@@ -499,9 +499,9 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
     const token = localStorage.getItem('tradex_token');
     if (!token) { setError('Sign in to manage your portfolio sector classifications.'); return; }
     try {
-      const response = await fetch(\`\${API}/api/options/portfolio/broker/sector-mappings/\${mappingId}/\`, {
+      const response = await fetch(`${API}/api/options/portfolio/broker/sector-mappings/${mappingId}/`, {
         method: 'DELETE',
-        headers: { Authorization: \`Token \${token}\` },
+        headers: { Authorization: `Token ${token}` },
       });
       if (!response.ok && response.status !== 204) throw new Error('Unable to delete sector classification.');
       await loadBrokerAggregateRisk();
