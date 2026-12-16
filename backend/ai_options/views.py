@@ -1734,11 +1734,18 @@ class BrokerHistoricalTradesView(APIView):
             page = metadata.get('page') if isinstance(metadata, dict) else {}
             if not isinstance(page, dict):
                 page = {}
+            def page_integer(value, fallback):
+                try:
+                    parsed = int(value)
+                    return parsed if parsed >= 0 else fallback
+                except (TypeError, ValueError, OverflowError):
+                    return fallback
+
             pagination = {
-                'page_number': int(page.get('page_number') or page_number),
-                'page_size': int(page.get('page_size') or page_size),
-                'total_records': page.get('total_records'),
-                'total_pages': page.get('total_pages'),
+                'page_number': page_integer(page.get('page_number'), page_number),
+                'page_size': page_integer(page.get('page_size'), page_size),
+                'total_records': page_integer(page.get('total_records'), None),
+                'total_pages': page_integer(page.get('total_pages'), None),
             }
             return Response({
                 'source': 'upstox',
