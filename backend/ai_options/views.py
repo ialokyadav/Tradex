@@ -31,7 +31,7 @@ from .data import archive_option_chain, enrich_option_chain_quotes, get_option_c
 from .expiry import expiry_analytics
 from .greeks import black_scholes_greeks
 from .ml import train
-from .models import OptionChainSnapshot, OptionTrade, OptionTradeEvidence, PaperSignal, SmartAlert, SmartAlertEvent, UserRiskProfile, RiskPreset, StrategyRiskBudget
+from .models import BrokerTradeFill, OptionChainSnapshot, OptionTrade, OptionTradeEvidence, PaperSignal, SmartAlert, SmartAlertEvent, UserRiskProfile, RiskPreset, StrategyRiskBudget
 from .permissions import IsBrokerAccountUser
 from .premium_ml import forecast_chain_premiums, train_premium_forecaster
 from .risk import calculate_position_risk
@@ -1016,6 +1016,63 @@ class SmartAlertEventListView(APIView):
         } for event in events])
 
 
+def _broker_fill_reconciliation(trade):
+    fills = list(trade.broker_fills.all())
+    entry_fills = [item for item in fills if item.journal_role == BrokerTradeFill.ENTRY]
+    exit_fills = [item for item in fills if item.journal_role == BrokerTradeFill.EXIT]
+    entry_quantity = sum(item.quantity for item in entry_fills)
+    exit_quantity = sum(item.quantity for item in exit_fills)
+    entry_value = sum((Decimal(item.quantity) * item.price for item in entry_fills), Decimal('0'))
+    exit_value = sum((Decimal(item.quantity) * item.price for item in exit_fills), Decimal('0'))
+    entry_average = entry_value / entry_quantity if entry_quantity else None
+    exit_average = exit_value / exit_quantity if exit_quantity else None
+    matched_quantity = min(entry_quantity, exit_quantity)
+    direction = Decimal('1') if trade.side == 'BUY' else Decimal('-1')
+    gross_pnl = None
+    manual_charges_allocated = None
+    net_after_manual_charges = None
+    if matched_quantity and entry_average is not None and exit_average is not None:
+        gross_pnl = (exit_average - entry_average) * matched_quantity * direction
+        manual_charges_allocated = (
+            trade.charges * Decimal(matched_quantity) / Decimal(trade.quantity)
+            if trade.quantity else Decimal('0')
+        )
+        net_after_manual_charges = gross_pnl - manual_charges_allocated
+    if not fills:
+        status_value = 'UNLINKED'
+    elif entry_quantity == trade.quantity and exit_quantity == trade.quantity:
+        status_value = 'FULLY_RECONCILED'
+    elif entry_quantity or exit_quantity:
+        status_value = 'PARTIALLY_RECONCILED'
+    else:
+        status_value = 'UNLINKED'
+    return {
+        'status': status_value,
+        'entry_fill_count': len(entry_fills),
+        'exit_fill_count': len(exit_fills),
+        'entry_quantity': entry_quantity,
+        'exit_quantity': exit_quantity,
+        'matched_closed_quantity': matched_quantity,
+        'remaining_open_quantity': max(entry_quantity - exit_quantity, 0),
+        'entry_average_price': round(float(entry_average), 4) if entry_average is not None else None,
+        'exit_average_price': round(float(exit_average), 4) if exit_average is not None else None,
+        'gross_realized_pnl': round(float(gross_pnl), 2) if gross_pnl is not None else None,
+        'manual_charges_allocated': round(float(manual_charges_allocated), 2) if manual_charges_allocated is not None else None,
+        'net_after_manual_charges': round(float(net_after_manual_charges), 2) if net_after_manual_charges is not None else None,
+        'charges_source': 'USER_ENTERED_JOURNAL_CHARGES',
+        'limitation': 'Upstox historical trade fills do not provide the complete broker charge ledger here. Net P&L subtracts only the journal charges entered by the user; gross fill P&L is the broker-fill-derived figure.',
+        'fills': [{
+            'id': item.id,
+            'broker_trade_id': item.broker_trade_id,
+            'trade_date': item.trade_date.isoformat(),
+            'transaction_type': item.transaction_type,
+            'quantity': item.quantity,
+            'price': str(item.price),
+            'role': item.journal_role,
+        } for item in fills],
+    }
+
+
 def _serialize_option_trade(trade):
     closed = trade.exit_premium is not None
     gross = None
@@ -1051,6 +1108,7 @@ def _serialize_option_trade(trade):
         'status': 'CLOSED' if closed else 'OPEN',
         'gross_pnl': round(float(gross), 2) if gross is not None else None,
         'net_pnl': round(float(net), 2) if net is not None else None,
+        'broker_fill_reconciliation': _broker_fill_reconciliation(trade),
     }
 
 
@@ -1123,7 +1181,7 @@ class OptionTradeJournalView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-        trades = list(OptionTrade.objects.filter(user=request.user).select_related('paper_signal'))
+        trades = list(OptionTrade.objects.filter(user=request.user).select_related('paper_signal').prefetch_related('broker_fills'))
         return Response({
             'trades': [_serialize_option_trade(trade) for trade in trades],
             'performance': _option_journal_performance(trades),
