@@ -230,6 +230,8 @@ def create_backup(destination=None):
             raise ValueError('Backup output must not be written inside MEDIA_ROOT.')
         if output_path == artifact_root or artifact_root in output_path.parents:
             raise ValueError('Backup output must not be written inside the ML artifact directory.')
+        if output_path.exists() or output_path.is_symlink():
+            raise FileExistsError('Backup destination already exists; choose a new .trdx filename.')
         _encrypt_file(archive_path, output_path, key)
         return {
             'path': str(output_path),
@@ -346,28 +348,34 @@ def restore_backup(backup_path):
 
         # A fresh encrypted safety copy is mandatory before any destructive DB restore.
         safety_backup = create_backup()
-        with transaction.atomic(using='default'):
-            call_command('flush', database='default', interactive=False, verbosity=0)
-            call_command('loaddata', str(extracted / 'database.json'), database='default', verbosity=0)
+        try:
+            with transaction.atomic(using='default'):
+                call_command('flush', database='default', interactive=False, verbosity=0)
+                call_command('loaddata', str(extracted / 'database.json'), database='default', verbosity=0)
 
-        media_root = Path(settings.MEDIA_ROOT).resolve()
-        artifact_root = _artifact_directory()
-        for archive_prefix, destination_root in (('media', media_root), ('model_artifacts', artifact_root)):
-            source_root = extracted / archive_prefix
-            if not source_root.exists():
-                continue
-            destination_root.mkdir(parents=True, exist_ok=True)
-            for source in source_root.rglob('*'):
-                if not source.is_file():
+            media_root = Path(settings.MEDIA_ROOT).resolve()
+            artifact_root = _artifact_directory()
+            for archive_prefix, destination_root in (('media', media_root), ('model_artifacts', artifact_root)):
+                source_root = extracted / archive_prefix
+                if not source_root.exists():
                     continue
-                relative = source.relative_to(source_root)
-                destination = (destination_root / relative).resolve()
-                try:
-                    destination.relative_to(destination_root.resolve())
-                except ValueError as exc:
-                    raise ValueError('Restored file path escapes its destination directory.') from exc
-                destination.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(source, destination)
+                destination_root.mkdir(parents=True, exist_ok=True)
+                for source in source_root.rglob('*'):
+                    if not source.is_file():
+                        continue
+                    relative = source.relative_to(source_root)
+                    destination = (destination_root / relative).resolve()
+                    try:
+                        destination.relative_to(destination_root.resolve())
+                    except ValueError as exc:
+                        raise ValueError('Restored file path escapes its destination directory.') from exc
+                    destination.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(source, destination)
+        except Exception as exc:
+            raise RuntimeError(
+                f'Restore failed. The pre-restore safety backup was preserved at {safety_backup["path"]}. '
+                f'Cause: {type(exc).__name__}: {exc}'
+            ) from exc
 
         return {
             'status': 'RESTORED',
