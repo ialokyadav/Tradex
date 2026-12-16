@@ -4,12 +4,6 @@ from .portfolio import build_historical_portfolio_risk
 
 
 class HistoricalPortfolioRiskTests(SimpleTestCase):
-    def make_series(self, count=100):
-        return {
-            f'2026-01-{(index % 28) + 1:02d}T00:{index // 28:02d}:00': 0.001
-            for index in range(count)
-        }
-
     def test_calculates_empirical_var_and_expected_shortfall(self):
         dates = [f'day-{index:03d}' for index in range(100)]
         series = {day: (0.001 if index < 95 else -0.05) for index, day in enumerate(dates)}
