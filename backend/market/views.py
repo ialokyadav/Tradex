@@ -90,15 +90,44 @@ class StockListView(APIView):
 class CandleView(APIView):
     permission_classes = [AllowAny]
     authentication_classes = []
+
     def get(self, request, symbol):
         interval = request.query_params.get('interval', '15min')
         try:
-            outputsize = int(request.query_params.get('outputsize', '60'))
-            candles = get_provider(request.query_params.get('provider')).candles(symbol, interval, outputsize)
-        except (MarketDataError, ValueError) as exc:
-            return Response({'detail': str(exc)}, status=status.HTTP_502_BAD_GATEWAY)
-        provider = get_provider(request.query_params.get('provider'))
-        return Response({'symbol': symbol.upper(), 'interval': interval, 'source': provider.name, 'candles': candles})
+            outputsize = int(request.query_params.get('outputsize', '180'))
+            if not 10 <= outputsize <= 500:
+                raise ValueError('Candle page size must be between 10 and 500.')
+            before = request.query_params.get('before') or None
+            provider = get_provider(request.query_params.get('provider'))
+            candles = provider.candles(symbol, interval, outputsize, before=before)
+        except ValueError as exc:
+            return Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        except MarketDataError as exc:
+            invalid_cursor = 'cursor' in str(exc).lower()
+            return Response(
+                {'detail': str(exc)},
+                status=status.HTTP_400_BAD_REQUEST if invalid_cursor else status.HTTP_502_BAD_GATEWAY,
+            )
+
+        has_more = bool(candles)
+        return Response({
+            'symbol': symbol.upper(),
+            'interval': interval,
+            'source': provider.name,
+            'candles': candles,
+            'page_size': outputsize,
+            'requested_before': before,
+            'next_before': candles[0]['time'] if has_more else None,
+            'has_more': has_more,
+            'adjustment_policy': {
+                'mode': 'NO_ADDITIONAL_TRADEX_ADJUSTMENT',
+                'corporate_actions': (
+                    'TradeX applies no additional split or dividend adjustment. Yahoo OHLC is requested with '
+                    'auto_adjust=False and actions=False; Upstox provider-native candles are passed through. '
+                    'Corporate-action discontinuities may remain and can distort long-range comparisons.'
+                ),
+            },
+        })
 
 class OrderBlockView(APIView):
     permission_classes = [AllowAny]

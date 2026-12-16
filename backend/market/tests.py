@@ -12,7 +12,7 @@ import pandas as pd
 
 from .analytics import analyze_market_structure
 from .institutional import _participant_positions
-from .services import MarketDataError, UpstoxMarketDataProvider, YahooFinanceProvider, get_provider
+from .services import MarketDataError, UpstoxMarketDataProvider, YahooFinanceProvider, _parse_candle_cursor, get_provider
 
 
 class UpstoxMarketDataTests(SimpleTestCase):
@@ -1176,3 +1176,76 @@ class YahooFinanceHardeningRegressionTests(SimpleTestCase):
         self.assertEqual(len(candles), 2)
         self.assertEqual(candles[-1]['close'], 103.0)
         self.assertEqual(candles[-1]['volume'], 0)
+
+
+class CandlePaginationTests(SimpleTestCase):
+    def test_upstox_cursor_returns_only_strictly_older_candles(self):
+        provider = UpstoxMarketDataProvider()
+        provider.access_token = 'test-token'
+        provider._instruments = lambda: {'SBIN': 'NSE_EQ|SBIN'}
+        requested = []
+        provider._request = lambda url: requested.append(url) or {
+            'candles': [
+                ['2026-12-14T10:00:00+05:30', 102, 103, 101, 102, 10, 0],
+                ['2026-12-14T09:45:00+05:30', 100, 103, 99, 102, 20, 0],
+            ],
+        }
+        candles = provider.candles('SBIN', '15min', 10, before='2026-12-14T10:00:00+05:30')
+        self.assertEqual([item['time'] for item in candles], ['2026-12-14T09:45:00+05:30'])
+        self.assertIn('/2026-12-14/2026-11-26', requested[0])
+
+    def test_invalid_candle_cursor_is_rejected(self):
+        with self.assertRaisesMessage(MarketDataError, 'ISO-8601 timestamp'):
+            _parse_candle_cursor('not-a-date')
+
+    def test_yahoo_cursor_uses_bounded_date_window_and_filters_newer_bars(self):
+        provider = YahooFinanceProvider()
+        index = pd.date_range('2026-12-14 09:15', periods=3, freq='15min', tz='Asia/Kolkata')
+        frame = pd.DataFrame({
+            'Open': [100.0, 101.0, 102.0], 'High': [102.0, 103.0, 104.0],
+            'Low': [99.0, 100.0, 101.0], 'Close': [101.0, 102.0, 103.0],
+            'Volume': [1000, 1200, 1400],
+        }, index=index)
+        captured = {}
+        provider._history = lambda *args, **kwargs: (captured.update(kwargs) or None, frame)
+        candles = provider.candles('SBIN', '15min', 10, before='2026-12-14T10:00:00+05:30')
+        self.assertEqual([item['time'] for item in candles], [
+            '2026-12-14T09:15:00+05:30', '2026-12-14T09:30:00+05:30', '2026-12-14T09:45:00+05:30',
+        ])
+        self.assertEqual(captured['start'], '2026-11-27')
+        self.assertEqual(captured['end'], '2026-12-15')
+        self.assertNotIn('period', captured)
+
+
+class CandlePaginationAPITests(SimpleTestCase):
+    @patch('market.views.get_provider')
+    def test_candle_endpoint_returns_cursor_and_adjustment_policy(self, get_provider_mock):
+        provider = get_provider_mock.return_value
+        provider.name = 'upstox'
+        provider.candles.return_value = [
+            {'time': f'2026-12-14T09:{15 + index:02d}:00+05:30', 'open': 100, 'high': 101, 'low': 99, 'close': 100, 'volume': 10}
+            for index in range(10)
+        ]
+        response = APIClient().get('/api/market/candles/SBIN/?provider=upstox&interval=15min&outputsize=10&before=2026-12-14T12:00:00%2B05:30')
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.data['has_more'])
+        self.assertEqual(response.data['next_before'], response.data['candles'][0]['time'])
+        self.assertEqual(response.data['adjustment_policy']['mode'], 'NO_ADDITIONAL_TRADEX_ADJUSTMENT')
+        provider.candles.assert_called_once_with('SBIN', '15min', 10, before='2026-12-14T12:00:00+05:30')
+
+
+    def test_yahoo_empty_older_page_is_not_counted_as_provider_failure(self):
+        cache.clear()
+        provider = YahooFinanceProvider()
+        provider._yf = Mock()
+        provider._yf.return_value.Ticker.return_value.history.return_value = pd.DataFrame()
+        candles = provider.candles('INFY', '15min', 10, before='2026-12-14T10:00:00+05:30')
+        self.assertEqual(candles, [])
+        self.assertEqual(provider._failure_count, 0)
+        provider._yf.return_value.Ticker.return_value.history.assert_called_once()
+
+    @patch('market.views.get_provider')
+    def test_candle_endpoint_rejects_invalid_page_size(self, get_provider_mock):
+        response = APIClient().get('/api/market/candles/SBIN/?provider=upstox&outputsize=not-a-number')
+        self.assertEqual(response.status_code, 400)
+        get_provider_mock.assert_not_called()

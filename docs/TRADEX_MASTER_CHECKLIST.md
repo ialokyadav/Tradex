@@ -1,6 +1,6 @@
 # TradeX Master Feature Checklist
 
-Status is based on code on `integration/tradex-full-suite-github`. TradeX is designed as enterprise-grade private software for one owner, running locally. A checked item means an implementation exists; it does not mean live broker credentials, data entitlements or optional external services have been independently verified.
+Status is based on code on `main` and the active feature branch. TradeX is designed as enterprise-grade private software for one owner, running locally. A checked item means an implementation exists; it does not mean live broker credentials, data entitlements or optional external services have been independently verified.
 
 Legend:
 - [x] Implemented in the current branch.
@@ -41,10 +41,11 @@ Legend:
 - [x] Multi-timeframe SMC context across supported candle intervals.
 - [x] Configurable EMA 20/50, session VWAP and Bollinger (20,2) overlays; visibility preferences persist in browser storage.
 - [x] Hover crosshair reports selected candle OHLC and cursor price; user-drawn horizontal price levels persist per symbol.
-- [~] Advanced drawing tools (trendlines, Fibonacci, rectangles), multi-chart layouts, synchronized multi-symbol crosshair and custom indicator parameters remain pending.
-- [~] Add multi-chart layouts, synchronized multi-symbol crosshair and advanced drawing tools.
-- [~] Add full chart-template presets and custom indicator parameters; current indicator visibility and horizontal levels are saved locally.
-- [ ] Add historical candle pagination and documented corporate-action adjustment behavior.
+- [x] Persistent per-symbol horizontal levels, trendlines, Fibonacci retracements and rectangle drawing tools.
+- [x] Four-chart workspace with selectable instruments, per-chart timeframes/indicators and synchronized timestamp crosshair.
+- [x] Custom EMA periods and Bollinger period/deviation parameters; settings persist in browser storage.
+- [~] Full per-symbol chart-template presets and linked timeframe controls across chart panels remain pending.
+- [~] Cursor-based historical candle pagination for Upstox and Yahoo is implemented with bounded per-interval lookback windows and a chart Load older candles control. Provider retention limits still apply. Corporate-action data and adjustment support remain pending; TradeX applies no additional split/dividend adjustment, so raw provider OHLC can retain event-related discontinuities.
 - [x] Add optional Upstox V3 Protobuf streaming worker, Redis Channels fanout, reconnect/backoff, heartbeats, authenticated ASGI browser subscriptions and a server-side instrument allowlist.
 - [x] Overview stream panel shows only received ticks, last-tick freshness, worker heartbeat and explicit not-running/unsupported-provider states.
 - [~] Live Upstox credential/entitlement/Redis smoke test, option-contract subscriptions, connection orchestration across multiple workers, and load/backpressure testing remain pending; Yahoo remains REST-only.

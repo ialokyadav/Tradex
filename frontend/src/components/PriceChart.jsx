@@ -1,4 +1,14 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+
+function candleTimeKey(candle) {
+  return String(candle?.time ?? candle?.timestamp ?? candle?.ts ?? '');
+}
+
+function mergeCandles(current, incoming) {
+  const byTime = new Map(current.map(item => [candleTimeKey(item), item]));
+  incoming.forEach(item => byTime.set(candleTimeKey(item), item));
+  return [...byTime.values()].filter(item => candleTimeKey(item)).sort((a, b) => Date.parse(candleTimeKey(a)) - Date.parse(candleTimeKey(b)));
+}
 
 function emaSeries(candles, period) {
   const alpha = 2 / (period + 1);
@@ -57,6 +67,12 @@ export default function PriceChart({ stock, provider, sharedCrosshairTime = null
   const [range, setRange] = useState('15m');
   const [showZones, setShowZones] = useState(true);
   const [candles, setCandles] = useState([]);
+  const [nextBefore, setNextBefore] = useState(null);
+  const [hasMoreCandles, setHasMoreCandles] = useState(false);
+  const [isLoadingOlder, setIsLoadingOlder] = useState(false);
+  const [olderCandlesError, setOlderCandlesError] = useState('');
+  const historyExpandedRef = useRef(false);
+  const paginationGenerationRef = useRef(0);
   const [chartSource, setChartSource] = useState('loading');
   const [orderBlocks, setOrderBlocks] = useState([]);
   const [structure, setStructure] = useState(null);
@@ -105,7 +121,13 @@ export default function PriceChart({ stock, provider, sharedCrosshairTime = null
   useEffect(() => {
     let alive = true;
     const interval = ({ '5m': '5min', '15m': '15min', '1H': '1h', '4H': '4h', '1D': '1day' })[range] || '15min';
+    paginationGenerationRef.current += 1;
+    historyExpandedRef.current = false;
     setCandles([]);
+    setNextBefore(null);
+    setHasMoreCandles(false);
+    setIsLoadingOlder(false);
+    setOlderCandlesError('');
     setChartSource('loading');
     setStructure(null);
     setOrderBlocks([]);
@@ -121,15 +143,26 @@ export default function PriceChart({ stock, provider, sharedCrosshairTime = null
           .then(payload => {
             if (!alive) return;
             if (payload.candles?.length > 5) {
-              setCandles(payload.candles);
+              setCandles(current => mergeCandles(current, payload.candles));
+              if (!historyExpandedRef.current) {
+                setNextBefore(current => current || payload.next_before || null);
+                setHasMoreCandles(current => current || Boolean(payload.has_more));
+              }
               setChartSource(payload.source || provider);
-            } else {
+            } else if (!historyExpandedRef.current) {
               setCandles([]);
+              setNextBefore(null);
+              setHasMoreCandles(false);
               setChartSource('unavailable');
             }
           })
           .catch(() => {
-            if (alive) { setCandles([]); setChartSource('unavailable'); }
+            if (alive && !historyExpandedRef.current) {
+              setCandles([]);
+              setNextBefore(null);
+              setHasMoreCandles(false);
+              setChartSource('unavailable');
+            }
           });
       }
       const token = localStorage.getItem('tradex_token');
@@ -187,10 +220,16 @@ export default function PriceChart({ stock, provider, sharedCrosshairTime = null
       }
 
       if (candleResult.status === 'fulfilled' && candleResult.value.candles?.length > 5) {
-        setCandles(candleResult.value.candles);
+        setCandles(current => mergeCandles(current, candleResult.value.candles));
+        if (!historyExpandedRef.current) {
+          setNextBefore(current => current || candleResult.value.next_before || null);
+          setHasMoreCandles(current => current || Boolean(candleResult.value.has_more));
+        }
         setChartSource(candleResult.value.source || provider);
-      } else {
+      } else if (!historyExpandedRef.current) {
         setCandles([]);
+        setNextBefore(null);
+        setHasMoreCandles(false);
         setChartSource('unavailable');
       }
       });
@@ -200,9 +239,45 @@ export default function PriceChart({ stock, provider, sharedCrosshairTime = null
     const timer = setInterval(refresh, 60000);
     return () => {
       alive = false;
+      paginationGenerationRef.current += 1;
       clearInterval(timer);
     };
   }, [stock.symbol, range, provider, API, lightweight]);
+
+  async function loadOlderCandles() {
+    if (!nextBefore || !hasMoreCandles || isLoadingOlder) return;
+    const generation = paginationGenerationRef.current;
+    const interval = ({ '5m': '5min', '15m': '15min', '1H': '1h', '4H': '4h', '1D': '1day' })[range] || '15min';
+    setIsLoadingOlder(true);
+    setOlderCandlesError('');
+    try {
+      const url = API + '/api/market/candles/' + encodeURIComponent(stock.symbol)
+        + '/?interval=' + interval + '&outputsize=180&provider=' + encodeURIComponent(provider)
+        + '&before=' + encodeURIComponent(nextBefore);
+      const response = await fetch(url);
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Unable to load older candles.');
+      if (generation !== paginationGenerationRef.current) return;
+      const older = Array.isArray(data.candles) ? data.candles : [];
+      historyExpandedRef.current = true;
+      if (!older.length || !data.next_before || data.next_before === nextBefore) {
+        setHasMoreCandles(false);
+        setNextBefore(null);
+        return;
+      }
+      setCandles(current => mergeCandles(current, older));
+      setCrosshair(null);
+      onCrosshairTimeChange?.(null);
+      setNextBefore(data.next_before);
+      setHasMoreCandles(Boolean(data.has_more));
+    } catch (error) {
+      if (generation === paginationGenerationRef.current) {
+        setOlderCandlesError(error.message || 'Unable to load older candles.');
+      }
+    } finally {
+      if (generation === paginationGenerationRef.current) setIsLoadingOlder(false);
+    }
+  }
   
   useEffect(() => {
     try { localStorage.setItem('tradex_chart_indicators', JSON.stringify(indicators)); } catch { /* Browser storage may be disabled. */ }
@@ -538,5 +613,7 @@ export default function PriceChart({ stock, provider, sharedCrosshairTime = null
       </>}
     </svg>
     <div className="chart-foot"><span>{chartSource.toUpperCase()} OHLC DATA · {range} view · {structure?.summary?.trend || 'structure pending'}</span><span>Last close <b>₹{Number(last).toLocaleString('en-IN', { maximumFractionDigits: 2 })}</b></span></div>
+    {(hasMoreCandles || isLoadingOlder) && <div className="chart-pagination"><button onClick={loadOlderCandles} disabled={isLoadingOlder || !hasMoreCandles}>{isLoadingOlder ? 'Loading older candles…' : 'Load older candles'}</button><span>{candles.length.toLocaleString('en-IN')} candles loaded</span></div>}
+    {olderCandlesError && <p className="chart-pagination-error">{olderCandlesError}</p>}
   </div>;
 }
