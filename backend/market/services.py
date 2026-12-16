@@ -91,6 +91,46 @@ class UpstoxMarketDataProvider:
             raise MarketDataError('Upstox did not return market data. Check your access token and API permissions.')
         return payload.get('data', {})
 
+    def funds_and_margin_v3(self):
+        """Fetch the official Upstox V3 account funds and margin breakdown (read-only)."""
+        self._require_token()
+        try:
+            response = self.session.get(
+                f'{self.base_url}/v3/user/get-funds-and-margin',
+                headers={
+                    'Accept': 'application/json',
+                    'Api-Version': '3.0',
+                    'Authorization': f'Bearer {self.access_token}',
+                },
+                timeout=self.timeout,
+            )
+            response.raise_for_status()
+            payload = response.json()
+        except requests.HTTPError as exc:
+            status_code = exc.response.status_code if exc.response is not None else None
+            if status_code == 401:
+                raise MarketDataError('Upstox rejected the access token for account funds.') from exc
+            if status_code == 403:
+                raise MarketDataError('Upstox denied account-funds access. Check account/API permissions.') from exc
+            if status_code == 423:
+                raise MarketDataError('Upstox funds service is in its daily maintenance window (12:00 AM–5:30 AM IST).') from exc
+            if status_code == 429:
+                raise MarketDataError('Upstox account-funds rate limit reached. Wait before refreshing again.') from exc
+            raise MarketDataError(f'Upstox V3 funds API request failed ({status_code or "unknown status"}).') from exc
+        except requests.Timeout as exc:
+            raise MarketDataError('Upstox V3 account-funds request timed out.') from exc
+        except requests.RequestException as exc:
+            raise MarketDataError('Upstox V3 account-funds network request failed.') from exc
+        except ValueError as exc:
+            raise MarketDataError('Upstox returned an invalid V3 funds response.') from exc
+
+        if not isinstance(payload, dict) or payload.get('status') != 'success' or not isinstance(payload.get('data'), dict):
+            raise MarketDataError('Upstox did not return a valid V3 account-funds breakdown.')
+        data = payload['data']
+        if not isinstance(data.get('available_to_trade'), dict) or not isinstance(data.get('unavailable_to_trade'), dict):
+            raise MarketDataError('Upstox V3 funds response is missing its available/unavailable breakdown.')
+        return data
+
     def margin_estimate(self, instruments):
         """Fetch a hypothetical basket margin estimate from the official Upstox API.
 
