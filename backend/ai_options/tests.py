@@ -2268,6 +2268,7 @@ class OfficialOptionsMarginEstimateAPITests(TestCase):
         self.assertEqual(response.data['margin']['required_margin'], 25000)
         self.assertEqual(response.data['instrument_count'], 1)
         self.assertEqual(response.data['expiries'], [self.expiry])
+        self.assertEqual(response.data['contract_details'][0]['segment'], 'NSE_FO')
         provider.option_contracts_for_keys.assert_called_once_with(['NSE_FO|NIFTY_CE'])
         provider.margin_estimate.assert_called_once()
         self.assertIn('Read-only estimate', response.data['disclaimer'])
@@ -2315,6 +2316,7 @@ class OfficialOptionsMarginEstimateAPITests(TestCase):
         self.assertIsNone(response.data['expiry'])
         self.assertEqual(response.data['expiries'], [commodity_expiry, currency_expiry])
         self.assertEqual(response.data['instrument_count'], 2)
+        self.assertEqual({item['segment'] for item in response.data['contract_details']}, {'MCX_FO', 'NCD_FO'})
         provider.margin_estimate.assert_called_once()
 
     @patch('ai_options.views.get_provider')
