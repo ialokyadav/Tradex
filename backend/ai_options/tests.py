@@ -3592,3 +3592,162 @@ class MultiAssetFuturesRiskTests(SimpleTestCase):
         }, provider)
         self.assertEqual(result['status'], 'NO_ELIGIBLE_DERIVATIVES')
         self.assertIn('multiplier', result['skipped_positions'][0]['reason'])
+
+
+from datetime import date, timedelta
+from decimal import Decimal
+from django.contrib.auth import get_user_model
+from rest_framework.test import APIClient
+from .models import BrokerTradeFill, OptionTrade
+
+
+class BrokerFillJournalReconciliationTests(TestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(
+            username='broker-fill-owner', password='test-password-123', is_staff=True,
+        )
+        self.other_user = get_user_model().objects.create_user(
+            username='broker-fill-other', password='test-password-123', is_staff=True,
+        )
+        self.client = APIClient()
+        self.client.force_authenticate(user=self.user)
+        self.expiry = (date.today() + timedelta(days=14)).isoformat()
+        self.trade = OptionTrade.objects.create(
+            user=self.user,
+            underlying='NIFTY',
+            expiry=self.expiry,
+            strike=Decimal('25000'),
+            option_type='CE',
+            side='BUY',
+            quantity=20,
+            entry_premium=Decimal('105'),
+            charges=Decimal('40'),
+        )
+
+    @patch('ai_options.views.get_provider')
+    def test_import_is_idempotent_and_private_to_account_owner(self, get_provider_mock):
+        get_provider_mock.return_value.historical_trades.return_value = {
+            'trades': [{
+                'trade_id': 'UPSTOX-FILL-1',
+                'trade_date': date.today().isoformat(),
+                'exchange': 'NFO',
+                'segment': 'FO',
+                'transaction_type': 'BUY',
+                'quantity': 20,
+                'price': 105,
+                'amount': 2100,
+                'scrip_name': 'NIFTY',
+                'symbol': 'NIFTY',
+                'option_type': 'CE',
+                'strike_price': 25000,
+                'expiry': self.expiry,
+                'isin': '',
+                'instrument_token': 'NSE_FO|NIFTY',
+            }],
+            'metadata': {'page': {'page_number': 1, 'page_size': 100, 'total_records': 1, 'total_pages': 1}},
+        }
+        url = f'/api/options/portfolio/broker/fills/import/?start_date={date.today().isoformat()}&end_date={date.today().isoformat()}&segment=FO'
+        first = self.client.post(url, {}, format='json')
+        second = self.client.post(url, {}, format='json')
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual(first.data['created'], 1)
+        self.assertEqual(second.status_code, 200)
+        self.assertEqual(second.data['created'], 0)
+        self.assertEqual(second.data['updated'], 1)
+        self.assertEqual(BrokerTradeFill.objects.filter(user=self.user).count(), 1)
+        other_client = APIClient()
+        other_client.force_authenticate(user=self.other_user)
+        other = other_client.get('/api/options/portfolio/broker/fills/')
+        self.assertEqual(other.status_code, 200)
+        self.assertEqual(other.data['count'], 0)
+
+    def _fill(self, broker_id, side, quantity, price, role=''):
+        return BrokerTradeFill.objects.create(
+            user=self.user,
+            broker_trade_id=broker_id,
+            trade_date=date.today(),
+            exchange='NFO',
+            segment='FO',
+            transaction_type=side,
+            quantity=quantity,
+            price=Decimal(str(price)),
+            amount=Decimal(str(quantity * price)),
+            scrip_name='NIFTY',
+            symbol='NIFTY',
+            option_type='CE',
+            strike_price=Decimal('25000'),
+            expiry=self.expiry,
+            instrument_token='NSE_FO|NIFTY',
+            journal_role=role,
+        )
+
+    def test_entry_and_exit_fills_reconcile_weighted_average_and_gross_realized_pnl(self):
+        entry_one = self._fill('ENTRY-1', 'BUY', 10, 100)
+        entry_two = self._fill('ENTRY-2', 'BUY', 10, 110)
+        exit_fill = self._fill('EXIT-1', 'SELL', 20, 120)
+        entry_response = self.client.post('/api/options/portfolio/broker/fills/link/', {
+            'journal_trade_id': self.trade.id,
+            'role': 'ENTRY',
+            'fill_ids': [entry_one.id, entry_two.id],
+        }, format='json')
+        self.assertEqual(entry_response.status_code, 200)
+        exit_response = self.client.post('/api/options/portfolio/broker/fills/link/', {
+            'journal_trade_id': self.trade.id,
+            'role': 'EXIT',
+            'fill_ids': [exit_fill.id],
+        }, format='json')
+        self.assertEqual(exit_response.status_code, 200)
+        reconciliation = exit_response.data['trade']['broker_fill_reconciliation']
+        self.assertEqual(reconciliation['status'], 'FULLY_RECONCILED')
+        self.assertEqual(reconciliation['entry_quantity'], 20)
+        self.assertEqual(reconciliation['exit_quantity'], 20)
+        self.assertEqual(reconciliation['entry_average_price'], 105)
+        self.assertEqual(reconciliation['exit_average_price'], 120)
+        self.assertEqual(reconciliation['gross_realized_pnl'], 300)
+        self.assertEqual(reconciliation['manual_charges_allocated'], 40)
+        self.assertEqual(reconciliation['net_after_manual_charges'], 260)
+        self.assertEqual(reconciliation['charges_source'], 'USER_ENTERED_JOURNAL_CHARGES')
+
+    def test_link_rejects_wrong_side_overfill_and_cross_account_fill(self):
+        wrong_side = self._fill('WRONG-SIDE', 'SELL', 20, 100)
+        response = self.client.post('/api/options/portfolio/broker/fills/link/', {
+            'journal_trade_id': self.trade.id,
+            'role': 'ENTRY',
+            'fill_ids': [wrong_side.id],
+        }, format='json')
+        self.assertEqual(response.status_code, 400)
+        self.assertIsNone(BrokerTradeFill.objects.get(id=wrong_side.id).journal_trade_id)
+
+        entry = self._fill('ENTRY-OK', 'BUY', 20, 100)
+        response = self.client.post('/api/options/portfolio/broker/fills/link/', {
+            'journal_trade_id': self.trade.id,
+            'role': 'ENTRY',
+            'fill_ids': [entry.id],
+        }, format='json')
+        self.assertEqual(response.status_code, 200)
+
+        extra = self._fill('ENTRY-EXTRA', 'BUY', 1, 100)
+        response = self.client.post('/api/options/portfolio/broker/fills/link/', {
+            'journal_trade_id': self.trade.id,
+            'role': 'ENTRY',
+            'fill_ids': [extra.id],
+        }, format='json')
+        self.assertEqual(response.status_code, 400)
+
+        other_trade = OptionTrade.objects.create(
+            user=self.other_user,
+            underlying='NIFTY',
+            expiry=self.expiry,
+            strike=Decimal('25000'),
+            option_type='CE',
+            side='BUY',
+            quantity=20,
+            entry_premium=Decimal('100'),
+        )
+        response = self.client.post('/api/options/portfolio/broker/fills/link/', {
+            'journal_trade_id': other_trade.id,
+            'role': 'ENTRY',
+            'fill_ids': [entry.id],
+        }, format='json')
+        self.assertEqual(response.status_code, 404)
+

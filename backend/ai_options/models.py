@@ -146,6 +146,54 @@ class OptionTrade(models.Model):
 
 
 
+class BrokerTradeFill(models.Model):
+    """Private, idempotently imported Upstox execution fill linked to an optional journal trade."""
+
+    ENTRY = 'ENTRY'
+    EXIT = 'EXIT'
+    JOURNAL_ROLES = [(ENTRY, 'Entry'), (EXIT, 'Exit')]
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name='tradex_broker_trade_fills',
+    )
+    broker_trade_id = models.CharField(max_length=120)
+    trade_date = models.DateField()
+    exchange = models.CharField(max_length=16, blank=True)
+    segment = models.CharField(max_length=16, blank=True)
+    transaction_type = models.CharField(max_length=4, choices=[('BUY', 'Buy'), ('SELL', 'Sell')])
+    quantity = models.PositiveIntegerField()
+    price = models.DecimalField(max_digits=14, decimal_places=4)
+    amount = models.DecimalField(max_digits=18, decimal_places=4, null=True, blank=True)
+    scrip_name = models.CharField(max_length=120, blank=True)
+    symbol = models.CharField(max_length=64, blank=True)
+    option_type = models.CharField(max_length=2, blank=True)
+    strike_price = models.DecimalField(max_digits=14, decimal_places=2, null=True, blank=True)
+    expiry = models.CharField(max_length=10, blank=True)
+    isin = models.CharField(max_length=16, blank=True)
+    instrument_token = models.CharField(max_length=120, blank=True)
+    journal_trade = models.ForeignKey(
+        OptionTrade,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='broker_fills',
+    )
+    journal_role = models.CharField(max_length=5, choices=JOURNAL_ROLES, blank=True)
+    imported_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-trade_date', '-id']
+        constraints = [
+            models.UniqueConstraint(fields=['user', 'broker_trade_id'], name='broker_fill_user_trade_uniq'),
+        ]
+        indexes = [
+            models.Index(fields=['user', 'trade_date'], name='broker_fill_user_date_idx'),
+            models.Index(fields=['journal_trade', 'journal_role'], name='broker_fill_journal_idx'),
+        ]
+
+
 def option_trade_evidence_upload_path(instance, filename):
     from pathlib import Path
     from uuid import uuid4

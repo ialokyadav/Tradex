@@ -31,7 +31,7 @@ from .data import archive_option_chain, enrich_option_chain_quotes, get_option_c
 from .expiry import expiry_analytics
 from .greeks import black_scholes_greeks
 from .ml import train
-from .models import OptionChainSnapshot, OptionTrade, OptionTradeEvidence, PaperSignal, SmartAlert, SmartAlertEvent, UserRiskProfile, RiskPreset, StrategyRiskBudget
+from .models import BrokerTradeFill, OptionChainSnapshot, OptionTrade, OptionTradeEvidence, PaperSignal, SmartAlert, SmartAlertEvent, UserRiskProfile, RiskPreset, StrategyRiskBudget
 from .permissions import IsBrokerAccountUser
 from .premium_ml import forecast_chain_premiums, train_premium_forecaster
 from .risk import calculate_position_risk
@@ -1016,6 +1016,65 @@ class SmartAlertEventListView(APIView):
         } for event in events])
 
 
+def _broker_fill_reconciliation(trade):
+    fills = getattr(trade, 'broker_fills_cache', None)
+    if fills is None:
+        fills = list(trade.broker_fills.all())
+    entry_fills = [item for item in fills if item.journal_role == BrokerTradeFill.ENTRY]
+    exit_fills = [item for item in fills if item.journal_role == BrokerTradeFill.EXIT]
+    entry_quantity = sum(item.quantity for item in entry_fills)
+    exit_quantity = sum(item.quantity for item in exit_fills)
+    entry_value = sum((Decimal(item.quantity) * item.price for item in entry_fills), Decimal('0'))
+    exit_value = sum((Decimal(item.quantity) * item.price for item in exit_fills), Decimal('0'))
+    entry_average = entry_value / entry_quantity if entry_quantity else None
+    exit_average = exit_value / exit_quantity if exit_quantity else None
+    matched_quantity = min(entry_quantity, exit_quantity)
+    direction = Decimal('1') if trade.side == 'BUY' else Decimal('-1')
+    gross_pnl = None
+    manual_charges_allocated = None
+    net_after_manual_charges = None
+    if matched_quantity and entry_average is not None and exit_average is not None:
+        gross_pnl = (exit_average - entry_average) * matched_quantity * direction
+        manual_charges_allocated = (
+            trade.charges * Decimal(matched_quantity) / Decimal(trade.quantity)
+            if trade.quantity else Decimal('0')
+        )
+        net_after_manual_charges = gross_pnl - manual_charges_allocated
+    if not fills:
+        status_value = 'UNLINKED'
+    elif entry_quantity == trade.quantity and exit_quantity == trade.quantity:
+        status_value = 'FULLY_RECONCILED'
+    elif entry_quantity or exit_quantity:
+        status_value = 'PARTIALLY_RECONCILED'
+    else:
+        status_value = 'UNLINKED'
+    return {
+        'status': status_value,
+        'entry_fill_count': len(entry_fills),
+        'exit_fill_count': len(exit_fills),
+        'entry_quantity': entry_quantity,
+        'exit_quantity': exit_quantity,
+        'matched_closed_quantity': matched_quantity,
+        'remaining_open_quantity': max(entry_quantity - exit_quantity, 0),
+        'entry_average_price': round(float(entry_average), 4) if entry_average is not None else None,
+        'exit_average_price': round(float(exit_average), 4) if exit_average is not None else None,
+        'gross_realized_pnl': round(float(gross_pnl), 2) if gross_pnl is not None else None,
+        'manual_charges_allocated': round(float(manual_charges_allocated), 2) if manual_charges_allocated is not None else None,
+        'net_after_manual_charges': round(float(net_after_manual_charges), 2) if net_after_manual_charges is not None else None,
+        'charges_source': 'USER_ENTERED_JOURNAL_CHARGES',
+        'limitation': 'Upstox historical trade fills do not provide the complete broker charge ledger here. Net P&L subtracts only the journal charges entered by the user; gross fill P&L is the broker-fill-derived figure.',
+        'fills': [{
+            'id': item.id,
+            'broker_trade_id': item.broker_trade_id,
+            'trade_date': item.trade_date.isoformat(),
+            'transaction_type': item.transaction_type,
+            'quantity': item.quantity,
+            'price': str(item.price),
+            'role': item.journal_role,
+        } for item in fills],
+    }
+
+
 def _serialize_option_trade(trade):
     closed = trade.exit_premium is not None
     gross = None
@@ -1051,6 +1110,7 @@ def _serialize_option_trade(trade):
         'status': 'CLOSED' if closed else 'OPEN',
         'gross_pnl': round(float(gross), 2) if gross is not None else None,
         'net_pnl': round(float(net), 2) if net is not None else None,
+        'broker_fill_reconciliation': _broker_fill_reconciliation(trade),
     }
 
 
@@ -1095,6 +1155,7 @@ def _option_journal_signal_attribution(trades):
     underlying_outcomes = {}
     premium_statuses = {}
     associated_net_pnl = {}
+    broker_fill_gross_pnl = {}
     for trade in linked:
         signal = trade.paper_signal
         outcome = signal.outcome
@@ -1105,6 +1166,9 @@ def _option_journal_signal_attribution(trades):
             direction = 1 if trade.side == 'BUY' else -1
             net = (trade.exit_premium - trade.entry_premium) * trade.quantity * direction - trade.charges
             associated_net_pnl[outcome] = associated_net_pnl.get(outcome, Decimal('0')) + net
+        fill_pnl = _broker_fill_reconciliation(trade).get('gross_realized_pnl')
+        if fill_pnl is not None:
+            broker_fill_gross_pnl[outcome] = broker_fill_gross_pnl.get(outcome, 0.0) + float(fill_pnl)
     return {
         'linked_trade_count': len(linked),
         'underlying_signal_outcomes': underlying_outcomes,
@@ -1112,9 +1176,13 @@ def _option_journal_signal_attribution(trades):
         'closed_trade_net_pnl_by_signal_outcome': {
             key: round(float(value), 2) for key, value in associated_net_pnl.items()
         },
+        'broker_fill_gross_realized_pnl_by_signal_outcome': {
+            key: round(value, 2) for key, value in broker_fill_gross_pnl.items()
+        },
         'method': (
             'Associational grouping only. Paper-signal underlying outcomes and option premium marks are not proof '
-            'that a journal trade was filled because of the signal; closed P&L uses manual journal fills and charges.'
+            'that a journal trade was filled because of the signal; manual journal P&L uses user-entered prices/charges, '
+            'while broker-fill P&L is gross and excludes unprovided broker charges.'
         ),
     }
 
@@ -1123,7 +1191,7 @@ class OptionTradeJournalView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-        trades = list(OptionTrade.objects.filter(user=request.user).select_related('paper_signal'))
+        trades = list(OptionTrade.objects.filter(user=request.user).select_related('paper_signal').prefetch_related('broker_fills'))
         return Response({
             'trades': [_serialize_option_trade(trade) for trade in trades],
             'performance': _option_journal_performance(trades),
@@ -1822,6 +1890,172 @@ class BrokerHistoricalTradesView(APIView):
         except MarketDataError as exc:
             return Response({'source': 'upstox', 'status': 'UNAVAILABLE', 'detail': str(exc)},
                             status=status.HTTP_503_SERVICE_UNAVAILABLE)
+
+
+class BrokerHistoricalTradesImportView(APIView):
+    """Import one validated Upstox executed-fills page into the private local database."""
+    permission_classes = [IsAuthenticated, IsBrokerAccountUser]
+
+    def post(self, request):
+        history_response = BrokerHistoricalTradesView().get(request)
+        if history_response.status_code != status.HTTP_200_OK:
+            return history_response
+        created = 0
+        updated = 0
+        skipped = list(history_response.data.get('skipped_rows') or [])
+        with transaction.atomic():
+            for index, item in enumerate(history_response.data.get('trades') or []):
+                broker_trade_id = str(item.get('trade_id') or '').strip()
+                if not broker_trade_id:
+                    skipped.append({'row': index, 'reason': 'Broker trade ID is missing; row cannot be imported idempotently.'})
+                    continue
+                defaults = {
+                    'trade_date': date.fromisoformat(item['trade_date']),
+                    'exchange': item.get('exchange') or '',
+                    'segment': item.get('segment') or '',
+                    'transaction_type': item['transaction_type'],
+                    'quantity': item['quantity'],
+                    'price': Decimal(str(item['price'])),
+                    'amount': Decimal(str(item['amount'])) if item.get('amount') is not None else None,
+                    'scrip_name': item.get('scrip_name') or '',
+                    'symbol': item.get('symbol') or '',
+                    'option_type': item.get('option_type') or '',
+                    'strike_price': Decimal(str(item['strike_price'])) if item.get('strike_price') is not None else None,
+                    'expiry': item.get('expiry') or '',
+                    'isin': item.get('isin') or '',
+                    'instrument_token': item.get('instrument_token') or '',
+                }
+                _, was_created = BrokerTradeFill.objects.update_or_create(
+                    user=request.user,
+                    broker_trade_id=broker_trade_id,
+                    defaults=defaults,
+                )
+                if was_created:
+                    created += 1
+                else:
+                    updated += 1
+        return Response({
+            'source': 'upstox',
+            'status': 'PARTIAL' if skipped else 'IMPORTED',
+            'created': created,
+            'updated': updated,
+            'skipped_rows': skipped,
+            'query': history_response.data.get('query'),
+            'pagination': history_response.data.get('pagination'),
+            'detail': 'Broker fills are stored privately and deduplicated by account owner plus broker trade ID. Importing fills does not change journal trades or submit broker orders.',
+        }, status=status.HTTP_200_OK)
+
+
+class BrokerTradeFillListView(APIView):
+    permission_classes = [IsAuthenticated, IsBrokerAccountUser]
+
+    def get(self, request):
+        try:
+            limit = int(request.query_params.get('limit', '200'))
+        except (TypeError, ValueError):
+            return Response({'detail': 'limit must be an integer.'}, status=status.HTTP_400_BAD_REQUEST)
+        if limit < 1 or limit > 500:
+            return Response({'detail': 'limit must be between 1 and 500.'}, status=status.HTTP_400_BAD_REQUEST)
+        fills = BrokerTradeFill.objects.filter(user=request.user).select_related('journal_trade')[:limit]
+        return Response({
+            'source': 'upstox',
+            'count': len(fills),
+            'fills': [{
+                'id': item.id,
+                'broker_trade_id': item.broker_trade_id,
+                'trade_date': item.trade_date.isoformat(),
+                'exchange': item.exchange,
+                'segment': item.segment,
+                'transaction_type': item.transaction_type,
+                'quantity': item.quantity,
+                'price': str(item.price),
+                'amount': str(item.amount) if item.amount is not None else None,
+                'scrip_name': item.scrip_name,
+                'symbol': item.symbol,
+                'option_type': item.option_type,
+                'strike_price': str(item.strike_price) if item.strike_price is not None else None,
+                'expiry': item.expiry,
+                'instrument_token': item.instrument_token,
+                'journal_trade_id': item.journal_trade_id,
+                'journal_role': item.journal_role or None,
+            } for item in fills],
+            'disclaimer': 'Private local copy of broker-reported executions. Only Upstox fills are imported; no Yahoo/demo fills are synthesized.',
+        })
+
+
+class BrokerTradeFillLinkView(APIView):
+    """Explicitly link selected broker option fills to one owner-scoped journal trade."""
+    permission_classes = [IsAuthenticated, IsBrokerAccountUser]
+
+    def post(self, request):
+        raw_ids = request.data.get('fill_ids')
+        role = str(request.data.get('role') or '').upper()
+        if not isinstance(raw_ids, list) or not 1 <= len(raw_ids) <= 100:
+            return Response({'detail': 'Provide between 1 and 100 local broker fill IDs.'}, status=status.HTTP_400_BAD_REQUEST)
+        if role not in (BrokerTradeFill.ENTRY, BrokerTradeFill.EXIT):
+            return Response({'detail': 'role must be ENTRY or EXIT.'}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            journal_trade_id = int(request.data.get('journal_trade_id'))
+            fill_ids = [int(value) for value in raw_ids]
+        except (TypeError, ValueError):
+            return Response({'detail': 'journal_trade_id and fill_ids must be integers.'}, status=status.HTTP_400_BAD_REQUEST)
+        if len(set(fill_ids)) != len(fill_ids):
+            return Response({'detail': 'fill_ids must not contain duplicates.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        with transaction.atomic():
+            trade = OptionTrade.objects.select_for_update().filter(user=request.user, id=journal_trade_id).first()
+            if trade is None:
+                return Response({'detail': 'Journal trade not found for this account.'}, status=status.HTTP_404_NOT_FOUND)
+            fills = list(
+                BrokerTradeFill.objects.select_for_update().filter(user=request.user, id__in=fill_ids)
+            )
+            if len(fills) != len(fill_ids):
+                return Response({'detail': 'One or more broker fills were not found for this account.'}, status=status.HTTP_404_NOT_FOUND)
+
+            expected_side = trade.side if role == BrokerTradeFill.ENTRY else ('SELL' if trade.side == 'BUY' else 'BUY')
+            for fill in fills:
+                symbol = str(fill.symbol or fill.scrip_name or '').strip().upper()
+                if not symbol.startswith(trade.underlying.upper()):
+                    return Response({'detail': f'Fill {fill.broker_trade_id} does not match journal underlying {trade.underlying}.'}, status=status.HTTP_400_BAD_REQUEST)
+                if fill.option_type.upper() != trade.option_type or fill.strike_price is None or fill.strike_price != trade.strike or fill.expiry != trade.expiry:
+                    return Response({'detail': f'Fill {fill.broker_trade_id} does not match the journal option type, strike and expiry.'}, status=status.HTTP_400_BAD_REQUEST)
+                if fill.transaction_type != expected_side:
+                    return Response({'detail': f'Fill {fill.broker_trade_id} has side {fill.transaction_type}; {role} requires {expected_side} for this journal trade.'}, status=status.HTTP_400_BAD_REQUEST)
+                if fill.journal_trade_id not in (None, trade.id):
+                    return Response({'detail': f'Fill {fill.broker_trade_id} is already linked to another journal trade.'}, status=status.HTTP_409_CONFLICT)
+                if fill.journal_trade_id == trade.id and fill.journal_role not in ('', role):
+                    return Response({'detail': f'Fill {fill.broker_trade_id} is already linked as {fill.journal_role}.'}, status=status.HTTP_409_CONFLICT)
+
+            existing_role_fills = list(BrokerTradeFill.objects.filter(
+                user=request.user, journal_trade=trade, journal_role=role,
+            ))
+            existing_ids = {item.id for item in existing_role_fills}
+            role_quantity = sum(item.quantity for item in existing_role_fills)
+            role_quantity += sum(item.quantity for item in fills if item.id not in existing_ids)
+            if role_quantity > trade.quantity:
+                return Response({'detail': f'Linked {role.lower()} fills total {role_quantity}, exceeding journal quantity {trade.quantity}.'}, status=status.HTTP_400_BAD_REQUEST)
+
+            if role == BrokerTradeFill.EXIT:
+                entry_quantity = sum(item.quantity for item in BrokerTradeFill.objects.filter(
+                    user=request.user, journal_trade=trade, journal_role=BrokerTradeFill.ENTRY,
+                ))
+                if role_quantity > entry_quantity:
+                    return Response({'detail': 'Exit fills cannot exceed the quantity already linked as entry fills.'}, status=status.HTTP_400_BAD_REQUEST)
+
+            for fill in fills:
+                if fill.journal_trade_id is None:
+                    fill.journal_trade = trade
+                    fill.journal_role = role
+                    fill.save(update_fields=['journal_trade', 'journal_role'])
+
+            trade.refresh_from_db()
+            trade.broker_fills_cache = list(trade.broker_fills.all())
+            return Response({
+                'trade': _serialize_option_trade(trade),
+                'linked_fill_count': len(fills),
+                'role': role,
+                'detail': 'Selected broker fills were linked to this journal trade. Journal entry/exit prices are not overwritten; broker-fill P&L is reported separately.',
+            })
 
 
 class BrokerPortfolioFundsView(APIView):

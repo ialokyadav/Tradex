@@ -131,6 +131,15 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
   const [brokerTradeSegment, setBrokerTradeSegment] = useState('FO');
   const [brokerTradePage, setBrokerTradePage] = useState(1);
   const [brokerTradePageSize, setBrokerTradePageSize] = useState(100);
+  const [localBrokerFills, setLocalBrokerFills] = useState(null);
+  const [localBrokerFillsLoading, setLocalBrokerFillsLoading] = useState(false);
+  const [brokerFillsImporting, setBrokerFillsImporting] = useState(false);
+  const [brokerFillsLinking, setBrokerFillsLinking] = useState(false);
+  const [brokerFillsMessage, setBrokerFillsMessage] = useState('');
+  const [brokerFillsError, setBrokerFillsError] = useState('');
+  const [selectedBrokerFillIds, setSelectedBrokerFillIds] = useState([]);
+  const [brokerFillJournalTradeId, setBrokerFillJournalTradeId] = useState('');
+  const [brokerFillLinkRole, setBrokerFillLinkRole] = useState('ENTRY');
   const [chargeSchedule, setChargeSchedule] = useState({ brokerage_per_order: '0', exchange_transaction_percent: '0', stt_percent: '0', gst_percent: '0', sebi_per_crore: '0', stamp_duty_percent: '0' });
   const [greeksSurface, setGreeksSurface] = useState(null);
   const [strategyPresets, setStrategyPresets] = useState([]);
@@ -692,6 +701,99 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
       if (!response.ok && response.status !== 204) throw new Error('Unable to delete journal trade.');
       await loadOptionJournal();
     } catch (err) { setError(err.message); }
+  }
+
+  async function loadBrokerTradeHistory(page = 1) {
+    const token = localStorage.getItem('tradex_token');
+    if (!token) { setBrokerTradeHistoryError('Sign in to view your Upstox executed fills.'); return; }
+    if (provider !== 'upstox') { setBrokerTradeHistoryError('Executed broker fills are available only through Upstox.'); return; }
+    setBrokerTradeHistoryLoading(true);
+    setBrokerTradeHistoryError('');
+    try {
+      const query = new URLSearchParams({
+        start_date: brokerTradeStartDate,
+        end_date: brokerTradeEndDate,
+        segment: brokerTradeSegment,
+        page_number: String(page),
+        page_size: String(brokerTradePageSize),
+      });
+      const response = await fetch(`${API}/api/options/portfolio/broker/trades/?${query}`, {
+        headers: { Authorization: `Token ${token}` },
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Unable to load Upstox executed fills.');
+      setBrokerTradeHistory(data);
+      setBrokerTradePage(page);
+    } catch (err) { setBrokerTradeHistoryError(err.message); }
+    finally { setBrokerTradeHistoryLoading(false); }
+  }
+
+  async function loadLocalBrokerFills() {
+    const token = localStorage.getItem('tradex_token');
+    if (!token) { setBrokerFillsError('Sign in to view locally imported broker fills.'); return; }
+    setLocalBrokerFillsLoading(true);
+    setBrokerFillsError('');
+    try {
+      const response = await fetch(`${API}/api/options/portfolio/broker/fills/?limit=500`, {
+        headers: { Authorization: `Token ${token}` },
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Unable to load local broker fills.');
+      setLocalBrokerFills(data);
+    } catch (err) { setBrokerFillsError(err.message); }
+    finally { setLocalBrokerFillsLoading(false); }
+  }
+
+  async function importBrokerTradeHistoryPage() {
+    const token = localStorage.getItem('tradex_token');
+    if (!token || !brokerTradeHistory) return;
+    setBrokerFillsImporting(true);
+    setBrokerFillsError('');
+    setBrokerFillsMessage('');
+    try {
+      const query = new URLSearchParams({
+        start_date: brokerTradeStartDate,
+        end_date: brokerTradeEndDate,
+        segment: brokerTradeSegment,
+        page_number: String(brokerTradePage),
+        page_size: String(brokerTradePageSize),
+      });
+      const response = await fetch(`${API}/api/options/portfolio/broker/fills/import/?${query}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Token ${token}` },
+        body: JSON.stringify({}),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Unable to import broker fills.');
+      setBrokerFillsMessage(`Imported ${data.created} new fills; refreshed ${data.updated} existing fills. ${data.skipped_rows?.length || 0} rows skipped.`);
+      await loadLocalBrokerFills();
+    } catch (err) { setBrokerFillsError(err.message); }
+    finally { setBrokerFillsImporting(false); }
+  }
+
+  async function linkSelectedBrokerFills() {
+    const token = localStorage.getItem('tradex_token');
+    if (!token || !selectedBrokerFillIds.length || !brokerFillJournalTradeId) return;
+    setBrokerFillsLinking(true);
+    setBrokerFillsError('');
+    setBrokerFillsMessage('');
+    try {
+      const response = await fetch(`${API}/api/options/portfolio/broker/fills/link/`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Token ${token}` },
+        body: JSON.stringify({
+          journal_trade_id: Number(brokerFillJournalTradeId),
+          role: brokerFillLinkRole,
+          fill_ids: selectedBrokerFillIds,
+        }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Unable to link selected fills.');
+      setBrokerFillsMessage(data.detail || 'Broker fills linked to journal trade.');
+      setSelectedBrokerFillIds([]);
+      await Promise.all([loadLocalBrokerFills(), loadOptionJournal()]);
+    } catch (err) { setBrokerFillsError(err.message); }
+    finally { setBrokerFillsLinking(false); }
   }
 
   async function loadBrokerPortfolio() {
@@ -1684,6 +1786,7 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
     if (tab === 'history' && provider === 'upstox') refreshHistory();
     if (tab === 'strategy') loadStrategyPresets();
     if (tab === 'journal') { loadOptionJournal(); loadStrategyPresets(); loadPaperSignals(); }
+    if (tab === 'fills' && provider === 'upstox') { loadLocalBrokerFills(); loadOptionJournal(); }
     if (tab === 'paper') loadPaperSignals();
     if (tab === 'contracts' && provider === 'upstox') loadContracts();
   }, [tab, provider]);
@@ -2361,10 +2464,23 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
           <div><small>SKIPPED ROWS</small><b>{brokerTradeHistory.skipped_rows?.length || 0}</b></div>
         </div>
         {brokerTradeHistory.trades?.length ? <div className="options-table-wrap"><table className="options-table"><thead><tr><th>TRADE DATE</th><th>INSTRUMENT</th><th>SEGMENT</th><th>CONTRACT</th><th>SIDE</th><th>QUANTITY</th><th>FILL PRICE</th><th>TRADE AMOUNT</th><th>TRADE ID</th></tr></thead><tbody>{brokerTradeHistory.trades.map((item,index)=><tr key={item.trade_id || item.instrument_token+'-'+item.trade_date+'-'+index}><td>{item.trade_date}</td><td>{item.symbol || item.scrip_name || item.instrument_token || '—'}</td><td>{item.segment || '—'}</td><td>{item.option_type ? item.option_type+' '+(item.strike_price ?? '')+' · '+(item.expiry || '') : item.expiry || '—'}</td><td className={item.transaction_type === 'BUY' ? 'positive' : 'negative'}>{item.transaction_type}</td><td>{fmt(item.quantity)}</td><td>{money(item.price)}</td><td>{money(item.amount)}</td><td>{item.trade_id || '—'}</td></tr>)}</tbody></table></div> : <div className="options-empty">No executed fills were returned for this page and date range.</div>}
+        <div className="options-toolbar"><button type="button" disabled={brokerFillsImporting || provider !== 'upstox' || !brokerTradeHistory.trades?.length} onClick={importBrokerTradeHistoryPage}>{brokerFillsImporting ? 'Importing page…' : 'Import this page to private journal'}</button></div>
         {brokerTradeHistory.skipped_rows?.length > 0 && <p className="options-footnote">Rows excluded after validation: {brokerTradeHistory.skipped_rows.map(item=>'row '+item.row+': '+item.reason).join(' · ')}</p>}
         <div className="options-toolbar"><button type="button" disabled={brokerTradeHistoryLoading || brokerTradePage <= 1} onClick={()=>loadBrokerTradeHistory(brokerTradePage-1)}>Previous page</button><button type="button" disabled={brokerTradeHistoryLoading || !brokerTradeHistory.pagination?.total_pages || brokerTradePage >= brokerTradeHistory.pagination.total_pages} onClick={()=>loadBrokerTradeHistory(brokerTradePage+1)}>Next page</button></div>
-        <p className="options-footnote">{brokerTradeHistory.disclaimer} Upstox exposes up to the last three financial years of history. This view does not infer realised P&amp;L, taxes, fees or tax lots.</p>
+        <p className="options-footnote">{brokerTradeHistory.disclaimer} Upstox exposes up to the last three financial years of history. Importing stores a private local copy for linking; it does not infer broker charges.</p>
       </>}
+      <section className="options-risk-policy">
+        <div className="options-panel-heading"><div><h3>Private imported fills · Journal reconciliation</h3><p>Import is idempotent by Upstox trade ID. Select option fills for the same NIFTY contract and link them as entry or exit to a journal trade.</p></div><button type="button" disabled={localBrokerFillsLoading} onClick={loadLocalBrokerFills}>{localBrokerFillsLoading ? 'Refreshing…' : 'Refresh imported fills'}</button></div>
+        {brokerFillsError && <div className="options-error">{brokerFillsError}</div>}
+        {brokerFillsMessage && <div className="options-empty">{brokerFillsMessage}</div>}
+        <div className="options-toolbar strategy-inputs">
+          <label>Journal trade <select value={brokerFillJournalTradeId} onChange={event=>setBrokerFillJournalTradeId(event.target.value)}><option value="">Choose journal trade</option>{(journalData?.trades || []).map(trade=><option key={trade.id} value={trade.id}>{trade.underlying} {trade.strike} {trade.option_type} {trade.expiry} · {trade.side} · qty {trade.quantity}</option>)}</select></label>
+          <label>Fill role <select value={brokerFillLinkRole} onChange={event=>setBrokerFillLinkRole(event.target.value)}><option value="ENTRY">Entry fills</option><option value="EXIT">Exit fills</option></select></label>
+          <button type="button" disabled={brokerFillsLinking || !brokerFillJournalTradeId || !selectedBrokerFillIds.length} onClick={linkSelectedBrokerFills}>{brokerFillsLinking ? 'Linking…' : 'Link selected fills ('+selectedBrokerFillIds.length+')'}</button>
+        </div>
+        {localBrokerFills?.fills?.length ? <div className="options-table-wrap"><table className="options-table"><thead><tr><th>SELECT</th><th>DATE</th><th>INSTRUMENT</th><th>CONTRACT</th><th>SIDE</th><th>QTY</th><th>PRICE</th><th>JOURNAL LINK</th></tr></thead><tbody>{localBrokerFills.fills.map(item=><tr key={item.id}><td><input type="checkbox" disabled={!!item.journal_trade_id || !['CE','PE'].includes(item.option_type) || !item.strike_price || !item.expiry} checked={selectedBrokerFillIds.includes(item.id)} onChange={event=>setSelectedBrokerFillIds(current=>event.target.checked ? [...current,item.id] : current.filter(id=>id!==item.id))}/></td><td>{item.trade_date}</td><td>{item.symbol || item.scrip_name || item.instrument_token || '—'}</td><td>{item.option_type ? item.option_type+' '+(item.strike_price ?? '')+' · '+(item.expiry || '') : 'Non-option fill'}</td><td className={item.transaction_type === 'BUY' ? 'positive' : 'negative'}>{item.transaction_type}</td><td>{fmt(item.quantity)}</td><td>{money(item.price)}</td><td>{item.journal_trade_id ? '#'+item.journal_trade_id+' · '+item.journal_role : 'Not linked'}</td></tr>)}</tbody></table></div> : <div className="options-empty">No locally imported fills yet. Load a broker history page above and import it.</div>}
+        <p className="options-footnote">Only fills owned by this account can be linked. The journal verifies underlying, option type, strike, expiry, side and total quantity. Fill-derived P&amp;L is reported separately; journal entry/exit prices are not overwritten. Historical fills do not contain the full broker charge ledger, so net P&amp;L uses only user-entered journal charges.</p>
+      </section>
     </>}
     {tab === 'journal' && <>
       <form className="options-toolbar strategy-inputs" onSubmit={createOptionTrade}>
@@ -2385,9 +2501,9 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
       {journalData && <>
         <div className="options-kpis"><div><small>NET REALIZED P&L</small><b className={journalData.performance.net_realized_pnl>=0?'positive':'negative'}>{money(journalData.performance.net_realized_pnl)}</b></div><div><small>WIN RATE</small><b>{journalData.performance.win_rate_percent == null?'—':fmt(journalData.performance.win_rate_percent)+'%'}</b></div><div><small>EXPECTANCY</small><b>{money(journalData.performance.expectancy_per_closed_trade)}</b></div><div><small>PROFIT FACTOR</small><b>{journalData.performance.profit_factor ?? '—'}</b></div><div><small>MAX DRAWDOWN</small><b>{money(journalData.performance.maximum_drawdown)}</b></div><div><small>OPEN / CLOSED</small><b>{journalData.performance.open_trades} / {journalData.performance.closed_trades}</b></div></div>
         <div className="options-empty">Manual records only. Close each trade using its actual exit premium and final charges. Open trades are excluded from realized performance.</div>
-        {journalData.paper_signal_attribution && <div className="options-empty">Paper-signal links: {journalData.paper_signal_attribution.linked_trade_count} trades · Underlying outcomes: {Object.entries(journalData.paper_signal_attribution.underlying_signal_outcomes || {}).map(([key, value]) => key + ' ' + value).join(' · ') || '—'} · Premium marks: {Object.entries(journalData.paper_signal_attribution.signal_premium_statuses || {}).map(([key, value]) => key + ' ' + value).join(' · ') || '—'}<small>{journalData.paper_signal_attribution.method}</small></div>}
+        {journalData.paper_signal_attribution && <div className="options-empty">Paper-signal links: {journalData.paper_signal_attribution.linked_trade_count} trades · Underlying outcomes: {Object.entries(journalData.paper_signal_attribution.underlying_signal_outcomes || {}).map(([key, value]) => key + ' ' + value).join(' · ') || '—'} · Premium marks: {Object.entries(journalData.paper_signal_attribution.signal_premium_statuses || {}).map(([key, value]) => key + ' ' + value).join(' · ') || '—'} · Broker-fill gross P&amp;L by signal outcome: {Object.entries(journalData.paper_signal_attribution.broker_fill_gross_realized_pnl_by_signal_outcome || {}).map(([key, value]) => key + ' ' + money(value)).join(' · ') || '—'}<small>{journalData.paper_signal_attribution.method}</small></div>}
         {journalData.trades.length ? journalData.trades.map(trade=><div className="options-toolbar strategy-inputs" key={trade.id}>
-          <b>{trade.underlying} {trade.strike} {trade.option_type} · {trade.side}</b><span>{trade.status}</span><span>{trade.strategy_id ? (strategyPresets.find(item=>item.id===trade.strategy_id)?.name || trade.strategy_id) : 'No strategy budget'}</span><span>Entry {money(trade.entry_premium)} × {trade.quantity}</span>
+          <b>{trade.underlying} {trade.strike} {trade.option_type} · {trade.side}</b><span>{trade.status}</span><span>{trade.strategy_id ? (strategyPresets.find(item=>item.id===trade.strategy_id)?.name || trade.strategy_id) : 'No strategy budget'}</span><span>Entry {money(trade.entry_premium)} × {trade.quantity}</span>{trade.broker_fill_reconciliation?.status !== 'UNLINKED' && <p className="options-footnote">Broker fills: {trade.broker_fill_reconciliation.status} · entry {trade.broker_fill_reconciliation.entry_quantity}/{trade.quantity} · exit {trade.broker_fill_reconciliation.exit_quantity}/{trade.quantity} · gross realised {money(trade.broker_fill_reconciliation.gross_realized_pnl)} · after manual charges {money(trade.broker_fill_reconciliation.net_after_manual_charges)}</p>}
           {trade.status==='OPEN' ? <><label>Exit premium <input type="number" min="0.01" step="any" value={exitPremiums[trade.id] || ''} onChange={e=>setExitPremiums({...exitPremiums,[trade.id]:e.target.value})}/></label><button onClick={()=>closeOptionTrade(trade.id,trade.charges)}>Close trade</button></> : <span className={trade.net_pnl>=0?'positive':'negative'}>Net {money(trade.net_pnl)}</span>}
           <div className="options-toolbar strategy-inputs">
             <span>Tags: {(trade.tags || []).join(', ') || '—'} · Review: {trade.review_status || 'PENDING'}</span>
