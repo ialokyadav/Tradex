@@ -53,7 +53,7 @@ function sessionVwapSeries(candles) {
   });
 }
 
-export default function PriceChart({ stock, provider, sharedCrosshairTime = null, onCrosshairTimeChange }) {
+export default function PriceChart({ stock, provider, sharedCrosshairTime = null, onCrosshairTimeChange, lightweight = false }) {
   const [range, setRange] = useState('15m');
   const [showZones, setShowZones] = useState(true);
   const [candles, setCandles] = useState([]);
@@ -112,6 +112,26 @@ export default function PriceChart({ stock, provider, sharedCrosshairTime = null
 
     setReviewAnnotations([]);
     const refresh = () => {
+      if (lightweight) {
+        return fetch(API + '/api/market/candles/' + encodeURIComponent(stock.symbol) + '/?interval=' + interval + '&outputsize=180&provider=' + encodeURIComponent(provider))
+          .then(response => {
+            if (!response.ok) throw new Error('No candle feed');
+            return response.json();
+          })
+          .then(payload => {
+            if (!alive) return;
+            if (payload.candles?.length > 5) {
+              setCandles(payload.candles);
+              setChartSource(payload.source || provider);
+            } else {
+              setCandles([]);
+              setChartSource('unavailable');
+            }
+          })
+          .catch(() => {
+            if (alive) { setCandles([]); setChartSource('unavailable'); }
+          });
+      }
       const token = localStorage.getItem('tradex_token');
       const reviewRequest = token
         ? fetch(API + '/api/smc/review-journal/?symbol=' + encodeURIComponent(stock.symbol) + '&limit=100', {
@@ -182,7 +202,7 @@ export default function PriceChart({ stock, provider, sharedCrosshairTime = null
       alive = false;
       clearInterval(timer);
     };
-  }, [stock.symbol, range, provider, API]);
+  }, [stock.symbol, range, provider, API, lightweight]);
   
   useEffect(() => {
     try { localStorage.setItem('tradex_chart_indicators', JSON.stringify(indicators)); } catch { /* Browser storage may be disabled. */ }
