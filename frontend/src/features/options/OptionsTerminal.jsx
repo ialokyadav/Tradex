@@ -1145,6 +1145,20 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
   function applyStrategyPreset() {
     const preset = strategyPresets.find(item => item.id === selectedPreset);
     if (!preset) return;
+    if (preset.legs.some(leg => leg.type === 'EQ')) {
+      setLegs(preset.legs.map(leg => ({
+        type: leg.type,
+        side: leg.side,
+        strike: '',
+        premium: '',
+        quantity: String(leg.ratio || 1),
+      })));
+      setPayoff(null);
+      setChargeResult(null);
+      setError('Equity-leg presets need actual stock and matching option quotes for the same underlying. No NIFTY chain prices are auto-filled; enter each leg manually.');
+      setTab('strategy');
+      return;
+    }
     const rows = chain?.chain || [];
     const atmIndex = rows.findIndex(row => row.strike === chain?.atm_strike);
     if (atmIndex < 0) { setError('Load the Upstox option chain before applying a preset.'); return; }
