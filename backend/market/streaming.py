@@ -301,6 +301,7 @@ def run_upstox_market_stream(instrument_keys=None, mode='full'):
             opened_at = time.monotonic()
             connection_count += 1
             last_tick_at = None
+            last_message_at = None
             last_status_write = 0.0
             current_error = None
             request = subscription_message(keys, mode)
@@ -379,7 +380,7 @@ def run_upstox_market_stream(instrument_keys=None, mode='full'):
 
         def on_error(ws, error):
             nonlocal current_error, fatal_error
-            message = str(error)
+            message = str(error).replace(token, '[REDACTED]') if token else str(error)
             current_error = message[:240]
             if any(marker in message.lower() for marker in ('401', '403', 'unauthorized', 'forbidden')):
                 fatal_error = 'Upstox rejected the WebSocket credentials or permissions. Update UPSTOX_ACCESS_TOKEN and restart the worker.'
