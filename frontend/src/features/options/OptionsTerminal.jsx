@@ -93,6 +93,8 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
   const [marginLegs, setMarginLegs] = useState([{ instrument_key: '', quantity: '', transaction_type: 'BUY', price: '' }]);
   const [marginEstimate, setMarginEstimate] = useState(null);
   const [marginEstimateLoading, setMarginEstimateLoading] = useState(false);
+  const [brokerPortfolioMargin, setBrokerPortfolioMargin] = useState(null);
+  const [brokerPortfolioMarginLoading, setBrokerPortfolioMarginLoading] = useState(false);
   const [chargeSchedule, setChargeSchedule] = useState({ brokerage_per_order: '0', exchange_transaction_percent: '0', stt_percent: '0', gst_percent: '0', sebi_per_crore: '0', stamp_duty_percent: '0' });
   const [greeksSurface, setGreeksSurface] = useState(null);
   const [strategyPresets, setStrategyPresets] = useState([]);
@@ -344,6 +346,27 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
       setMarginEstimate(data);
     } catch (err) { setError(err.message); }
     finally { setMarginEstimateLoading(false); }
+  }
+
+  async function estimateLiveBrokerPortfolioMargin() {
+    const token = localStorage.getItem('tradex_token');
+    if (!token) { setError('Sign in to request your account-linked Upstox portfolio margin estimate.'); return; }
+    if (provider !== 'upstox') { setError('Live broker portfolio margin requires Upstox. Yahoo Finance has no account margin API.'); return; }
+    setBrokerPortfolioMarginLoading(true);
+    setBrokerPortfolioMargin(null);
+    setError('');
+    try {
+      const response = await fetch(`${API}/api/options/portfolio/broker/margin-estimate/`, {
+        headers: { Authorization: `Token ${token}` },
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Live broker portfolio margin estimate unavailable.');
+      setBrokerPortfolioMargin(data);
+    } catch (err) {
+      setError(err.message || 'Live broker portfolio margin estimate unavailable.');
+    } finally {
+      setBrokerPortfolioMarginLoading(false);
+    }
   }
 
   function updateMarginLeg(index, field, value) {
@@ -2057,6 +2080,21 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
 
     {tab === 'margin' && <>
       <div className="options-panel-heading"><div><h3>Official Upstox basket margin estimate</h3><p>Uses the broker's read-only margin calculator for hypothetical NIFTY CE/PE legs. Access is restricted to staff or usernames in TRADEX_BROKER_API_ALLOWED_USERS. It does not place or modify orders.</p></div><button type="button" onClick={loadContracts} disabled={contractsLoading || provider !== 'upstox'}>{contractsLoading ? 'Loading contracts…' : 'Refresh contract master'}</button></div>
+      <section className="options-risk-policy">
+        <div className="options-panel-heading"><div><h3>Current broker portfolio margin</h3><p>Requests an official read-only Upstox margin estimate for supported open F&amp;O positions, including eligible equity/index options and equity/index/currency/commodity futures. Unsupported positions are listed, never substituted.</p></div><button type="button" onClick={estimateLiveBrokerPortfolioMargin} disabled={brokerPortfolioMarginLoading || provider !== 'upstox'}>{brokerPortfolioMarginLoading ? 'Requesting broker estimate…' : 'Sync live portfolio margin'}</button></div>
+        {provider !== 'upstox' && <div className="options-empty">Switch to Upstox to request current broker portfolio margin. No Yahoo or demo estimate is shown.</div>}
+        {brokerPortfolioMargin && <>
+          {brokerPortfolioMargin.status === 'NO_ELIGIBLE_POSITIONS' ? <div className="options-empty">{brokerPortfolioMargin.detail}</div> : <div className="options-kpis">
+            <div><small>REQUIRED MARGIN</small><b>{money(brokerPortfolioMargin.margin?.required_margin)}</b></div>
+            <div><small>FINAL MARGIN</small><b>{money(brokerPortfolioMargin.margin?.final_margin)}</b></div>
+            <div><small>ELIGIBLE OPEN LEGS</small><b>{brokerPortfolioMargin.instrument_count}</b></div>
+            <div><small>STATUS</small><b>{brokerPortfolioMargin.status}</b></div>
+          </div>}
+          {brokerPortfolioMargin.instruments?.length > 0 && <div className="options-table-wrap"><table className="options-table"><thead><tr><th>INSTRUMENT</th><th>QUANTITY</th><th>SIDE</th><th>PRODUCT</th></tr></thead><tbody>{brokerPortfolioMargin.instruments.map(item=><tr key={item.instrument_key+'-'+item.product}><td>{item.instrument_key}</td><td>{fmt(item.quantity)}</td><td>{item.transaction_type}</td><td>{item.product}</td></tr>)}</tbody></table></div>}
+          {brokerPortfolioMargin.skipped_positions?.length > 0 && <p className="options-footnote">Excluded positions: {brokerPortfolioMargin.skipped_positions.map(item=>item.instrument+': '+item.reason).join(' · ')}</p>}
+          <p className="options-footnote">{brokerPortfolioMargin.disclaimer || brokerPortfolioMargin.detail}</p>
+        </>}
+      </section>
       {provider !== 'upstox' && <div className="options-empty">Switch to Upstox to request official broker margin estimates. No Yahoo or estimated substitute is shown.</div>}
       <form className="options-toolbar strategy-inputs" onSubmit={estimateBrokerMargin}>
         <label>Product <select value={marginProduct} onChange={e=>setMarginProduct(e.target.value)}><option value="I">Intraday (I)</option><option value="D">Carry-forward (D)</option></select></label>

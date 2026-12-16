@@ -2326,6 +2326,98 @@ class OfficialMarginQuantityValidationTests(TestCase):
         get_provider_mock.assert_not_called()
 
 
+class BrokerPortfolioMarginEstimateAPITests(TestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(
+            username='broker-margin-portfolio', password='test-password-123', is_staff=True,
+        )
+        self.client = APIClient()
+        self.client.force_authenticate(user=self.user)
+
+    @patch('ai_options.views.get_provider')
+    def test_estimates_current_supported_equity_index_and_commodity_positions(self, get_provider_mock):
+        provider = Mock()
+        provider.portfolio_snapshot.return_value = {
+            'captured_at': '2026-12-16T10:00:00+05:30',
+            'positions': [
+                {'instrument_token': 'NSE_FO|NIFTYCE', 'trading_symbol': 'NIFTY CE', 'quantity': 50, 'product': 'D'},
+                {'instrument_token': 'MCX_FO|GOLD27', 'trading_symbol': 'GOLD FUT', 'quantity': -1, 'product': 'D'},
+                {'instrument_token': 'NSE_EQ|SBIN', 'trading_symbol': 'SBIN', 'quantity': 10, 'product': 'D'},
+            ],
+        }
+        provider.option_contracts_for_keys.return_value = {
+            'NSE_FO|NIFTYCE': {
+                'instrument_key': 'NSE_FO|NIFTYCE', 'segment': 'NSE_FO',
+                'instrument_type': 'CE', 'underlying_type': 'INDEX', 'lot_size': 25,
+            },
+            'MCX_FO|GOLD27': {
+                'instrument_key': 'MCX_FO|GOLD27', 'segment': 'MCX_FO',
+                'instrument_type': 'FUT', 'underlying_type': 'COM', 'lot_size': 1,
+            },
+        }
+        provider.margin_estimate.return_value = {
+            'required_margin': 50000,
+            'final_margin': 45000,
+            'margins': [],
+        }
+        get_provider_mock.return_value = provider
+
+        response = self.client.get('/api/options/portfolio/broker/margin-estimate/')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['status'], 'PARTIAL_BROKER_ESTIMATE')
+        self.assertEqual(response.data['instrument_count'], 2)
+        self.assertEqual(response.data['margin']['required_margin'], 50000)
+        self.assertEqual(response.data['instruments'], [
+            {'instrument_key': 'MCX_FO|GOLD27', 'quantity': 1, 'transaction_type': 'SELL', 'product': 'D'},
+            {'instrument_key': 'NSE_FO|NIFTYCE', 'quantity': 50, 'transaction_type': 'BUY', 'product': 'D'},
+        ])
+        self.assertTrue(any('instrument master' in item['reason'] for item in response.data['skipped_positions']))
+        provider.margin_estimate.assert_called_once_with(response.data['instruments'])
+
+    @patch('ai_options.views.get_provider')
+    def test_rejects_invalid_lot_quantity_and_unsupported_contracts(self, get_provider_mock):
+        provider = Mock()
+        provider.portfolio_snapshot.return_value = {
+            'positions': [
+                {'instrument_token': 'NSE_FO|NIFTYCE', 'trading_symbol': 'NIFTY CE', 'quantity': 30, 'product': 'D'},
+                {'instrument_token': 'MCX_FO|GOLDCE', 'trading_symbol': 'GOLD CE', 'quantity': 1, 'product': 'D'},
+            ],
+        }
+        provider.option_contracts_for_keys.return_value = {
+            'NSE_FO|NIFTYCE': {
+                'segment': 'NSE_FO', 'instrument_type': 'CE', 'underlying_type': 'INDEX', 'lot_size': 25,
+            },
+            'MCX_FO|GOLDCE': {
+                'segment': 'MCX_FO', 'instrument_type': 'CE', 'underlying_type': 'COM', 'lot_size': 1,
+            },
+        }
+        get_provider_mock.return_value = provider
+
+        response = self.client.get('/api/options/portfolio/broker/margin-estimate/')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['status'], 'NO_ELIGIBLE_POSITIONS')
+        self.assertEqual(response.data['instrument_count'], 0)
+        self.assertEqual(len(response.data['skipped_positions']), 2)
+        provider.margin_estimate.assert_not_called()
+
+    @patch('ai_options.views.get_provider')
+    def test_yahoo_mode_never_falls_back_to_estimated_or_demo_margin(self, get_provider_mock):
+        response = self.client.get('/api/options/portfolio/broker/margin-estimate/?provider=yahoo')
+        self.assertEqual(response.status_code, 400)
+        get_provider_mock.assert_not_called()
+
+    def test_requires_authentication_and_broker_account_allowlist(self):
+        self.client.force_authenticate(user=None)
+        response = self.client.get('/api/options/portfolio/broker/margin-estimate/')
+        self.assertEqual(response.status_code, 401)
+        user = get_user_model().objects.create_user(username='untrusted-margin-user', password='test-password-123')
+        self.client.force_authenticate(user=user)
+        response = self.client.get('/api/options/portfolio/broker/margin-estimate/')
+        self.assertEqual(response.status_code, 403)
+
+
 class BrokerPortfolioSnapshotAPITests(TestCase):
     def setUp(self):
         self.user = get_user_model().objects.create_user(username='broker-portfolio-user', password='test-password-123', is_staff=True)
