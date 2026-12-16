@@ -2296,21 +2296,23 @@ class OfficialOptionsMarginEstimateAPITests(TestCase):
 
 
 class OfficialMarginQuantityValidationTests(TestCase):
-    @patch('ai_options.views.get_option_contracts')
     @patch('ai_options.views.get_provider')
-    def test_fractional_quantity_is_rejected_before_broker_margin_call(self, get_provider_mock, contracts_mock):
+    def test_fractional_quantity_is_rejected_before_broker_margin_call(self, get_provider_mock):
         user = get_user_model().objects.create_user(username='fractional-margin', password='test-password-123', is_staff=True)
         client = APIClient()
         client.force_authenticate(user=user)
         expiry = (date.today() + timedelta(days=14)).isoformat()
-        contracts_mock.return_value = {
-            'contracts': [{
+        provider = get_provider_mock.return_value
+        provider.option_contracts_for_keys.return_value = {
+            'NSE_FO|NIFTY_CE': {
                 'instrument_key': 'NSE_FO|NIFTY_CE',
                 'expiry': expiry,
+                'segment': 'NSE_FO',
+                'underlying_type': 'INDEX',
                 'instrument_type': 'CE',
                 'lot_size': 25,
                 'freeze_quantity': 100,
-            }],
+            },
         }
         response = client.post('/api/options/risk/margin-estimate/', {
             'provider': 'upstox',
@@ -2323,7 +2325,32 @@ class OfficialMarginQuantityValidationTests(TestCase):
             }],
         }, format='json')
         self.assertEqual(response.status_code, 400)
-        get_provider_mock.assert_not_called()
+        provider.margin_estimate.assert_not_called()
+
+
+class MultiAssetMarginContractMasterAPITests(TestCase):
+    @patch('ai_options.views.get_provider')
+    def test_margin_scope_returns_only_live_supported_contract_types(self, get_provider_mock):
+        today = date.today()
+        get_provider_mock.return_value.option_contract_master.return_value = [
+            {'instrument_key': 'NSE_FO|NIFTYCE', 'trading_symbol': 'NIFTY CE', 'segment': 'NSE_FO', 'underlying_type': 'INDEX', 'instrument_type': 'CE', 'expiry': (today + timedelta(days=7)).isoformat(), 'lot_size': 25},
+            {'instrument_key': 'MCX_FO|GOLD', 'trading_symbol': 'GOLD FUT', 'segment': 'MCX_FO', 'underlying_type': 'COM', 'instrument_type': 'FUT', 'expiry': (today + timedelta(days=14)).isoformat(), 'lot_size': 1},
+            {'instrument_key': 'NCD_FO|USDINR', 'trading_symbol': 'USDINR FUT', 'segment': 'NCD_FO', 'underlying_type': 'CUR', 'instrument_type': 'FUT', 'expiry': (today + timedelta(days=21)).isoformat(), 'lot_size': 1},
+            {'instrument_key': 'MCX_FO|GOLDCE', 'trading_symbol': 'GOLD CE', 'segment': 'MCX_FO', 'underlying_type': 'COM', 'instrument_type': 'CE', 'expiry': (today + timedelta(days=14)).isoformat(), 'lot_size': 1},
+            {'instrument_key': 'NSE_FO|GSEC', 'trading_symbol': 'GSEC FUT', 'segment': 'NSE_FO', 'underlying_type': 'IRD', 'instrument_type': 'FUT', 'expiry': (today + timedelta(days=30)).isoformat(), 'lot_size': 1},
+            {'instrument_key': 'MCX_FO|OLD', 'trading_symbol': 'OLD FUT', 'segment': 'MCX_FO', 'underlying_type': 'COM', 'instrument_type': 'FUT', 'expiry': (today - timedelta(days=1)).isoformat(), 'lot_size': 1},
+        ]
+        response = APIClient().get('/api/options/contracts/?provider=upstox&scope=margin')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['contract_count'], 3)
+        self.assertEqual(
+            {item['instrument_key'] for item in response.data['contracts']},
+            {'NSE_FO|NIFTYCE', 'MCX_FO|GOLD', 'NCD_FO|USDINR'},
+        )
+
+    def test_margin_scope_rejects_yahoo(self):
+        response = APIClient().get('/api/options/contracts/?provider=yahoo&scope=margin')
+        self.assertEqual(response.status_code, 400)
 
 
 class BrokerPortfolioMarginEstimateAPITests(TestCase):
