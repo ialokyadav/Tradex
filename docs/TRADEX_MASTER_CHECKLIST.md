@@ -207,3 +207,5 @@ This branch is a substantial enterprise-grade private trading workstation founda
 - [x] Add a read-only Upstox broker portfolio margin estimate for currently open supported F&O positions, validating official instrument-master membership, supported segment/product, and lot-size multiples; report omitted cash/unsupported/stale product positions and cap each broker request at 20 legs. No order placement or Yahoo/demo fallback.
 
 - [x] Live broker portfolio margin refresh policy: persisted Off/5/15-minute interval, active only while the Portfolio Margin workspace is open and Upstox is selected, overlap prevention, last-success age/stale warning, and last-good estimate retention on refresh failure.
+
+- [x] Add authenticated Upstox Fund and Margin V3 account snapshot with cash and pledged available-to-trade balances, margin-used breakdown, realised/unrealised loss, unsettled profit and unavailable pledged collateral; validate numeric fields, retain unknown values as unavailable (never zero-fill), and report the documented 12:00 AM–5:30 AM IST maintenance window.

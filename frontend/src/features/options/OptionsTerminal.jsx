@@ -108,6 +108,12 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
   const [brokerPortfolioMarginFreshnessNow, setBrokerPortfolioMarginFreshnessNow] = useState(Date.now());
   const [brokerPortfolioMarginRefreshError, setBrokerPortfolioMarginRefreshError] = useState('');
   const brokerPortfolioMarginInFlightRef = useRef(false);
+  const [brokerFundsSnapshot, setBrokerFundsSnapshot] = useState(null);
+  const [brokerFundsLoading, setBrokerFundsLoading] = useState(false);
+  const [brokerFundsCheckedAt, setBrokerFundsCheckedAt] = useState(null);
+  const [brokerFundsFreshnessNow, setBrokerFundsFreshnessNow] = useState(Date.now());
+  const [brokerFundsRefreshError, setBrokerFundsRefreshError] = useState('');
+  const brokerFundsInFlightRef = useRef(false);
   const [chargeSchedule, setChargeSchedule] = useState({ brokerage_per_order: '0', exchange_transaction_percent: '0', stt_percent: '0', gst_percent: '0', sebi_per_crore: '0', stamp_duty_percent: '0' });
   const [greeksSurface, setGreeksSurface] = useState(null);
   const [strategyPresets, setStrategyPresets] = useState([]);
@@ -360,6 +366,44 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
     } catch (err) { setError(err.message); }
     finally { setMarginEstimateLoading(false); }
   }
+
+  const loadBrokerFundsSnapshot = useCallback(async ({ silent = false } = {}) => {
+    if (brokerFundsInFlightRef.current) return;
+    const token = localStorage.getItem('tradex_token');
+    if (!token) {
+      const message = 'Sign in to request your Upstox account funds and margin breakdown.';
+      setBrokerFundsRefreshError(message);
+      if (!silent) setError(message);
+      return;
+    }
+    if (provider !== 'upstox') {
+      const message = 'Account funds and margin are available only through Upstox.';
+      setBrokerFundsRefreshError(message);
+      if (!silent) setError(message);
+      return;
+    }
+    brokerFundsInFlightRef.current = true;
+    setBrokerFundsLoading(true);
+    if (!silent) setError('');
+    try {
+      const response = await fetch(`${API}/api/options/portfolio/broker/funds/`, {
+        headers: { Authorization: `Token ${token}` },
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Upstox account funds unavailable.');
+      setBrokerFundsSnapshot(data);
+      setBrokerFundsCheckedAt(new Date());
+      setBrokerFundsFreshnessNow(Date.now());
+      setBrokerFundsRefreshError('');
+    } catch (err) {
+      const message = err.message || 'Upstox account funds unavailable.';
+      setBrokerFundsRefreshError(message);
+      if (!silent) setError(message);
+    } finally {
+      brokerFundsInFlightRef.current = false;
+      setBrokerFundsLoading(false);
+    }
+  }, [provider]);
 
   const estimateLiveBrokerPortfolioMargin = useCallback(async ({ silent = false } = {}) => {
     if (brokerPortfolioMarginInFlightRef.current) return;
@@ -1208,6 +1252,22 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
   }, [tab, provider, brokerPortfolioMarginRefreshSeconds, estimateLiveBrokerPortfolioMargin]);
 
   useEffect(() => {
+    if (tab !== 'margin' || provider !== 'upstox' || brokerPortfolioMarginRefreshSeconds === 0) return undefined;
+    loadBrokerFundsSnapshot({ silent: true });
+    const timer = window.setInterval(
+      () => loadBrokerFundsSnapshot({ silent: true }),
+      brokerPortfolioMarginRefreshSeconds * 1000,
+    );
+    return () => window.clearInterval(timer);
+  }, [tab, provider, brokerPortfolioMarginRefreshSeconds, loadBrokerFundsSnapshot]);
+
+  useEffect(() => {
+    if (!brokerFundsCheckedAt) return undefined;
+    const timer = window.setInterval(() => setBrokerFundsFreshnessNow(Date.now()), 10000);
+    return () => window.clearInterval(timer);
+  }, [brokerFundsCheckedAt]);
+
+  useEffect(() => {
     if (!brokerPortfolioMarginCheckedAt) return undefined;
     const timer = window.setInterval(() => setBrokerPortfolioMarginFreshnessNow(Date.now()), 10000);
     return () => window.clearInterval(timer);
@@ -1244,6 +1304,12 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
   const brokerPortfolioMarginIsStale = brokerPortfolioMarginRefreshSeconds > 0
     && brokerPortfolioMarginAgeSeconds !== null
     && brokerPortfolioMarginAgeSeconds > brokerPortfolioMarginRefreshSeconds * 2;
+  const brokerFundsAgeSeconds = brokerFundsCheckedAt
+    ? Math.max(0, Math.floor((brokerFundsFreshnessNow - brokerFundsCheckedAt.getTime()) / 1000))
+    : null;
+  const brokerFundsIsStale = brokerPortfolioMarginRefreshSeconds > 0
+    && brokerFundsAgeSeconds !== null
+    && brokerFundsAgeSeconds > brokerPortfolioMarginRefreshSeconds * 2;
   const historyAgeSeconds = historyCheckedAt ? Math.max(0, Math.floor((historyFreshnessNow - historyCheckedAt.getTime()) / 1000)) : null;
   const historyIsStale = historyAgeSeconds !== null && historyAgeSeconds > (historyRefreshSeconds || 300) * 2;
   const contractsAgeSeconds = contractsUpdatedAt ? Math.max(0, Math.floor((contractsFreshnessNow - contractsUpdatedAt.getTime()) / 1000)) : null;
@@ -2137,6 +2203,42 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
 
     {tab === 'margin' && <>
       <div className="options-panel-heading"><div><h3>Official Upstox basket margin estimate</h3><p>Uses the broker's read-only margin calculator for hypothetical NIFTY CE/PE legs. Access is restricted to staff or usernames in TRADEX_BROKER_API_ALLOWED_USERS. It does not place or modify orders.</p></div><button type="button" onClick={loadContracts} disabled={contractsLoading || provider !== 'upstox'}>{contractsLoading ? 'Loading contracts…' : 'Refresh contract master'}</button></div>
+      <section className="options-risk-policy">
+        <div className="options-panel-heading"><div><h3>Account funds &amp; margin · Upstox V3</h3><p>Broker-reported available funds, pledged collateral, used margin and unavailable balances. This is account state, not a forecast.</p></div><button type="button" onClick={loadBrokerFundsSnapshot} disabled={brokerFundsLoading || provider !== 'upstox'}>{brokerFundsLoading ? 'Refreshing funds…' : 'Refresh account funds'}</button></div>
+        {provider !== 'upstox' && <div className="options-empty">Switch to Upstox to view linked account funds. Yahoo Finance has no broker account-funds API.</div>}
+        {brokerFundsCheckedAt && <p className="options-footnote">Last successful funds sync: {brokerFundsAgeSeconds}s ago · Refresh policy follows the portfolio-margin interval ({brokerMarginRefreshLabel(brokerPortfolioMarginRefreshSeconds)}).{brokerFundsIsStale ? ' · STALE' : ''}</p>}
+        {brokerFundsIsStale && <div className="options-error">The last successful account-funds snapshot is stale. The previous broker response is retained.</div>}
+        {brokerFundsRefreshError && <div className="options-error">Latest account-funds refresh failed: {brokerFundsRefreshError}. {brokerFundsSnapshot ? 'Showing the last successful funds snapshot.' : ''}</div>}
+        {brokerFundsSnapshot?.funds && <>
+          <div className="options-kpis">
+            <div><small>AVAILABLE TO TRADE</small><b>{money(brokerFundsSnapshot.funds.available_to_trade.total)}</b></div>
+            <div><small>CASH AVAILABLE</small><b>{money(brokerFundsSnapshot.funds.available_to_trade.cash_available_to_trade.total)}</b></div>
+            <div><small>PLEDGE AVAILABLE</small><b>{money(brokerFundsSnapshot.funds.available_to_trade.pledge_available_to_trade.total)}</b></div>
+            <div><small>CASH MARGIN USED</small><b>{money(brokerFundsSnapshot.funds.available_to_trade.cash_available_to_trade.margin_used.total)}</b></div>
+            <div><small>PLEDGE MARGIN USED</small><b>{money(brokerFundsSnapshot.funds.available_to_trade.pledge_available_to_trade.margin_used.total)}</b></div>
+            <div><small>UNSETTLED PROFIT</small><b>{brokerFundsSnapshot.funds.unavailable_to_trade.cash_unavailable_to_trade.unsettled_profit.todays_profit == null || brokerFundsSnapshot.funds.unavailable_to_trade.cash_unavailable_to_trade.unsettled_profit.previous_days == null ? '—' : money(brokerFundsSnapshot.funds.unavailable_to_trade.cash_unavailable_to_trade.unsettled_profit.todays_profit + brokerFundsSnapshot.funds.unavailable_to_trade.cash_unavailable_to_trade.unsettled_profit.previous_days)}</b></div>
+          </div>
+          <div className="options-table-wrap"><table className="options-table"><thead><tr><th>ACCOUNT COMPONENT</th><th>AMOUNT</th></tr></thead><tbody>
+            <tr><td>Cash opening balance</td><td>{money(brokerFundsSnapshot.funds.available_to_trade.cash_available_to_trade.cash.opening_balance)}</td></tr>
+            <tr><td>Pay-ins today</td><td>{money(brokerFundsSnapshot.funds.available_to_trade.cash_available_to_trade.cash.added_today)}</td></tr>
+            <tr><td>Withdrawals today</td><td>{money(brokerFundsSnapshot.funds.available_to_trade.cash_available_to_trade.cash.withdrawn_today)}</td></tr>
+            <tr><td>Stock-sale credits</td><td>{money(brokerFundsSnapshot.funds.available_to_trade.cash_available_to_trade.cash.amount_from_stock_sale)}</td></tr>
+            <tr><td>Unpaid charges</td><td>{money(brokerFundsSnapshot.funds.available_to_trade.cash_available_to_trade.cash.unpaid_charges)}</td></tr>
+            <tr><td>Cash SPAN + exposure</td><td>{money(brokerFundsSnapshot.funds.available_to_trade.cash_available_to_trade.margin_used.span_exposure)}</td></tr>
+            <tr><td>Cash VaR / ELM</td><td>{money(brokerFundsSnapshot.funds.available_to_trade.cash_available_to_trade.margin_used.cash_margin_var_elm)}</td></tr>
+            <tr><td>Option premium blocked</td><td>{money(brokerFundsSnapshot.funds.available_to_trade.cash_available_to_trade.margin_used.premium_present)}</td></tr>
+            <tr><td>Delivery margin</td><td>{money(brokerFundsSnapshot.funds.available_to_trade.cash_available_to_trade.margin_used.delivery_margin.total)}</td></tr>
+            <tr><td>MTF margin used</td><td>{money(brokerFundsSnapshot.funds.available_to_trade.cash_available_to_trade.margin_used.mtf)}</td></tr>
+            <tr><td>Realised loss blocked</td><td>{money(brokerFundsSnapshot.funds.available_to_trade.cash_available_to_trade.margin_used.loss.realised)}</td></tr>
+            <tr><td>Unrealised loss blocked</td><td>{money(brokerFundsSnapshot.funds.available_to_trade.cash_available_to_trade.margin_used.loss.unrealised)}</td></tr>
+            <tr><td>Margin from pledged equity</td><td>{money(brokerFundsSnapshot.funds.available_to_trade.pledge_available_to_trade.margin_from_pledge.equity)}</td></tr>
+            <tr><td>Margin from pledged mutual funds</td><td>{money(brokerFundsSnapshot.funds.available_to_trade.pledge_available_to_trade.margin_from_pledge.mutual_funds)}</td></tr>
+            <tr><td>Unavailable pledged equity</td><td>{money(brokerFundsSnapshot.funds.unavailable_to_trade.pledge_unavailable_to_trade.equity)}</td></tr>
+            <tr><td>Unavailable pledged mutual funds</td><td>{money(brokerFundsSnapshot.funds.unavailable_to_trade.pledge_unavailable_to_trade.mutual_funds)}</td></tr>
+          </tbody></table></div>
+          <p className="options-footnote">{brokerFundsSnapshot.disclaimer} Upstox documents a daily funds-service maintenance window from 12:00 AM to 5:30 AM IST.</p>
+        </>}
+      </section>
       <section className="options-risk-policy">
         <div className="options-panel-heading"><div><h3>Current broker portfolio margin</h3><p>Requests an official read-only Upstox margin estimate for supported open F&amp;O positions, including eligible equity/index options and equity/index/currency/commodity futures. Unsupported positions are listed, never substituted.</p></div><label>Auto refresh <select value={brokerPortfolioMarginRefreshSeconds} onChange={e=>setBrokerPortfolioMarginRefreshSeconds(normalizeBrokerMarginRefreshInterval(e.target.value))}><option value={0}>Off</option><option value={300}>5 minutes</option><option value={900}>15 minutes</option></select></label><button type="button" onClick={estimateLiveBrokerPortfolioMargin} disabled={brokerPortfolioMarginLoading || provider !== 'upstox'}>{brokerPortfolioMarginLoading ? 'Requesting broker estimate…' : 'Sync live portfolio margin'}</button></div>
         {brokerPortfolioMarginCheckedAt && <p className="options-footnote">Last successful broker margin sync: {brokerPortfolioMarginAgeSeconds}s ago · Auto refresh {brokerMarginRefreshLabel(brokerPortfolioMarginRefreshSeconds)}{brokerPortfolioMarginIsStale ? ' · STALE' : ''}</p>}

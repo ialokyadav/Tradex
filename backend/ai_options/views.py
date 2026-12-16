@@ -1624,6 +1624,134 @@ class OptionTradeDeleteView(APIView):
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
+class BrokerPortfolioFundsView(APIView):
+    """Authenticated read-only account funds and margin breakdown from Upstox V3."""
+    permission_classes = [IsAuthenticated, IsBrokerAccountUser]
+
+    def get(self, request):
+        provider_name = str(request.query_params.get('provider', 'upstox')).lower()
+        if provider_name != 'upstox':
+            return Response({
+                'source': provider_name,
+                'status': 'UNAVAILABLE',
+                'detail': 'Account funds and margin are available only from the linked Upstox account. Yahoo Finance has no broker-funds API.',
+            }, status=status.HTTP_400_BAD_REQUEST)
+
+        def object_value(parent, key):
+            if not isinstance(parent, dict):
+                raise MarketDataError('Upstox V3 funds response contains an invalid parent section for ' + key + '.')
+            value = parent.get(key)
+            if value is None:
+                return {}
+            if not isinstance(value, dict):
+                raise MarketDataError('Upstox V3 funds response contains an invalid ' + key + ' section.')
+            return value
+
+        def number_value(parent, key):
+            if key not in parent or parent[key] is None:
+                return None
+            try:
+                value = Decimal(str(parent[key]))
+                if not value.is_finite():
+                    raise InvalidOperation
+                converted = float(value)
+                if not math.isfinite(converted):
+                    raise InvalidOperation
+                return converted
+            except (InvalidOperation, TypeError, ValueError, OverflowError):
+                raise MarketDataError('Upstox V3 funds response contains an invalid numeric field: ' + key + '.')
+
+        def delivery_margin(parent):
+            return {
+                'total': number_value(parent, 'total'),
+                'equity': number_value(parent, 'equity'),
+                'fo_settlement': number_value(parent, 'fo_settlement'),
+            }
+
+        def margin_used(parent, include_loss=False):
+            result = {
+                'total': number_value(parent, 'total'),
+                'mtf': number_value(parent, 'mtf'),
+                'span_exposure': number_value(parent, 'span_exposure'),
+                'cash_margin_var_elm': number_value(parent, 'cash_margin_var_elm'),
+                'premium_present': number_value(parent, 'premium_present'),
+                'delivery_margin': delivery_margin(object_value(parent, 'delivery_margin')),
+            }
+            if include_loss:
+                loss = object_value(parent, 'loss')
+                result['loss'] = {
+                    'total': number_value(loss, 'total'),
+                    'realised': number_value(loss, 'realised'),
+                    'unrealised': number_value(loss, 'unrealised'),
+                }
+            return result
+
+        try:
+            data = get_provider('upstox').funds_and_margin_v3()
+            available = object_value(data, 'available_to_trade')
+            cash = object_value(available, 'cash_available_to_trade')
+            pledge = object_value(available, 'pledge_available_to_trade')
+            if not cash or not pledge:
+                raise MarketDataError('Upstox V3 funds response is missing cash or pledged available-to-trade details.')
+            cash_balance = object_value(cash, 'cash')
+            cash_used = margin_used(object_value(cash, 'margin_used'), include_loss=True)
+            pledge_source = object_value(pledge, 'margin_from_pledge')
+            pledge_used = margin_used(object_value(pledge, 'margin_used'))
+            unavailable = object_value(data, 'unavailable_to_trade')
+            cash_unavailable = object_value(unavailable, 'cash_unavailable_to_trade')
+            unsettled = object_value(cash_unavailable, 'unsettled_profit')
+            pledge_unavailable = object_value(unavailable, 'pledge_unavailable_to_trade')
+            funds = {
+                'available_to_trade': {
+                    'total': number_value(available, 'total'),
+                    'cash_available_to_trade': {
+                        'total': number_value(cash, 'total'),
+                        'cash': {
+                            'opening_balance': number_value(cash_balance, 'opening_balance'),
+                            'added_today': number_value(cash_balance, 'added_today'),
+                            'withdrawn_today': number_value(cash_balance, 'withdrawn_today'),
+                            'amount_from_stock_sale': number_value(cash_balance, 'amount_from_stock_sale'),
+                            'unpaid_charges': number_value(cash_balance, 'unpaid_charges'),
+                        },
+                        'margin_used': cash_used,
+                    },
+                    'pledge_available_to_trade': {
+                        'total': number_value(pledge, 'total'),
+                        'margin_from_pledge': {
+                            'total': number_value(pledge_source, 'total'),
+                            'equity': number_value(pledge_source, 'equity'),
+                            'mutual_funds': number_value(pledge_source, 'mutual_funds'),
+                        },
+                        'margin_used': pledge_used,
+                    },
+                },
+                'unavailable_to_trade': {
+                    'cash_unavailable_to_trade': {
+                        'unsettled_profit': {
+                            'todays_profit': number_value(unsettled, 'todays_profit'),
+                            'previous_days': number_value(unsettled, 'previous_days'),
+                        },
+                    },
+                    'pledge_unavailable_to_trade': {
+                        'equity': number_value(pledge_unavailable, 'equity'),
+                        'mutual_funds': number_value(pledge_unavailable, 'mutual_funds'),
+                    },
+                },
+            }
+            if funds['available_to_trade']['total'] is None:
+                raise MarketDataError('Upstox V3 funds response did not include total available-to-trade funds.')
+            return Response({
+                'source': 'upstox',
+                'status': 'AVAILABLE',
+                'captured_at': timezone.now().isoformat(),
+                'funds': funds,
+                'disclaimer': 'Read-only account funds snapshot from the official Upstox V3 API. Available-to-trade values and margin usage are broker-reported; this is not a prediction of future margin, a liquidation estimate or an order.',
+            })
+        except MarketDataError as exc:
+            return Response({'source': 'upstox', 'status': 'UNAVAILABLE', 'detail': str(exc)},
+                            status=status.HTTP_503_SERVICE_UNAVAILABLE)
+
+
 class BrokerPortfolioSnapshotView(APIView):
     """Authenticated, read-only Upstox positions and holdings snapshot."""
     permission_classes = [IsAuthenticated, IsBrokerAccountUser]
