@@ -31,6 +31,8 @@ from .data import archive_option_chain, enrich_option_chain_quotes, get_option_c
 from .expiry import expiry_analytics
 from .greeks import black_scholes_greeks
 from .ml import train
+from .model_monitoring import run_model_drift_checks
+from .model_registry import activate_model, get_drift_reports, list_models
 from .models import OptionChainSnapshot, OptionTrade, OptionTradeEvidence, PaperSignal, SmartAlert, SmartAlertEvent, UserRiskProfile, RiskPreset, StrategyRiskBudget, PortfolioSectorMapping
 from .permissions import IsBrokerAccountUser
 from .premium_ml import forecast_chain_premiums, train_premium_forecaster
@@ -373,6 +375,61 @@ class ModelTrainView(APIView):
             })
         except (MarketDataError, ValueError, RuntimeError) as exc:
             return Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
+
+class ModelRegistryView(APIView):
+    """Read registered versions; require authentication to change the active model."""
+
+    def get_permissions(self):
+        return [IsAuthenticated()] if self.request.method == 'POST' else [AllowAny()]
+
+    def get(self, request):
+        return Response(list_models())
+
+    def post(self, request):
+        model_type = str(request.data.get('model_type', '')).strip()
+        version = str(request.data.get('version', '')).strip()
+        try:
+            entry = activate_model(model_type, version)
+        except ValueError as exc:
+            return Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        except RuntimeError as exc:
+            return Response({'detail': str(exc)}, status=status.HTTP_409_CONFLICT)
+        return Response({
+            'status': 'ACTIVE',
+            'model_type': entry['model_type'],
+            'version': entry['version'],
+            'provider': entry['provider'],
+            'interval': entry.get('interval'),
+        })
+
+
+class ModelDriftView(APIView):
+    """Expose stored drift reports and allow an authenticated manual read-only check."""
+
+    def get_permissions(self):
+        return [IsAuthenticated()] if self.request.method == 'POST' else [AllowAny()]
+
+    def get(self, request):
+        model_type = request.query_params.get('model_type') or None
+        try:
+            limit = int(request.query_params.get('limit', '50'))
+        except (TypeError, ValueError):
+            return Response({'detail': 'limit must be an integer.'}, status=status.HTTP_400_BAD_REQUEST)
+        return Response({'reports': get_drift_reports(model_type=model_type, limit=limit)})
+
+    def post(self, request):
+        provider = str(request.data.get('provider', '')).lower() or None
+        if provider not in (None, 'upstox', 'yahoo'):
+            return Response({'detail': 'provider must be upstox or yahoo.'}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            reports = run_model_drift_checks(provider)
+        except RuntimeError as exc:
+            return Response({'detail': str(exc)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+        return Response({
+            'reports': reports,
+            'execution': 'READ_ONLY_NO_AUTOMATIC_RETRAIN_OR_DEACTIVATION',
+        })
 
 
 class ExpiryAnalyticsView(APIView):

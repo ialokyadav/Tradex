@@ -2596,3 +2596,136 @@ class BrokerPortfolioAggregateRiskAPITests(TestCase):
         response = self.client.get('/api/options/portfolio/broker/aggregate-risk/?provider=yahoo')
         self.assertEqual(response.status_code, 400)
         get_provider_mock.assert_not_called()
+
+import tempfile
+from pathlib import Path
+from unittest.mock import patch
+
+from .model_registry import (
+    activate_model,
+    get_active_model,
+    get_drift_reports,
+    list_models,
+    record_drift_report,
+    register_model,
+)
+
+
+class LocalModelRegistryTests(SimpleTestCase):
+    def setUp(self):
+        self.temporary_directory = tempfile.TemporaryDirectory()
+        self.artifact_root = Path(self.temporary_directory.name)
+        self.patches = [
+            patch('ai_options.model_registry.ARTIFACT_DIR', self.artifact_root),
+            patch('ai_options.model_registry.REGISTRY_PATH', self.artifact_root / 'model_registry.json'),
+            patch('ai_options.model_registry.LOCK_PATH', self.artifact_root / '.registry.lock'),
+        ]
+        for item in self.patches:
+            item.start()
+
+    def tearDown(self):
+        for item in reversed(self.patches):
+            item.stop()
+        self.temporary_directory.cleanup()
+
+    def _artifact(self, version):
+        path = self.artifact_root / 'nifty_direction' / f'{version}.json'
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text('local test artifact', encoding='utf-8')
+        return path
+
+    def _register(self, version):
+        metadata = {
+            'model': 'XGBoostClassifier',
+            'provider': 'upstox',
+            'interval': '15min',
+            'trained_at': '2026-12-17T00:00:00+00:00',
+            'metrics': {'balanced_accuracy': 0.55, 'log_loss': 0.9},
+        }
+        return register_model(
+            'nifty_direction',
+            version,
+            'upstox',
+            self._artifact(version),
+            metadata,
+            interval='15min',
+        )
+
+    def test_first_model_version_becomes_active_and_second_is_candidate(self):
+        first = self._register('v1')
+        second = self._register('v2')
+        self.assertEqual(first['status'], 'ACTIVE')
+        self.assertEqual(second['status'], 'CANDIDATE')
+        active = get_active_model('nifty_direction', 'upstox', '15min')
+        self.assertEqual(active['version'], 'v1')
+        self.assertTrue(Path(active['artifact_path']).is_file())
+
+    def test_activation_history_tracks_model_replacement(self):
+        self._register('v1')
+        self._register('v2')
+        activated = activate_model('nifty_direction', 'v2')
+        self.assertEqual(activated['status'], 'ACTIVE')
+        registry = list_models()
+        self.assertEqual(registry['active_versions']['nifty_direction:upstox:15min'], 'v2')
+        statuses = {item['version']: item['status'] for item in registry['models']}
+        self.assertEqual(statuses, {'v1': 'SUPERSEDED', 'v2': 'ACTIVE'})
+        self.assertEqual(registry['activation_history'][0]['previous_version'], 'v1')
+
+    def test_missing_artifact_cannot_be_activated(self):
+        with self.assertRaisesMessage(ValueError, 'artifact must exist'):
+            register_model(
+                'nifty_direction', 'missing', 'upstox',
+                self.artifact_root / 'absent.json',
+                {'provider': 'upstox'}, interval='15min',
+            )
+
+    def test_artifact_outside_private_directory_is_rejected(self):
+        outside = Path(self.temporary_directory.name).parent / 'outside-model.json'
+        outside.write_text('not allowed', encoding='utf-8')
+        try:
+            with self.assertRaisesMessage(ValueError, 'inside the private'):
+                register_model('nifty_direction', 'outside', 'upstox', outside, {}, interval='15min')
+        finally:
+            outside.unlink(missing_ok=True)
+
+    def test_tampered_active_artifact_is_rejected_by_checksum(self):
+        self._register('v1')
+        artifact = self.artifact_root / 'nifty_direction' / 'v1.json'
+        artifact.write_text('tampered model artifact', encoding='utf-8')
+        with self.assertRaisesMessage(RuntimeError, 'checksum mismatch'):
+            get_active_model('nifty_direction', 'upstox', '15min')
+
+    def test_drift_reports_are_versioned_and_queryable(self):
+        self._register('v1')
+        report = record_drift_report('nifty_direction', 'v1', {
+            'status': 'DRIFT_DETECTED',
+            'sample_count': 40,
+            'action': 'REVIEW_MODEL',
+        })
+        self.assertEqual(report['version'], 'v1')
+        self.assertEqual(get_drift_reports('nifty_direction')[0]['status'], 'DRIFT_DETECTED')
+        self.assertEqual(list_models()['models'][0]['latest_drift']['sample_count'], 40)
+
+
+class ModelRegistryAPITests(SimpleTestCase):
+    @patch('ai_options.views.list_models', return_value={'models': [], 'active_versions': {}})
+    def test_model_registry_is_readable(self, list_models_mock):
+        response = APIClient().get('/api/options/ai/models/')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['models'], [])
+        list_models_mock.assert_called_once()
+
+    def test_model_activation_requires_authentication(self):
+        response = APIClient().post(
+            '/api/options/ai/models/',
+            {'model_type': 'nifty_direction', 'version': 'v1'},
+            format='json',
+        )
+        self.assertEqual(response.status_code, 401)
+
+    @patch('ai_options.views.get_drift_reports', return_value=[])
+    def test_drift_reports_are_readable(self, reports_mock):
+        response = APIClient().get('/api/options/ai/models/drift/')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['reports'], [])
+        reports_mock.assert_called_once()
