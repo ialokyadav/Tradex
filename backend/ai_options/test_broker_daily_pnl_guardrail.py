@@ -32,7 +32,7 @@ class BrokerDailyPnLGuardrailTests(TestCase):
         provider.portfolio_snapshot.return_value = {
             'captured_at': '2026-12-16T10:00:00+05:30',
             'positions': [
-                {'quantity': 10, 'pnl': -900},
+                {'quantity': 10, 'pnl': -900, 'realised': -100, 'unrealised': -800},
                 {'quantity': 0, 'realised': -200, 'unrealised': 0},
                 {'quantity': -2, 'realised': 50, 'unrealised': -100},
             ],
@@ -45,15 +45,26 @@ class BrokerDailyPnLGuardrailTests(TestCase):
         get_provider.assert_called_once_with('upstox')
 
     @patch('ai_options.views.get_provider')
-    def test_missing_pnl_fields_make_snapshot_incomplete(self, get_provider):
+    def test_missing_daily_pnl_fields_make_snapshot_incomplete(self, get_provider):
         provider = Mock()
         provider.portfolio_snapshot.return_value = {
-            'positions': [{'quantity': 1, 'trading_symbol': 'NIFTY'}],
+            'positions': [{'quantity': 1, 'pnl': -500, 'trading_symbol': 'NIFTY'}],
         }
         get_provider.return_value = provider
         result = _broker_daily_pnl_context(self.user)
         self.assertEqual(result['status'], 'INCOMPLETE')
         self.assertIsNone(result['daily_pnl'])
+
+    @patch('ai_options.views.get_provider')
+    def test_daily_guardrail_uses_day_components_not_net_lifetime_pnl(self, get_provider):
+        provider = Mock()
+        provider.portfolio_snapshot.return_value = {
+            'positions': [{'quantity': 1, 'pnl': 9999, 'realised': 5, 'unrealised': -2}],
+        }
+        get_provider.return_value = provider
+        result = _broker_daily_pnl_context(self.user)
+        self.assertEqual(result['status'], 'AVAILABLE')
+        self.assertEqual(result['daily_pnl'], 3.0)
 
     @patch('ai_options.views.get_provider')
     def test_broker_daily_loss_blocks_new_risk(self, get_provider):
