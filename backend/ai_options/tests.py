@@ -1,6 +1,6 @@
 from django.db import IntegrityError, transaction
 from django.test import SimpleTestCase
-from .analytics import calendar_diagonal_strategy_payoff, option_analytics, strategy_payoff
+from .analytics import calendar_diagonal_strategy_payoff, option_analytics, strategy_payoff, strategy_risk_profile
 from .greeks import black_scholes_greeks
 from .risk import calculate_position_risk
 
@@ -3995,4 +3995,40 @@ class CalendarDiagonalStrategyTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.data['scenario_count'], 3)
         self.assertEqual(response.data['scenarios'][1]['legs'][0]['valuation_method'], 'INTRINSIC_AT_EXPIRY')
+
+
+
+class EquityOptionStrategyTests(SimpleTestCase):
+    def test_covered_call_has_capped_upside_and_defined_stock_downside(self):
+        legs = [
+            {'type': 'EQ', 'side': 'BUY', 'premium': 100, 'quantity': 100},
+            {'type': 'CE', 'side': 'SELL', 'strike': 110, 'premium': 5, 'quantity': 100},
+        ]
+        self.assertEqual(strategy_payoff(legs, 110), 1500)
+        self.assertEqual(strategy_payoff(legs, 150), 1500)
+        risk = strategy_risk_profile(legs)
+        self.assertFalse(risk['max_profit_unlimited'])
+        self.assertFalse(risk['max_loss_unlimited'])
+        self.assertEqual(risk['maximum_profit'], 1500)
+        self.assertEqual(risk['maximum_loss'], 9500)
+        self.assertEqual(risk['breakeven_points'], [95.0])
+
+    def test_protective_put_has_defined_downside_and_unlimited_equity_upside(self):
+        legs = [
+            {'type': 'EQ', 'side': 'BUY', 'premium': 100, 'quantity': 100},
+            {'type': 'PE', 'side': 'BUY', 'strike': 95, 'premium': 3, 'quantity': 100},
+        ]
+        self.assertEqual(strategy_payoff(legs, 95), -800)
+        risk = strategy_risk_profile(legs)
+        self.assertTrue(risk['max_profit_unlimited'])
+        self.assertFalse(risk['max_loss_unlimited'])
+        self.assertEqual(risk['maximum_loss'], 800)
+        self.assertEqual(risk['breakeven_points'], [103.0])
+
+    def test_equity_leg_requires_positive_stock_entry_price(self):
+        with self.assertRaisesMessage(ValueError, 'positive stock entry price'):
+            strategy_payoff([
+                {'type': 'EQ', 'side': 'BUY', 'premium': 0, 'quantity': 100},
+                {'type': 'PE', 'side': 'BUY', 'strike': 95, 'premium': 3, 'quantity': 100},
+            ], 100)
 

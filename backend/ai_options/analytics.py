@@ -48,15 +48,15 @@ def strategy_payoff(legs, expiry_spot):
     pnl = 0.0
     for leg in legs:
         kind, side = str(leg.get('type', '')).upper(), str(leg.get('side', '')).upper()
-        strike = _finite_number(leg['strike'], 'strike')
+        strike = _finite_number(leg.get('strike', 0) or 0, 'strike')
         premium = _finite_number(leg['premium'], 'premium')
         raw_quantity = _finite_number(leg['quantity'], 'quantity')
         if not raw_quantity.is_integer():
             raise ValueError('quantity must be a positive integer.')
         quantity = int(raw_quantity)
-        if kind not in ('CE', 'PE') or side not in ('BUY', 'SELL') or strike <= 0 or premium < 0 or quantity <= 0:
-            raise ValueError('Each leg requires valid CE/PE, BUY/SELL, strike, premium and quantity.')
-        intrinsic = max(0, expiry_spot - strike) if kind == 'CE' else max(0, strike - expiry_spot)
+        if kind not in ('CE', 'PE', 'EQ') or side not in ('BUY', 'SELL') or (kind != 'EQ' and strike <= 0) or premium < 0 or quantity <= 0 or (kind == 'EQ' and premium <= 0):
+            raise ValueError('Each leg requires CE/PE/EQ, BUY/SELL, valid strike for options, positive stock entry price and quantity.')
+        intrinsic = expiry_spot if kind == 'EQ' else (max(0, expiry_spot - strike) if kind == 'CE' else max(0, strike - expiry_spot))
         leg_pnl = (intrinsic - premium) * quantity
         pnl += leg_pnl if side == 'BUY' else -leg_pnl
     return round(pnl, 2)
@@ -195,6 +195,8 @@ def calendar_diagonal_strategy_payoff(legs, spot_scenarios, target_date, risk_fr
 
 
 STRATEGY_PRESETS = [
+    {'id': 'covered_call', 'name': 'Covered Call', 'bias': 'Neutral to mildly bullish', 'risk': 'Stock downside; capped upside', 'legs': [{'type': 'EQ', 'side': 'BUY'}, {'type': 'CE', 'side': 'SELL', 'strike_offset': 1}]},
+    {'id': 'protective_put', 'name': 'Protective Put', 'bias': 'Bullish with downside hedge', 'risk': 'Defined downside below put strike', 'legs': [{'type': 'EQ', 'side': 'BUY'}, {'type': 'PE', 'side': 'BUY', 'strike_offset': -1}]},
     {'id': 'long_call', 'name': 'Long Call', 'bias': 'Bullish', 'risk': 'Limited', 'legs': [{'type': 'CE', 'side': 'BUY', 'strike_offset': 0}]},
     {'id': 'long_put', 'name': 'Long Put', 'bias': 'Bearish', 'risk': 'Limited', 'legs': [{'type': 'PE', 'side': 'BUY', 'strike_offset': 0}]},
     {'id': 'bull_call_spread', 'name': 'Bull Call Spread', 'bias': 'Moderately bullish', 'risk': 'Limited', 'legs': [{'type': 'CE', 'side': 'BUY', 'strike_offset': 0}, {'type': 'CE', 'side': 'SELL', 'strike_offset': 1}]},
@@ -277,12 +279,12 @@ def calculate_option_charges(legs, schedule):
 
 
 def strategy_risk_profile(legs):
-    """Calculate expiry max P/L and break-evens from validated option legs.
+    """Calculate expiry max P/L and break-evens from validated option and equity legs.
 
-    The curve is piecewise linear between strikes. Above the highest strike,
-    only net call quantity contributes to the terminal slope. Naked short calls
-    therefore have explicitly unlimited loss; net long calls have unlimited
-    upside. Amounts are before charges, margin and execution costs.
+    The curve is piecewise linear between option strikes. Above the highest strike,
+    signed equity quantity plus net call quantity determines the terminal slope,
+    correctly identifying covered calls, protective puts and naked short calls.
+    Amounts are before charges, margin and execution costs.
     """
     if not isinstance(legs, list) or not legs or len(legs) > 8:
         raise ValueError('Provide between one and eight strategy legs.')
@@ -291,16 +293,18 @@ def strategy_risk_profile(legs):
     for leg in legs:
         kind = str(leg.get('type', '')).upper()
         side = str(leg.get('side', '')).upper()
-        strike = _finite_number(leg['strike'], 'strike')
+        strike = _finite_number(leg.get('strike', 0) or 0, 'strike')
         premium = _finite_number(leg['premium'], 'premium')
         raw_quantity = _finite_number(leg['quantity'], 'quantity')
         if not raw_quantity.is_integer():
             raise ValueError('quantity must be a positive integer.')
         quantity = int(raw_quantity)
-        if kind not in ('CE', 'PE') or side not in ('BUY', 'SELL'):
-            raise ValueError('Each leg requires valid CE/PE and BUY/SELL.')
-        if strike <= 0 or premium < 0 or quantity <= 0:
-            raise ValueError('Strike and quantity must be positive; premium cannot be negative.')
+        if kind not in ('CE', 'PE', 'EQ') or side not in ('BUY', 'SELL'):
+            raise ValueError('Each leg requires CE/PE/EQ and BUY/SELL.')
+        if (kind != 'EQ' and strike <= 0) or premium < 0 or quantity <= 0 or (kind == 'EQ' and premium <= 0):
+            raise ValueError('Option strikes and quantities must be positive; equity entry price must be positive; premium cannot be negative.')
+        if kind == 'EQ':
+            strike = 0.0
         normalized.append({
             'type': kind,
             'side': side,
@@ -314,8 +318,8 @@ def strategy_risk_profile(legs):
         total = 0.0
         for leg in normalized:
             intrinsic = (
-                max(0.0, spot - leg['strike'])
-                if leg['type'] == 'CE'
+                spot if leg['type'] == 'EQ'
+                else max(0.0, spot - leg['strike']) if leg['type'] == 'CE'
                 else max(0.0, leg['strike'] - spot)
             )
             leg_pnl = (intrinsic - leg['premium']) * leg['quantity']
@@ -325,12 +329,12 @@ def strategy_risk_profile(legs):
     points = [{'spot': spot, 'pnl': expiry_pnl(spot)} for spot in knots]
     pnl_values = [point['pnl'] for point in points]
 
-    call_tail_slope = sum(
+    terminal_tail_slope = sum(
         leg['quantity'] * (1 if leg['side'] == 'BUY' else -1)
-        for leg in normalized if leg['type'] == 'CE'
+        for leg in normalized if leg['type'] in ('CE', 'EQ')
     )
-    max_profit_unlimited = call_tail_slope > 0
-    max_loss_unlimited = call_tail_slope < 0
+    max_profit_unlimited = terminal_tail_slope > 0
+    max_loss_unlimited = terminal_tail_slope < 0
 
     maximum_pnl = max(pnl_values)
     minimum_pnl = min(pnl_values)
@@ -359,8 +363,8 @@ def strategy_risk_profile(legs):
             add_breakeven(root)
 
     last = points[-1]
-    if call_tail_slope:
-        tail_root = last['spot'] - last['pnl'] / call_tail_slope
+    if terminal_tail_slope:
+        tail_root = last['spot'] - last['pnl'] / terminal_tail_slope
         if tail_root >= last['spot'] - 1e-8 and abs(last['pnl']) > 1e-8:
             add_breakeven(tail_root)
 
@@ -378,7 +382,8 @@ def strategy_risk_profile(legs):
         'max_profit_unlimited': max_profit_unlimited,
         'max_loss_unlimited': max_loss_unlimited,
         'breakeven_points': breakevens,
-        'net_call_tail_slope_per_spot_point': call_tail_slope,
+        'net_call_tail_slope_per_spot_point': terminal_tail_slope,
+        'net_equity_plus_call_tail_slope_per_spot_point': terminal_tail_slope,
         'risk_reward_ratio': risk_reward,
         'breakpoint_scenarios': points,
         'method': 'Exact expiry payoff at spot 0 and every strike; the payoff is piecewise linear between strikes. Tail risk is derived from net call quantity above the highest strike.',
