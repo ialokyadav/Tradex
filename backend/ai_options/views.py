@@ -1728,35 +1728,40 @@ class BrokerRealizedPnLView(APIView):
                     page_gross_pnl += gross_pnl
                 except MarketDataError as exc:
                     skipped.append({'row': index, 'reason': str(exc)})
-            charges_result = provider.trade_profit_loss_charges(
-                segment, financial_year, api_from_date, api_to_date,
-            )
-            breakdown = charges_result.get('charges_breakdown') if isinstance(charges_result, dict) else None
-            if not isinstance(breakdown, dict):
-                raise MarketDataError('Upstox did not return a valid P&L charges breakdown.')
-            taxes = breakdown.get('taxes') if isinstance(breakdown.get('taxes'), dict) else {}
-            other_charges = breakdown.get('charges') if isinstance(breakdown.get('charges'), dict) else {}
-            charges = {
-                'total': finite_number(breakdown.get('total'), 'total charges'),
-                'brokerage': finite_number(breakdown.get('brokerage'), 'brokerage', allow_none=True),
-                'taxes': {
-                    'gst': finite_number(taxes.get('gst'), 'GST', allow_none=True),
-                    'stt': finite_number(taxes.get('stt'), 'STT', allow_none=True),
-                    'stamp_duty': finite_number(taxes.get('stamp_duty'), 'stamp duty', allow_none=True),
-                },
-                'other_charges': {
-                    'transaction': finite_number(other_charges.get('transaction'), 'transaction charges', allow_none=True),
-                    'clearing': finite_number(other_charges.get('clearing'), 'clearing charges', allow_none=True),
-                    'ipft': finite_number(other_charges.get('ipft'), 'IPFT', allow_none=True),
-                    'others': finite_number(other_charges.get('others'), 'other charges', allow_none=True),
-                    'sebi_turnover': finite_number(other_charges.get('sebi_turnover'), 'SEBI turnover charges', allow_none=True),
-                    'demat_transaction': finite_number(other_charges.get('demat_transaction'), 'demat transaction charges', allow_none=True),
-                },
-            }
+            charges = None
+            charges_error = ''
+            try:
+                charges_result = provider.trade_profit_loss_charges(
+                    segment, financial_year, api_from_date, api_to_date,
+                )
+                breakdown = charges_result.get('charges_breakdown') if isinstance(charges_result, dict) else None
+                if not isinstance(breakdown, dict):
+                    raise MarketDataError('Upstox did not return a valid P&L charges breakdown.')
+                taxes = breakdown.get('taxes') if isinstance(breakdown.get('taxes'), dict) else {}
+                other_charges = breakdown.get('charges') if isinstance(breakdown.get('charges'), dict) else {}
+                charges = {
+                    'total': finite_number(breakdown.get('total'), 'total charges'),
+                    'brokerage': finite_number(breakdown.get('brokerage'), 'brokerage', allow_none=True),
+                    'taxes': {
+                        'gst': finite_number(taxes.get('gst'), 'GST', allow_none=True),
+                        'stt': finite_number(taxes.get('stt'), 'STT', allow_none=True),
+                        'stamp_duty': finite_number(taxes.get('stamp_duty'), 'stamp duty', allow_none=True),
+                    },
+                    'other_charges': {
+                        'transaction': finite_number(other_charges.get('transaction'), 'transaction charges', allow_none=True),
+                        'clearing': finite_number(other_charges.get('clearing'), 'clearing charges', allow_none=True),
+                        'ipft': finite_number(other_charges.get('ipft'), 'IPFT', allow_none=True),
+                        'others': finite_number(other_charges.get('others'), 'other charges', allow_none=True),
+                        'sebi_turnover': finite_number(other_charges.get('sebi_turnover'), 'SEBI turnover charges', allow_none=True),
+                        'demat_transaction': finite_number(other_charges.get('demat_transaction'), 'demat transaction charges', allow_none=True),
+                    },
+                }
+            except MarketDataError as exc:
+                charges_error = str(exc)
             total_pages = math.ceil(trades_count / page_size) if page_size else 0
             return Response({
                 'source': 'upstox',
-                'status': 'PARTIAL' if skipped else 'AVAILABLE',
+                'status': 'PARTIAL' if skipped or charges_error else 'AVAILABLE',
                 'query': {
                     'segment': segment,
                     'financial_year': financial_year,
@@ -1772,7 +1777,8 @@ class BrokerRealizedPnLView(APIView):
                 },
                 'trades': trades,
                 'charges': charges,
-                'charges_scope': 'Brokerage, taxes and transaction charges for the entire selected segment/date period. Upstox does not attribute this aggregate charge total to only the closed P&L rows on the current page.',
+                'charges_error': charges_error,
+                'charges_scope': 'Brokerage, taxes and transaction charges for the entire selected segment/date period. Upstox does not attribute this aggregate charge total to only the closed P&L rows on the current page.' if charges is not None else 'Period charges are currently unavailable; gross P&L remains available independently.',
                 'skipped_rows': skipped,
                 'disclaimer': 'Gross realised P&L is calculated per Upstox matched trade row as sell amount minus buy amount. Charges are reported separately for the full selected segment/date period and are not subtracted from page gross P&L. Net realised P&L, taxes and journal attribution are not inferred.',
             })
