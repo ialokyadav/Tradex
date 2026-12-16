@@ -1,26 +1,26 @@
 # TradeX — Market Intelligence Platform
 
-TradeX is an original dark-mode trading analytics starter inspired by the *product patterns* of modern market dashboards. It is not a copy of another site's branding, copy or assets.
+TradeX is a personal market-analysis workspace for Indian equities. It combines provider-sourced market data with price-action analytics, chart overlays, an order-block scanner, exchange-published institutional activity, a watchlist and a trading journal.
 
 ## Included
 
 ### Frontend (`frontend/`)
-- Responsive public landing page with product features, workflow, early-access section and FAQs.
-- React + Vite trading dashboard with responsive desktop/mobile layout.
-- Market overview cards, bullish/bearish leaderboards, strength rankings and sector pulse.
-- Selectable OHLC candlestick chart with time intervals and demand/supply overlay.
-- Order-block scanner view, liquidity board search/filter, market X-Ray, watchlist and trading journal.
-- Email/password registration and sign-in modal connected to the Django API.
-- Local browser fallback for watchlist and journal when no account/API is available.
+- React + Vite dashboard with a dark, responsive layout.
+- Switchable market-data source: **Upstox** or **Yahoo Finance**. The selection is saved in this browser.
+- Market overview, indices, provider-backed equity quotes, bullish/bearish ranking and sector averages.
+- OHLC chart with order-block, BOS/CHoCH, fair-value-gap and liquidity-sweep overlays.
+- Smart Money Map and (when Upstox is selected) displayed bid/ask depth ladder.
+- NSE-published institutional cash flows, participant positioning, and bulk/block deal disclosures.
+- Authenticated watchlist and trading journal, with local browser storage for offline personal notes.
 
 ### Backend (`backend/`)
-- Django + Django REST Framework API.
-- Token registration/login/logout.
-- Public market overview, stock list, candle, order-block and market-structure endpoints.
-- Upstox V3 quotes/candles plus bid/ask depth snapshots and exchange-published institutional activity.
-- Smart-money price-action overlays: candidate order blocks, BOS/CHoCH, fair-value gaps and liquidity sweeps.
-- Authenticated watchlist and trading-journal endpoints backed by SQLite by default.
-- Upstox market data by default; demo and Twelve Data providers are also available.
+- Django + Django REST Framework API and SQLite by default.
+- Two real-data providers only: Upstox and Yahoo Finance.
+- Provider-specific market overview and historical candle endpoints.
+- Price-action heuristics for candidate order blocks, BOS/CHoCH, FVGs and liquidity sweeps.
+- Standalone, reusable Smart Money Concepts engine with validated candles, confirmed swing pivots, ATR displacement, zone lifecycle, EMA/RSI/MACD/VWAP context, a ranked scanner, multi-timeframe confluence and a conservative historical OB-retest study.
+- The SMC engine consumes the currently selected Upstox or Yahoo Finance provider through the shared market-data service; it does not create a second broker connection or fabricate fallback candles.
+- Upstox bid/ask depth snapshots; Yahoo Finance does not provide an equivalent order-book feed through this adapter.
 
 ## Run locally
 
@@ -44,7 +44,7 @@ python manage.py migrate
 python manage.py runserver 127.0.0.1:8000
 ```
 
-The API health check is `http://127.0.0.1:8000/api/health/` and the market overview is `http://127.0.0.1:8000/api/market/overview/`.
+The API health check is `http://127.0.0.1:8000/api/health/`.
 
 ### 2. Run the frontend
 
@@ -57,64 +57,106 @@ npm install
 npm run dev
 ```
 
-Open `http://localhost:5173`.
+Open `http://localhost:5173`. Vite proxies `/api` requests to Django.
 
-Vite proxies `/api` requests to the Django server. If the backend is not running, the frontend still renders using its in-browser sample dataset. Authentication, backend candles and server-persisted account data require the backend.
+**TradeX no longer supplies sample prices or generated sample candles.** If a selected provider is unavailable, market cards and charts show an explicit provider error and no substitute price series.
 
-### 3. Configure live market data
+### 3. Configure Upstox
 
-For this personal, read-only market-analysis build, generate an **Analytics Token** in Upstox Developer Apps → Analytics. The official Analytics Token is free, read-only and valid for one year. It supports market quotes, historical data and WebSocket market data without a static IP. It cannot place, modify or cancel orders. Keep it private and store it only in the root `.env` file:
+For personal, read-only market analysis, generate an **Analytics Token** in Upstox Developer Apps → Analytics. The official token is free, read-only and valid for one year. It supports market quotes, historical data and WebSocket market data without a static IP. It cannot place, modify or cancel orders.
+
+Keep the token private and store it only in the root `.env` file:
 
 ```dotenv
 MARKET_DATA_PROVIDER=upstox
 UPSTOX_ACCESS_TOKEN=your_upstox_analytics_token
 ```
 
-A regular OAuth access token is a separate credential type and normally expires at 3:30 AM the following day. TradeX currently uses Upstox V3 full market quotes and V3 historical candles for supported instruments. Sector changes are averages over the tracked stock universe, and strength labels are price-movement heuristics.
+A standard OAuth access token is a different credential type and normally expires at 3:30 AM the following day. TradeX uses Upstox V3 quotes and historical candles. Displayed order-book depth is available only when Upstox is selected.
 
-The Institutional flow page uses NSE-published daily FII/DII cash flows, participant-wise F&O open interest, and bulk/block deal disclosures. These are exchange-wide or disclosed daily figures, not a real-time feed of any one institution’s complete portfolio.
+Official guide: https://upstox.com/developer/api-documentation/analytics-token/
 
-For a Twelve Data account/API key instead, edit the root `.env`:
+### 4. Yahoo Finance mode
 
-```dotenv
-MARKET_DATA_PROVIDER=twelvedata
-TWELVEDATA_API_KEY=your_server_side_api_key
-TWELVEDATA_EXCHANGE=NSE
-TWELVEDATA_SYMBOLS=SBIN,AXISBANK,RELIANCE,INFY,HDFCBANK
-```
+Yahoo Finance mode uses the open-source `yfinance` Python package. **No Yahoo API key is required.** Select **Yahoo Finance** from the data-source switch in the TradeX dashboard; the choice is stored in this browser and applied to quotes, candles and price-action analytics.
 
-Restart Django after changing the provider or token. If Upstox credentials are missing or expired, the API reports an error instead of silently returning sample market data. The dashboard labels its initial preview values as samples.
+Important limitations:
+- `yfinance` is not affiliated with, endorsed by or vetted by Yahoo.
+- Its documentation says the Yahoo Finance API is intended for personal use and describes the package as a research/educational tool.
+- Yahoo quotes and intraday history may be delayed, rate-limited or unavailable.
+- Yahoo mode does not supply the Upstox bid/ask depth ladder. The depth panel explains this limitation instead of fabricating depth values.
+
+Read the yfinance disclaimer and Yahoo terms before using downloaded data: https://ranaroussi.github.io/yfinance/
+
+### Switching providers and failure behavior
+
+Use the **Data Source** selector in the dashboard header to choose:
+- **Upstox** — quotes, historical candles and available market depth (requires `UPSTOX_ACCESS_TOKEN`).
+- **Yahoo Finance** — quotes and historical candles (no API key).
+
+TradeX does not automatically switch providers behind your back. If the selected source fails, it clears that source's market snapshot and displays the error. Choose the other provider in the selector to retry with it. This avoids mixing stale or invented prices with real data.
+
+The Institutional Flow page is a separate feed of exchange-published NSE daily FII/DII cash flows, participant-wise F&O open interest and disclosed bulk/block deals. Those values are not a real-time record of every institution's individual trades and are independent of the selected quote provider.
 
 ## API routes
 
-| Method | Endpoint | Access | Purpose |
-|---|---|---|---|
-| GET | `/api/health/` | Public | Health check |
-| GET | `/api/market/overview/` | Public | Indices, equities, sectors and source metadata |
-| GET | `/api/market/institutional/` | Public | NSE FII/DII flows, participant positions, and bulk/block deals |
-| GET | `/api/market/stocks/?side=bullish&q=sbi` | Public | Filtered stock list |
-| GET | `/api/market/candles/SBIN/?interval=15min&outputsize=60` | Public | OHLC candle series |
-| GET | `/api/market/order-blocks/SBIN/` | Public | Candidate order-block zones |
-| GET | `/api/market/structure/SBIN/` | Public | Order blocks, BOS/CHoCH, FVG and liquidity-sweep candidates |
-| GET | `/api/market/order-flow/SBIN/` | Public | Upstox bid/ask depth snapshot and displayed-depth imbalance |
-| POST | `/api/auth/register/` | Public | Create account; returns token |
-| POST | `/api/auth/login/` | Public | Login; returns token |
-| POST | `/api/auth/logout/` | Token | Revoke current token |
-| GET/POST/DELETE | `/api/account/watchlist/` | Token | Manage saved symbols |
-| GET/POST | `/api/account/journal/` | Token | Read/create journal entries |
-| DELETE | `/api/account/journal/{id}/` | Token | Delete a journal entry |
+Pass `?provider=upstox` or `?provider=yahoo` to market-data endpoints. If omitted, the backend uses `MARKET_DATA_PROVIDER` from the root `.env`.
 
-Pass the token as `Authorization: Token <token>` for authenticated routes.
+| Method | Endpoint | Purpose |
+|---|---|---|
+| GET | `/api/health/` | Health check |
+| GET | `/api/market/overview/?provider=upstox` | Indices, equities, sectors and source metadata |
+| GET | `/api/market/stocks/?provider=yahoo&side=bullish&q=sbi` | Filtered provider-backed stock list |
+| GET | `/api/market/candles/SBIN/?provider=yahoo&interval=15min&outputsize=60` | Historical OHLC candles |
+| GET | `/api/market/order-blocks/SBIN/?provider=upstox` | Candidate order-block zones |
+| GET | `/api/market/structure/SBIN/?provider=yahoo` | Order blocks, BOS/CHoCH, FVG and liquidity-sweep candidates |
+| GET | `/api/market/order-flow/SBIN/?provider=upstox` | Upstox displayed bid/ask depth snapshot |
+| GET | `/api/smc/analyze/SBIN/?provider=upstox&interval=15min` | Full reusable SMC analysis, indicators and validated candles |
+| GET | `/api/smc/scan/?provider=yahoo&interval=15min` | Ranked SMC scan across the selected provider's tracked universe |
+| GET | `/api/smc/multi-timeframe/SBIN/?provider=upstox&intervals=5min,15min,1h,4h` | Multi-timeframe bias, score, support and resistance comparison |
+| GET | `/api/smc/backtest/SBIN/?provider=upstox&interval=15min` | Historical order-block retest study with explicit simulation limits |
+| GET | `/api/market/institutional/` | NSE-published institutional activity |
+| POST | `/api/auth/register/` | Create account |
+| POST | `/api/auth/login/` | Login |
+| POST | `/api/auth/logout/` | Revoke current token |
+| GET/POST/DELETE | `/api/account/watchlist/` | Manage saved symbols |
+| GET/POST | `/api/account/journal/` | Read/create journal entries |
+| DELETE | `/api/account/journal/{id}/` | Delete a journal entry |
+
+Pass the account token as `Authorization: Token <token>` for authenticated routes.
+
+## Smart Money Engine
+
+The SMC engine is a separate Django app (`backend/smc/`) with a pure analytics core (`engine.py`), a provider adapter (`services.py`), API views and tests. Other TradeX features can reuse `analyze_symbol`, `scan_market` and `backtest_symbol`; the frontend exposes shared functions in `frontend/src/features/smc/api.js`. The dedicated **Smart Money Engine** workspace is separate from the existing Order Blocks page, while the chart overlays consume the same SMC analysis endpoint.
+
+Other backend features can request the engine without knowing which broker is selected:
+
+```python
+from smc.services import analyze_symbol, scan_market
+
+analysis = analyze_symbol("SBIN", provider_name="upstox", interval="15min")
+scanner = scan_market(provider_name="yahoo", interval="1h", symbols="SBIN,RELIANCE,INFY")
+```
+
+Frontend features should use the shared client rather than duplicating endpoint strings:
+
+```javascript
+import { getSMCAnalysis, getSMCMultiTimeframe } from "../features/smc/api";
+
+const analysis = await getSMCAnalysis("SBIN", { provider, interval: "15min" });
+const context = await getSMCMultiTimeframe("SBIN", { provider });
+```
+
+The scanner's score is a rule-based confluence ranking, not a probability of profit. The backtest assumes midpoint entry on the first order-block retest and stop-first handling when target and stop are both touched in one candle. It excludes brokerage, taxes, spreads, slippage, liquidity, partial fills and survivorship bias. It must not be treated as evidence of future profitability. The engine does not identify institutional order ownership, and it does not execute trades.
 
 ## Before deploying publicly
 
+- Keep both data sources limited to uses permitted by their terms and exchange entitlements.
+- Upstox's API usage policy permits private-use analysis but does not permit redistributing Upstox market data to other users.
+- The yfinance project documents Yahoo Finance API use as personal-use only; do not expose Yahoo-derived market data as a public feed without the required rights.
 - Set `DJANGO_DEBUG=false`, a strong unique `DJANGO_SECRET_KEY`, and explicit `DJANGO_ALLOWED_HOSTS` / `CORS_ALLOWED_ORIGINS`.
-- Use PostgreSQL and persistent storage rather than SQLite for a multi-user production deployment.
-- Serve the frontend over HTTPS and keep all market-data credentials only on the backend.
-- Add provider-specific entitlement checks, API caching, request logging, monitoring, backups and account rate limits.
-- Implement password reset, email verification, terms/privacy pages and account deletion before onboarding real users.
-- Review the market-data provider's display and redistribution terms.
+- Use PostgreSQL and persistent storage rather than SQLite for production.
 
 ## Analytics and risk note
 
-The market-structure engine uses OHLC price-action heuristics to propose candidate order blocks, swing breaks, fair-value gaps and liquidity sweeps. The order-flow endpoint summarizes visible bid/ask depth; displayed orders can be changed or cancelled and do not reveal the participant or beneficial owner. These features do **not** identify actual institutional orders, guarantee future price movement or constitute investment advice. The frontend's sample zones are illustrative. Do not use this starter as a live execution or trade recommendation system without validating the analytics and data pipeline independently.
+The market-structure engine uses OHLC price-action heuristics to propose candidate order blocks, swing breaks, fair-value gaps and liquidity sweeps. Bid/ask depth is visible resting liquidity; orders can be modified or cancelled and the feed does not identify the beneficial owner. These features do **not** prove actual institutional orders, guarantee future price movement or constitute investment advice. Yahoo Finance data is not a guaranteed real-time exchange feed.

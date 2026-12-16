@@ -1,0 +1,205 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import { Activity, ArrowUpRight, BrainCircuit, RefreshCw } from 'lucide-react';
+import { backtestSMC, getSMCAnalysis, getSMCMultiTimeframe, scanSMC } from './api';
+import './smc.css';
+
+const INTERVALS = [
+  ['5min', '5 MIN'], ['15min', '15 MIN'], ['30min', '30 MIN'],
+  ['1h', '1 HOUR'], ['4h', '4 HOUR'], ['1day', '1 DAY'],
+];
+
+function money(value) {
+  if (value === null || value === undefined || value === '') return '—';
+  const number = Number(value);
+  return Number.isFinite(number) ? '₹' + number.toLocaleString('en-IN', { maximumFractionDigits: 2 }) : '—';
+}
+
+function Metric({ label, value, note }) {
+  return <article className="smart-signal-card">
+    <div><b>{label}</b>{note && <span>{note}</span>}</div>
+    <strong className="smc-metric-value">{value ?? '—'}</strong>
+  </article>;
+}
+
+function EventList({ title, subtitle, rows, renderRow }) {
+  return <article className="smart-signal-card">
+    <div><b>{title}</b><span>{subtitle}</span></div>
+    {rows?.length ? rows.slice(-6).reverse().map((row, index) => renderRow(row, index)) : <small>No qualifying events in the selected candle window.</small>}
+  </article>;
+}
+
+export default function SmartMoneyScanner({ provider, stocks = [], onOpenChart }) {
+  const [symbol, setSymbol] = useState(stocks[0]?.symbol || '');
+  const [interval, setInterval] = useState('15min');
+  const [scan, setScan] = useState(null);
+  const [analysis, setAnalysis] = useState(null);
+  const [multiTimeframe, setMultiTimeframe] = useState(null);
+  const [backtest, setBacktest] = useState(null);
+  const [loadingScan, setLoadingScan] = useState(false);
+  const [loadingAnalysis, setLoadingAnalysis] = useState(false);
+  const [loadingBacktest, setLoadingBacktest] = useState(false);
+  const [error, setError] = useState('');
+  const [analysisError, setAnalysisError] = useState('');
+
+  const symbols = useMemo(() => stocks.map(item => item.symbol).filter(Boolean), [stocks]);
+
+  useEffect(() => {
+    if (!symbol && symbols.length) setSymbol(symbols[0]);
+    else if (symbol && symbols.length && !symbols.includes(symbol)) setSymbol(symbols[0]);
+  }, [symbols, symbol]);
+
+  async function loadScan() {
+    setLoadingScan(true);
+    setError('');
+    try {
+      const result = await scanSMC({ provider, interval, symbols, limit: 40 });
+      setScan(result);
+    } catch (err) {
+      setScan(null);
+      setError(err.message);
+    } finally {
+      setLoadingScan(false);
+    }
+  }
+
+  async function loadAnalysis() {
+    if (!symbol) return;
+    setLoadingAnalysis(true);
+    setAnalysisError('');
+    setBacktest(null);
+    try {
+      const result = await getSMCAnalysis(symbol, { provider, interval, outputsize: 240 });
+      setAnalysis(result);
+    } catch (err) {
+      setAnalysis(null);
+      setAnalysisError(err.message);
+    } finally {
+      setLoadingAnalysis(false);
+    }
+  }
+
+  async function runBacktest() {
+    if (!symbol) return;
+    setLoadingBacktest(true);
+    try {
+      const result = await backtestSMC(symbol, { provider, interval, outputsize: 300, reward_risk: 2, max_hold: 30 });
+      setBacktest(result);
+    } catch (err) {
+      setBacktest({ error: err.message });
+    } finally {
+      setLoadingBacktest(false);
+    }
+  }
+
+  useEffect(() => { loadScan(); }, [provider, interval, symbols.join(',')]);
+  useEffect(() => { loadAnalysis(); }, [provider, interval, symbol]);
+
+  useEffect(() => {
+    if (!symbol) return;
+    let active = true;
+    setMultiTimeframe(null);
+    getSMCMultiTimeframe(symbol, { provider, intervals: ['5min', '15min', '1h', '4h'], outputsize: 180 })
+      .then(result => { if (active) setMultiTimeframe(result); })
+      .catch(() => { if (active) setMultiTimeframe(null); });
+    return () => { active = false; };
+  }, [provider, symbol]);
+
+  const summary = analysis?.summary || {};
+  const indicators = analysis?.indicators || {};
+
+  return <div className="smc-page">
+    <section className="panel smart-money-panel">
+      <div className="panel-heading">
+        <div>
+          <h3><BrainCircuit size={16} style={{ verticalAlign: 'middle', marginRight: 7 }}/> Smart Money Concepts Engine</h3>
+          <p>Reusable price-action analysis · shared TradeX {provider === 'upstox' ? 'Upstox' : 'Yahoo Finance'} data feed</p>
+        </div>
+        <div className="smc-toolbar">
+          <select className="select-dark" value={interval} onChange={event => setInterval(event.target.value)}>
+            {INTERVALS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+          </select>
+          <button className="refresh-btn" onClick={loadScan} disabled={loadingScan}><RefreshCw size={13}/> {loadingScan ? 'Scanning…' : 'Refresh scan'}</button>
+        </div>
+      </div>
+      <div className="smc-source-line">
+        <span className="breadth-dot green"/> Source: <b>{provider === 'upstox' ? 'Upstox' : 'Yahoo Finance'}</b>
+        <span>·</span><span>{scan?.count ?? 0} symbols analysed</span>
+        <span>·</span><span>Scores are confluence rankings, not win probabilities</span>
+      </div>
+      {error && <div className="data-notice sample"><span>SCANNER ERROR</span>{error}</div>}
+      {loadingScan && !scan && <div className="empty-state">Scanning symbols using the selected provider…</div>}
+      {scan && <div className="table-scroll">
+        <table className="stock-table wide-table smc-table">
+          <thead><tr><th>RANK / SYMBOL</th><th>BIAS</th><th>SETUP SCORE</th><th>LAST PRICE</th><th>REL. VOLUME</th><th>FRESH OB</th><th>TIMEFRAME</th></tr></thead>
+          <tbody>{scan.results.map((item, index) => <tr key={item.symbol} className={symbol === item.symbol ? 'smc-selected-row' : ''} onClick={() => setSymbol(item.symbol)}>
+            <td><b>{String(index + 1).padStart(2, '0')} · {item.symbol}</b></td>
+            <td><span className={'side-pill ' + (item.bias === 'bullish' ? 'bullish' : item.bias === 'bearish' ? 'bearish' : 'neutral')}>{item.bias}</span></td>
+            <td><div className="strength-cell"><div className="strength-track"><i style={{ width: item.score + '%' }}/></div><small>{item.score}/100</small></div></td>
+            <td className="mono">{money(item.last_price)}</td>
+            <td className="mono">{item.relative_volume == null ? 'N/A' : item.relative_volume.toFixed(2) + 'x'}</td>
+            <td className="mono">{item.active_order_blocks}</td>
+            <td>{item.interval}</td>
+          </tr>)}</tbody>
+        </table>
+        {!scan.results.length && <div className="empty-state">No valid candle history was returned by this provider.</div>}
+      </div>}
+      {scan?.errors?.length > 0 && <p className="local-note">{scan.errors.length} symbol(s) could not be analysed. The selected provider may not cover every symbol or interval.</p>}
+    </section>
+
+    <section className="panel smart-money-panel">
+      <div className="panel-heading">
+        <div><h3>Symbol analysis</h3><p>Choose a symbol from the scanner or your TradeX universe.</p></div>
+        <div className="smc-toolbar">
+          <select className="select-dark" value={symbol} onChange={event => setSymbol(event.target.value)}>
+            {symbols.map(item => <option key={item} value={item}>{item}</option>)}
+          </select>
+          {onOpenChart && <button className="control-btn" onClick={() => onOpenChart(symbol)}>Open chart <ArrowUpRight size={13}/></button>}
+        </div>
+      </div>
+      {analysisError && <div className="data-notice sample"><span>ANALYSIS ERROR</span>{analysisError}</div>}
+      {loadingAnalysis && !analysis && <div className="empty-state">Calculating structure, zones and indicators…</div>}
+      {analysis && <>
+        {multiTimeframe && <section className="smc-mtf-panel">
+          <div className="smc-mtf-heading"><b>MULTI-TIMEFRAME AGREEMENT</b><span className={'side-pill ' + (multiTimeframe.overall_bias === 'bullish' ? 'bullish' : multiTimeframe.overall_bias === 'bearish' ? 'bearish' : 'neutral')}>{multiTimeframe.overall_bias.toUpperCase()}</span></div>
+          <div className="smc-mtf-grid">{multiTimeframe.timeframes.map(frame => <article key={frame.interval}><small>{frame.interval.toUpperCase()}</small><strong className={frame.bias === 'bullish' ? 'up' : frame.bias === 'bearish' ? 'down' : ''}>{frame.bias.toUpperCase()}</strong><span>Score {frame.score}/100</span><span>Support {money(frame.support)}</span><span>Resistance {money(frame.resistance)}</span></article>)}</div>
+          {multiTimeframe.errors?.length > 0 && <small className="local-note">{multiTimeframe.errors.length} timeframe(s) unavailable from this provider.</small>}
+        </section>}
+        <div className="smart-money-grid smc-metrics-grid">
+          <Metric label="MARKET BIAS" value={summary.bias?.toUpperCase()} note={'Structure: ' + (summary.trend || 'unknown')}/>
+          <Metric label="CONFLUENCE SCORE" value={(summary.setup_score ?? '—') + (summary.setup_score == null ? '' : '/100')} note="Not a probability"/>
+          <Metric label="LAST PRICE" value={money(summary.last_price)} note={analysis.interval}/>
+          <Metric label="ATR" value={money(indicators.atr)} note="14-bar true-range average"/>
+          <Metric label="RSI (14)" value={indicators.rsi_14 ?? '—'} note="Momentum"/>
+          <Metric label="MACD HISTOGRAM" value={indicators.macd_histogram ?? '—'} note="MACD − signal"/>
+          <Metric label="EMA 9 / 21 / 50" value={[indicators.ema_9, indicators.ema_21, indicators.ema_50].filter(Number.isFinite).map(value => value.toFixed(2)).join(' / ') || '—'} note="Trend context"/>
+          <Metric label="RELATIVE VOLUME" value={summary.relative_volume == null ? 'N/A' : summary.relative_volume + 'x'} note="Latest vs prior 20 bars"/>
+          <Metric label="VWAP" value={money(indicators.vwap)} note="Volume-weighted average"/>
+          <Metric label="SUPPORT" value={money(summary.support)} note="Nearest confirmed swing low"/>
+          <Metric label="RESISTANCE" value={money(summary.resistance)} note="Nearest confirmed swing high"/>
+        </div>
+        <div className="smart-money-grid">
+          <EventList title="ORDER BLOCKS" subtitle="Fresh / mitigated / invalidated" rows={analysis.order_blocks} renderRow={(zone, index) =>
+            <p key={'ob-' + zone.index + '-' + index}><i className={zone.side === 'bullish' ? 'smart-bull-dot' : 'smart-bear-dot'}/><strong>{zone.side.toUpperCase()}</strong><span>{money(zone.low)} – {money(zone.high)}</span><em>{zone.status}</em></p>}/>
+          <EventList title="STRUCTURE BREAKS" subtitle="Confirmed BOS / CHoCH" rows={analysis.structure_breaks} renderRow={(event, index) =>
+            <p key={'break-' + event.index + '-' + index}><i className={event.side === 'bullish' ? 'smart-bull-dot' : 'smart-bear-dot'}/><strong>{event.type}</strong><span>{money(event.level)}</span><em>{event.side}</em></p>}/>
+          <EventList title="FAIR VALUE GAPS" subtitle="Open / mitigated / filled" rows={analysis.fair_value_gaps} renderRow={(gap, index) =>
+            <p key={'fvg-' + gap.index + '-' + index}><i className="smart-gap-dot"/><strong>{gap.side.toUpperCase()}</strong><span>{money(gap.low)} – {money(gap.high)}</span><em>{gap.status}</em></p>}/>
+          <EventList title="LIQUIDITY SWEEPS" subtitle="Wick through + close back" rows={analysis.liquidity_sweeps} renderRow={(event, index) =>
+            <p key={'sweep-' + event.index + '-' + index}><i className="smart-sweep-dot"/><strong>{event.side.includes('buy') ? 'BSL' : 'SSL'}</strong><span>{money(event.level)}</span><em>{event.side}</em></p>}/>
+        </div>
+        <div className="smc-backtest">
+          <div><b>Historical OB retest study</b><small>Rule-based candle simulation · 2R target · stop-first tie handling</small></div>
+          <button className="refresh-btn" onClick={runBacktest} disabled={loadingBacktest}><Activity size={13}/>{loadingBacktest ? 'Testing…' : 'Run backtest'}</button>
+        </div>
+        {backtest?.error && <div className="data-notice sample"><span>BACKTEST ERROR</span>{backtest.error}</div>}
+        {backtest?.summary && <div className="smc-backtest-results">
+          <Metric label="CLOSED TRADES" value={backtest.summary.trades}/>
+          <Metric label="WIN RATE" value={backtest.summary.win_rate == null ? 'N/A' : backtest.summary.win_rate + '%'}/>
+          <Metric label="EXPECTANCY" value={backtest.summary.expectancy_r == null ? 'N/A' : backtest.summary.expectancy_r + 'R'}/>
+          <Metric label="OPEN / UNRESOLVED" value={backtest.summary.open}/>
+        </div>}
+        <p className="smart-money-disclaimer">{analysis.disclaimer} The backtest excludes brokerage, taxes, spreads, slippage, liquidity and partial fills. Historical results do not predict future performance.</p>
+      </>}
+    </section>
+  </div>;
+}
