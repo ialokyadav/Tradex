@@ -2204,6 +2204,42 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
     {tab === 'margin' && <>
       <div className="options-panel-heading"><div><h3>Official Upstox basket margin estimate</h3><p>Uses the broker's read-only margin calculator for hypothetical NIFTY CE/PE legs. Access is restricted to staff or usernames in TRADEX_BROKER_API_ALLOWED_USERS. It does not place or modify orders.</p></div><button type="button" onClick={loadContracts} disabled={contractsLoading || provider !== 'upstox'}>{contractsLoading ? 'Loading contracts…' : 'Refresh contract master'}</button></div>
       <section className="options-risk-policy">
+        <div className="options-panel-heading"><div><h3>Account funds &amp; margin · Upstox V3</h3><p>Broker-reported available funds, pledged collateral, used margin and unavailable balances. This is account state, not a forecast.</p></div><button type="button" onClick={loadBrokerFundsSnapshot} disabled={brokerFundsLoading || provider !== 'upstox'}>{brokerFundsLoading ? 'Refreshing funds…' : 'Refresh account funds'}</button></div>
+        {provider !== 'upstox' && <div className="options-empty">Switch to Upstox to view linked account funds. Yahoo Finance has no broker account-funds API.</div>}
+        {brokerFundsCheckedAt && <p className="options-footnote">Last successful funds sync: {brokerFundsAgeSeconds}s ago · Refresh policy follows the portfolio-margin interval ({brokerMarginRefreshLabel(brokerPortfolioMarginRefreshSeconds)}).{brokerFundsIsStale ? ' · STALE' : ''}</p>}
+        {brokerFundsIsStale && <div className="options-error">The last successful account-funds snapshot is stale. The previous broker response is retained.</div>}
+        {brokerFundsRefreshError && <div className="options-error">Latest account-funds refresh failed: {brokerFundsRefreshError}. {brokerFundsSnapshot ? 'Showing the last successful funds snapshot.' : ''}</div>}
+        {brokerFundsSnapshot?.funds && <>
+          <div className="options-kpis">
+            <div><small>AVAILABLE TO TRADE</small><b>{money(brokerFundsSnapshot.funds.available_to_trade.total)}</b></div>
+            <div><small>CASH AVAILABLE</small><b>{money(brokerFundsSnapshot.funds.available_to_trade.cash_available_to_trade.total)}</b></div>
+            <div><small>PLEDGE AVAILABLE</small><b>{money(brokerFundsSnapshot.funds.available_to_trade.pledge_available_to_trade.total)}</b></div>
+            <div><small>CASH MARGIN USED</small><b>{money(brokerFundsSnapshot.funds.available_to_trade.cash_available_to_trade.margin_used.total)}</b></div>
+            <div><small>PLEDGE MARGIN USED</small><b>{money(brokerFundsSnapshot.funds.available_to_trade.pledge_available_to_trade.margin_used.total)}</b></div>
+            <div><small>UNSETTLED PROFIT</small><b>{money((brokerFundsSnapshot.funds.unavailable_to_trade.cash_unavailable_to_trade.unsettled_profit.todays_profit ?? 0) + (brokerFundsSnapshot.funds.unavailable_to_trade.cash_unavailable_to_trade.unsettled_profit.previous_days ?? 0))}</b></div>
+          </div>
+          <div className="options-table-wrap"><table className="options-table"><thead><tr><th>ACCOUNT COMPONENT</th><th>AMOUNT</th></tr></thead><tbody>
+            <tr><td>Cash opening balance</td><td>{money(brokerFundsSnapshot.funds.available_to_trade.cash_available_to_trade.cash.opening_balance)}</td></tr>
+            <tr><td>Pay-ins today</td><td>{money(brokerFundsSnapshot.funds.available_to_trade.cash_available_to_trade.cash.added_today)}</td></tr>
+            <tr><td>Withdrawals today</td><td>{money(brokerFundsSnapshot.funds.available_to_trade.cash_available_to_trade.cash.withdrawn_today)}</td></tr>
+            <tr><td>Stock-sale credits</td><td>{money(brokerFundsSnapshot.funds.available_to_trade.cash_available_to_trade.cash.amount_from_stock_sale)}</td></tr>
+            <tr><td>Unpaid charges</td><td>{money(brokerFundsSnapshot.funds.available_to_trade.cash_available_to_trade.cash.unpaid_charges)}</td></tr>
+            <tr><td>Cash SPAN + exposure</td><td>{money(brokerFundsSnapshot.funds.available_to_trade.cash_available_to_trade.margin_used.span_exposure)}</td></tr>
+            <tr><td>Cash VaR / ELM</td><td>{money(brokerFundsSnapshot.funds.available_to_trade.cash_available_to_trade.margin_used.cash_margin_var_elm)}</td></tr>
+            <tr><td>Option premium blocked</td><td>{money(brokerFundsSnapshot.funds.available_to_trade.cash_available_to_trade.margin_used.premium_present)}</td></tr>
+            <tr><td>Delivery margin</td><td>{money(brokerFundsSnapshot.funds.available_to_trade.cash_available_to_trade.margin_used.delivery_margin.total)}</td></tr>
+            <tr><td>MTF margin used</td><td>{money(brokerFundsSnapshot.funds.available_to_trade.cash_available_to_trade.margin_used.mtf)}</td></tr>
+            <tr><td>Realised loss blocked</td><td>{money(brokerFundsSnapshot.funds.available_to_trade.cash_available_to_trade.margin_used.loss.realised)}</td></tr>
+            <tr><td>Unrealised loss blocked</td><td>{money(brokerFundsSnapshot.funds.available_to_trade.cash_available_to_trade.margin_used.loss.unrealised)}</td></tr>
+            <tr><td>Margin from pledged equity</td><td>{money(brokerFundsSnapshot.funds.available_to_trade.pledge_available_to_trade.margin_from_pledge.equity)}</td></tr>
+            <tr><td>Margin from pledged mutual funds</td><td>{money(brokerFundsSnapshot.funds.available_to_trade.pledge_available_to_trade.margin_from_pledge.mutual_funds)}</td></tr>
+            <tr><td>Unavailable pledged equity</td><td>{money(brokerFundsSnapshot.funds.unavailable_to_trade.pledge_unavailable_to_trade.equity)}</td></tr>
+            <tr><td>Unavailable pledged mutual funds</td><td>{money(brokerFundsSnapshot.funds.unavailable_to_trade.pledge_unavailable_to_trade.mutual_funds)}</td></tr>
+          </tbody></table></div>
+          <p className="options-footnote">{brokerFundsSnapshot.disclaimer} Upstox documents a daily funds-service maintenance window from 12:00 AM to 5:30 AM IST.</p>
+        </>}
+      </section>
+      <section className="options-risk-policy">
         <div className="options-panel-heading"><div><h3>Current broker portfolio margin</h3><p>Requests an official read-only Upstox margin estimate for supported open F&amp;O positions, including eligible equity/index options and equity/index/currency/commodity futures. Unsupported positions are listed, never substituted.</p></div><label>Auto refresh <select value={brokerPortfolioMarginRefreshSeconds} onChange={e=>setBrokerPortfolioMarginRefreshSeconds(normalizeBrokerMarginRefreshInterval(e.target.value))}><option value={0}>Off</option><option value={300}>5 minutes</option><option value={900}>15 minutes</option></select></label><button type="button" onClick={estimateLiveBrokerPortfolioMargin} disabled={brokerPortfolioMarginLoading || provider !== 'upstox'}>{brokerPortfolioMarginLoading ? 'Requesting broker estimate…' : 'Sync live portfolio margin'}</button></div>
         {brokerPortfolioMarginCheckedAt && <p className="options-footnote">Last successful broker margin sync: {brokerPortfolioMarginAgeSeconds}s ago · Auto refresh {brokerMarginRefreshLabel(brokerPortfolioMarginRefreshSeconds)}{brokerPortfolioMarginIsStale ? ' · STALE' : ''}</p>}
         {brokerPortfolioMarginIsStale && <div className="options-error">The last successful broker margin estimate is stale. The previous result is retained until a fresh Upstox response succeeds.</div>}
