@@ -294,6 +294,9 @@ def run_upstox_market_stream(instrument_keys=None, mode='full'):
         reconnect_attempt=0,
         next_retry_seconds=None,
         last_connection_duration_seconds=None,
+        closed_at=None,
+        close_code=None,
+        stopped_at=None,
         last_error=None,
     )
 
