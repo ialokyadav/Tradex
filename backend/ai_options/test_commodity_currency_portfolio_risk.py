@@ -78,6 +78,7 @@ class CommodityCurrencyPortfolioRiskTests(SimpleTestCase):
         self.assertEqual(gold['exposure']['delta_notional'], 7000000.0)
         self.assertEqual(fx['exposure']['delta_notional'], -83500.0)
         self.assertEqual(gold['underlying_type'], 'COMMODITY')
+        self.assertEqual(gold['history_symbol'], 'GOLDM FUT')
         self.assertEqual(fx['underlying_type'], 'CURRENCY')
         self.assertFalse(provider.option_greeks_called)
 
