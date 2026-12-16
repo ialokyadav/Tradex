@@ -762,7 +762,9 @@ def build_cross_asset_stress_scenarios(equity_result, derivatives_result, sector
         for item in STOCK_UNIVERSE
     }
     sector_by_symbol.update({
-        str(symbol or '').strip().upper(): str(sector or '').strip()
+        (str(symbol or '').strip().upper()[:-3]
+         if str(symbol or '').strip().upper().endswith('-EQ')
+         else str(symbol or '').strip().upper()): str(sector or '').strip()
         for symbol, sector in (sector_overrides or {}).items()
         if str(symbol or '').strip() and str(sector or '').strip()
     })
