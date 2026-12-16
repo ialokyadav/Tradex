@@ -169,6 +169,13 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
   const [premiumForecastLoading, setPremiumForecastLoading] = useState(false);
   const [payoff, setPayoff] = useState(null);
   const [payoffRisk, setPayoffRisk] = useState(null);
+  const [calendarSpreadForm, setCalendarSpreadForm] = useState({
+    target_date: '', spot: '', risk_free_rate_percent: '7', charges: '0',
+    near_expiry: '', near_option_type: 'CE', near_side: 'SELL', near_strike: '', near_entry_premium: '', near_quantity: '1', near_iv_percent: '',
+    far_expiry: '', far_option_type: 'CE', far_side: 'BUY', far_strike: '', far_entry_premium: '', far_quantity: '1', far_iv_percent: '',
+  });
+  const [calendarSpreadResult, setCalendarSpreadResult] = useState(null);
+  const [calendarSpreadLoading, setCalendarSpreadLoading] = useState(false);
   const [expiryData, setExpiryData] = useState(null);
   const [expiryRefreshSeconds, setExpiryRefreshSeconds] = useState(() => {
     try { return normalizeMarketWidgetRefreshInterval(localStorage.getItem('tradex_options_expiry_refresh_seconds'), provider); }
@@ -1774,6 +1781,52 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
       setRiskResult(data);
       setRiskContext(data.guard_context || riskContext);
     } catch (err) { setError(err.message); }
+  }
+
+  async function calculateCalendarDiagonal() {
+    setCalendarSpreadLoading(true);
+    setCalendarSpreadResult(null);
+    setError('');
+    try {
+      const center = Number(calendarSpreadForm.spot || chain?.spot || 0);
+      if (!Number.isFinite(center) || center <= 0) throw new Error('Enter a valid underlying spot or load a live option chain.');
+      const legs = [
+        {
+          expiry: calendarSpreadForm.near_expiry,
+          option_type: calendarSpreadForm.near_option_type,
+          side: calendarSpreadForm.near_side,
+          strike: Number(calendarSpreadForm.near_strike),
+          entry_premium: Number(calendarSpreadForm.near_entry_premium),
+          quantity: Number(calendarSpreadForm.near_quantity),
+          implied_volatility_percent: Number(calendarSpreadForm.near_iv_percent),
+        },
+        {
+          expiry: calendarSpreadForm.far_expiry,
+          option_type: calendarSpreadForm.far_option_type,
+          side: calendarSpreadForm.far_side,
+          strike: Number(calendarSpreadForm.far_strike),
+          entry_premium: Number(calendarSpreadForm.far_entry_premium),
+          quantity: Number(calendarSpreadForm.far_quantity),
+          implied_volatility_percent: Number(calendarSpreadForm.far_iv_percent),
+        },
+      ];
+      const spotScenarios = Array.from({ length: 41 }, (_, index) => Number((center * (0.8 + index * 0.01)).toFixed(4)));
+      const response = await fetch(`${API}/api/options/strategy/calendar-diagonal/`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          target_date: calendarSpreadForm.target_date,
+          risk_free_rate_percent: Number(calendarSpreadForm.risk_free_rate_percent),
+          charges: Number(calendarSpreadForm.charges),
+          spot_scenarios: spotScenarios,
+          legs,
+        }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Calendar/diagonal strategy analysis failed.');
+      setCalendarSpreadResult(data);
+    } catch (err) { setError(err.message); }
+    finally { setCalendarSpreadLoading(false); }
   }
 
   async function calculatePayoff() {
