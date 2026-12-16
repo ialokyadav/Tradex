@@ -951,8 +951,8 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
     setMarginSearchLoading(true); setError('');
     try {
       const query = new URLSearchParams({ q: marginSearchQuery.trim(), limit: '30' });
-      const response = await fetch(\`\${API}/api/options/margin/instruments/?\${query}\`, {
-        headers: { Authorization: \`Token \${token}\` },
+      const response = await fetch(`${API}/api/options/margin/instruments/?${query}`, {
+        headers: { Authorization: `Token ${token}` },
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.detail || 'Upstox margin instrument search failed.');
@@ -993,9 +993,9 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
     if (!multiAssetMarginLegs.length) { setError('Add at least one instrument to the margin basket.'); return; }
     setMultiAssetMarginLoading(true); setMultiAssetMarginEstimate(null); setError('');
     try {
-      const response = await fetch(\`\${API}/api/options/margin/basket/\`, {
+      const response = await fetch(`${API}/api/options/margin/basket/`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: \`Token \${token}\` },
+        headers: { 'Content-Type': 'application/json', Authorization: `Token ${token}` },
         body: JSON.stringify({
           product: multiAssetMarginProduct,
           instruments: multiAssetMarginLegs.map(leg => ({
