@@ -72,7 +72,13 @@ def _artifact_directory():
 
 def _is_sensitive_file(path):
     name = Path(path).name.lower()
-    return name in EXCLUDED_NAMES or Path(name).suffix.lower() in EXCLUDED_SUFFIXES
+    sensitive_markers = ('token', 'secret', 'credential', 'password')
+    return (
+        name.startswith('.env')
+        or name in EXCLUDED_NAMES
+        or any(marker in name for marker in sensitive_markers)
+        or Path(name).suffix.lower() in EXCLUDED_SUFFIXES
+    )
 
 
 def _sha256(path):
@@ -188,6 +194,7 @@ def create_backup(destination=None):
         raise RuntimeError('TRADEX_BACKUP_DIR must not be inside the ML artifact directory.')
 
     backup_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    os.chmod(backup_dir, 0o700)
     with tempfile.TemporaryDirectory(prefix='tradex-backup-stage-') as temporary:
         stage = Path(temporary)
         database_path = stage / 'database.json'
