@@ -257,6 +257,7 @@ def broker_equity_historical_var():
             'mark_coverage_percent': round(coverage * 100, 2),
             'positions_marked': common_count,
             'asset_class_positions': class_counts,
+            'gross_normalized_return_percent': round(portfolio_return * 100, 4),
         })
 
     metrics = historical_var_metrics(returns)
