@@ -146,7 +146,7 @@ Legend:
 - [~] The scheduled worker requires optional local cron/task scheduling and a persistent database; no hosted scheduler is needed.
 - [x] Add opt-in email notifications per alert, persisted delivery status, attempt count, one-minute retry and stale-SENDING recovery through the scheduled worker.
 - [~] SMS/push channels, delivery provider receipts, richer notification preferences and exactly-once delivery across multiple hosts remain pending.
-- [x] NIFTY options journal supports user-scoped tags, review status/notes, linking trades to owned paper signals, and an attribution summary grouping manual closed-trade P&L with underlying outcomes and premium-mark statuses.
+- [x] equity/index options journal supports user-scoped tags, review status/notes, linking trades to owned paper signals, and an attribution summary grouping manual closed-trade P&L with underlying outcomes and premium-mark statuses.
 - [x] Add private owner-scoped options trade screenshot evidence: PNG/JPEG/WebP validation, 5 MB and 32 MP limits, up to five attachments per trade, authenticated preview/download/delete endpoints, safe response headers and file cleanup when evidence or parent trade is deleted.
 - [~] Deeper statistical attribution remains pending. Local private media storage is implemented; optional retention controls and documented encrypted backups are personal-data safeguards.
 - [x] Live read-only Upstox holdings/positions snapshot, NIFTY CE/PE Greeks and stress, NSE/BSE cash-equity/ETF sector concentration, multi-underlying equity/index F&O Greeks and combined cash/derivative delta-notional exposure are integrated with the portfolio workspace.
@@ -220,3 +220,5 @@ This branch is a substantial enterprise-grade private trading workstation founda
 - [x] Import validated Upstox executed fills into a private, owner-scoped local table with idempotency by broker trade ID; explicitly link same-contract entry/exit fills to a journal trade, validate side/strike/expiry/quantity, and calculate weighted-average fill-derived gross realised P&L separately from journal prices.
 
 - [x] Add read-only Upstox official trade-charge breakdown by segment and one Indian financial-year date range; show brokerage, GST, STT, stamp duty and other aggregate charges in Broker Fills without falsely allocating account-level totals to individual journal trades.
+
+- [x] Generalize the private options journal and broker-fill reconciliation to validated equity/index underlying symbols beyond NIFTY; paper-signal links must match the journal underlying.
