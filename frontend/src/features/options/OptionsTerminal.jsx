@@ -1829,7 +1829,7 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
     </div>
 
     <div className="options-tabs">
-      {['chain','scanner','contracts','history','greeks','strategy','charges','expiry','risk','margin','portfolio','correlation','fills','journal','paper','alerts','ai'].map(item => <button key={item} className={tab === item ? 'active' : ''} onClick={() => setTab(item)}>{item === 'ai' ? 'AI Assistant' : item === 'chain' ? 'Option Chain' : item === 'scanner' ? 'Options Scanner' : item === 'contracts' ? 'Contracts' : item === 'history' ? 'Chain History' : item === 'greeks' ? 'Greeks' : item === 'strategy' ? 'Strategy Builder' : item === 'charges' ? 'Charges' : item === 'expiry' ? 'Expiry & Volatility' : item === 'risk' ? 'Risk Manager' : item === 'margin' ? 'Broker Margin' : item === 'portfolio' ? 'Portfolio Greeks' : item === 'correlation' ? 'Correlation' : item === 'fills' ? 'Broker Fills' : item === 'journal' ? 'Trade Journal' : item === 'paper' ? 'Paper Tracker' : item === 'alerts' ? 'Smart Alerts' : 'Risk Manager'}</button>)}
+      {['chain','scanner','contracts','history','greeks','strategy','charges','expiry','risk','margin','portfolio','correlation','fills','pnl','journal','paper','alerts','ai'].map(item => <button key={item} className={tab === item ? 'active' : ''} onClick={() => setTab(item)}>{item === 'ai' ? 'AI Assistant' : item === 'chain' ? 'Option Chain' : item === 'scanner' ? 'Options Scanner' : item === 'contracts' ? 'Contracts' : item === 'history' ? 'Chain History' : item === 'greeks' ? 'Greeks' : item === 'strategy' ? 'Strategy Builder' : item === 'charges' ? 'Charges' : item === 'expiry' ? 'Expiry & Volatility' : item === 'risk' ? 'Risk Manager' : item === 'margin' ? 'Broker Margin' : item === 'portfolio' ? 'Portfolio Greeks' : item === 'correlation' ? 'Correlation' : item === 'fills' ? 'Broker Fills' : item === 'pnl' ? 'Broker P&L' : item === 'journal' ? 'Trade Journal' : item === 'paper' ? 'Paper Tracker' : item === 'alerts' ? 'Smart Alerts' : 'Risk Manager'}</button>)}
     </div>
 
     {error && <div className="options-error">{error}</div>}
@@ -2399,6 +2399,43 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
       </section>}
     </>}
 
+    {tab === 'pnl' && <>
+      <div className="options-panel-heading"><div><h3>Broker realised P&amp;L · Upstox</h3><p>Official trade-wise realised P&amp;L and broker charges for a selected segment and financial year. Gross P&amp;L is calculated from broker-reported sell amount minus buy amount.</p></div></div>
+      {provider !== 'upstox' && <div className="options-empty">Switch to Upstox to view broker-reported realised P&amp;L. Yahoo Finance has no personal broker P&amp;L API.</div>}
+      <form className="options-toolbar strategy-inputs" onSubmit={event=>{event.preventDefault();loadBrokerRealizedPnL(1);}}>
+        <label>From <input type="date" required value={brokerPnLStartDate} onChange={event=>{setBrokerPnLStartDate(event.target.value);setBrokerRealizedPnL(null);}}/></label>
+        <label>To <input type="date" required value={brokerPnLEndDate} onChange={event=>{setBrokerPnLEndDate(event.target.value);setBrokerRealizedPnL(null);}}/></label>
+        <label>Segment <select value={brokerPnLSegment} onChange={event=>{setBrokerPnLSegment(event.target.value);setBrokerRealizedPnL(null);}}><option value="EQ">Equity</option><option value="FO">Futures &amp; Options</option><option value="COM">Commodity</option><option value="CD">Currency Derivatives</option></select></label>
+        <label>Rows per page <select value={brokerPnLPageSize} onChange={event=>{setBrokerPnLPageSize(Number(event.target.value));setBrokerRealizedPnL(null);}}><option value={50}>50</option><option value={100}>100</option><option value={250}>250</option><option value={500}>500</option></select></label>
+        <button type="submit" disabled={brokerRealizedPnLLoading || provider !== 'upstox'}>{brokerRealizedPnLLoading ? 'Loading broker P&L…' : 'Load realised P&L'}</button>
+      </form>
+      {brokerRealizedPnLError && <div className="options-error">{brokerRealizedPnLError}</div>}
+      {brokerRealizedPnL && <>
+        <div className="options-kpis">
+          <div><small>MATCHED CLOSED TRADES</small><b>{brokerRealizedPnL.summary?.trades_count ?? '—'}</b></div>
+          <div><small>PAGE GROSS REALISED P&amp;L</small><b className={brokerRealizedPnL.summary?.page_gross_realised_pnl >= 0 ? 'positive' : 'negative'}>{money(brokerRealizedPnL.summary?.page_gross_realised_pnl)}</b></div>
+          <div><small>BROKERAGE · PERIOD</small><b>{money(brokerRealizedPnL.charges?.brokerage)}</b></div>
+          <div><small>TOTAL CHARGES · PERIOD</small><b>{money(brokerRealizedPnL.charges?.total)}</b></div>
+          <div><small>PAGE</small><b>{brokerRealizedPnL.summary?.page_number ?? brokerPnLPage} / {brokerRealizedPnL.summary?.total_pages ?? '—'}</b></div>
+          <div><small>SKIPPED ROWS</small><b>{brokerRealizedPnL.skipped_rows?.length || 0}</b></div>
+        </div>
+        {brokerRealizedPnL.trades?.length ? <div className="options-table-wrap"><table className="options-table"><thead><tr><th>INSTRUMENT</th><th>TYPE</th><th>QUANTITY</th><th>BUY DATE</th><th>BUY AVG</th><th>BUY AMOUNT</th><th>SELL DATE</th><th>SELL AVG</th><th>SELL AMOUNT</th><th>GROSS P&amp;L</th></tr></thead><tbody>{brokerRealizedPnL.trades.map((item,index)=><tr key={(item.isin || item.scrip_name)+'-'+item.buy_date+'-'+item.sell_date+'-'+index}><td>{item.scrip_name || item.isin || '—'}</td><td>{item.trade_type || '—'}</td><td>{fmt(item.quantity)}</td><td>{item.buy_date || '—'}</td><td>{money(item.buy_average)}</td><td>{money(item.buy_amount)}</td><td>{item.sell_date || '—'}</td><td>{money(item.sell_average)}</td><td>{money(item.sell_amount)}</td><td className={item.gross_realised_pnl >= 0 ? 'positive' : 'negative'}>{money(item.gross_realised_pnl)}</td></tr>)}</tbody></table></div> : <div className="options-empty">No matched closed trades were returned for this page.</div>}
+        <h4>Broker charges for selected segment and date period</h4>
+        <div className="options-table-wrap"><table className="options-table"><thead><tr><th>CHARGE</th><th>AMOUNT</th></tr></thead><tbody>
+          <tr><td>GST</td><td>{money(brokerRealizedPnL.charges?.taxes?.gst)}</td></tr>
+          <tr><td>STT</td><td>{money(brokerRealizedPnL.charges?.taxes?.stt)}</td></tr>
+          <tr><td>Stamp duty</td><td>{money(brokerRealizedPnL.charges?.taxes?.stamp_duty)}</td></tr>
+          <tr><td>Transaction charges</td><td>{money(brokerRealizedPnL.charges?.other_charges?.transaction)}</td></tr>
+          <tr><td>Clearing charges</td><td>{money(brokerRealizedPnL.charges?.other_charges?.clearing)}</td></tr>
+          <tr><td>SEBI turnover charges</td><td>{money(brokerRealizedPnL.charges?.other_charges?.sebi_turnover)}</td></tr>
+          <tr><td>Demat transaction charges</td><td>{money(brokerRealizedPnL.charges?.other_charges?.demat_transaction)}</td></tr>
+          <tr><td>Other charges</td><td>{money(brokerRealizedPnL.charges?.other_charges?.others)}</td></tr>
+        </tbody></table></div>
+        {brokerRealizedPnL.skipped_rows?.length > 0 && <p className="options-footnote">Rows excluded after validation: {brokerRealizedPnL.skipped_rows.map(item=>'row '+item.row+': '+item.reason).join(' · ')}</p>}
+        <div className="options-toolbar"><button type="button" disabled={brokerRealizedPnLLoading || brokerPnLPage <= 1} onClick={()=>loadBrokerRealizedPnL(brokerPnLPage-1)}>Previous page</button><button type="button" disabled={brokerRealizedPnLLoading || !brokerRealizedPnL.summary?.total_pages || brokerPnLPage >= brokerRealizedPnL.summary.total_pages} onClick={()=>loadBrokerRealizedPnL(brokerPnLPage+1)}>Next page</button></div>
+        <p className="options-footnote">{brokerRealizedPnL.disclaimer} {brokerRealizedPnL.charges_scope} Charges are not subtracted from page gross P&amp;L because the broker supplies period-level charges, not per-closed-trade allocation. No net P&amp;L is inferred.</p>
+      </>}
+    </>}
     {tab === 'fills' && <>
       <div className="options-panel-heading"><div><h3>Broker executed fills</h3><p>Read-only trade history from Upstox across equity, F&amp;O, commodity, currency derivatives and mutual funds. Partial executions can appear as separate fills.</p></div></div>
       {provider !== 'upstox' && <div className="options-empty">Switch to Upstox to view your linked broker fills. Yahoo Finance has no personal execution history.</div>}
