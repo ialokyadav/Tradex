@@ -748,6 +748,88 @@ def build_historical_portfolio_risk(exposure_by_symbol, return_series, min_obser
     }
 
 
+def build_broker_stress_coverage(stress_result, funds_result):
+    """Compare deterministic portfolio stress losses with current broker available-to-trade funds.
+
+    This is a coverage indicator only. It does not recompute broker margin or
+    predict a margin call, liquidation or post-shock withdrawable balance.
+    """
+    if not isinstance(funds_result, dict) or funds_result.get('status') != 'AVAILABLE':
+        return {
+            'status': 'FUNDS_UNAVAILABLE',
+            'scenarios': [],
+            'detail': (funds_result or {}).get('detail', 'A complete Upstox funds and margin snapshot is required.'),
+        }
+    try:
+        available = float(
+            (funds_result.get('available_to_trade') or {}).get('available_to_trade_total')
+        )
+    except (TypeError, ValueError, OverflowError):
+        available = None
+    if available is None or not isfinite(available) or available < 0:
+        return {
+            'status': 'FUNDS_UNAVAILABLE',
+            'scenarios': [],
+            'detail': 'Upstox available-to-trade total is missing or invalid.',
+        }
+
+    raw_scenarios = (stress_result or {}).get('scenarios') or []
+    if not raw_scenarios:
+        return {
+            'status': 'NO_STRESS_SCENARIOS',
+            'available_to_trade': round(available, 2),
+            'scenarios': [],
+            'detail': 'No eligible broker exposures were available for stress coverage.',
+        }
+
+    output = []
+    for scenario in raw_scenarios:
+        try:
+            pnl = float(scenario.get('estimated_pnl'))
+        except (TypeError, ValueError, OverflowError, AttributeError):
+            return {
+                'status': 'INVALID_STRESS_DATA',
+                'available_to_trade': round(available, 2),
+                'scenarios': [],
+                'detail': 'A stress scenario contains an invalid P&L estimate.',
+            }
+        if not isfinite(pnl):
+            return {
+                'status': 'INVALID_STRESS_DATA',
+                'available_to_trade': round(available, 2),
+                'scenarios': [],
+                'detail': 'A stress scenario contains a non-finite P&L estimate.',
+            }
+        loss = max(0.0, -pnl)
+        remaining = available - loss
+        coverage_percent = (available / loss * 100.0) if loss > 0 else None
+        output.append({
+            'id': scenario.get('id'),
+            'name': scenario.get('name'),
+            'estimated_pnl': round(pnl, 2),
+            'stress_loss': round(loss, 2),
+            'available_to_trade': round(available, 2),
+            'indicative_remaining_buffer': round(remaining, 2),
+            'loss_to_available_percent': round(loss / available * 100.0, 4) if available > 0 else None,
+            'available_to_trade_coverage_percent': round(coverage_percent, 4) if coverage_percent is not None else None,
+            'status': 'EXCEEDS_AVAILABLE_TO_TRADE' if loss > available else 'WITHIN_AVAILABLE_TO_TRADE',
+        })
+
+    worst = max(output, key=lambda item: item['stress_loss'])
+    return {
+        'status': 'AVAILABLE',
+        'available_to_trade': round(available, 2),
+        'worst_scenario': worst,
+        'scenarios': output,
+        'method': 'Each deterministic stress loss is compared with the current Upstox available-to-trade total. Indicative remaining buffer = current available-to-trade − estimated scenario loss.',
+        'limitations': [
+            'This is not a broker margin recalculation, margin-call prediction, liquidation model or guarantee of post-shock available funds.',
+            'Scenario P&L is a first-order sensitivity estimate and inherits the limitations of the cross-asset stress engine.',
+            'Actual margin requirements, collateral haircuts, broker risk arrays, intraday changes and liquidation rules may change independently of the estimated P&L.',
+        ],
+    }
+
+
 def build_cross_asset_stress_scenarios(equity_result, derivatives_result, sector_overrides=None):
     """Estimate first-order cross-asset P&L under explicit sector/underlying shocks.
 
