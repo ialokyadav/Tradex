@@ -755,10 +755,30 @@ def build_broker_stress_coverage(stress_result, funds_result):
     predict a margin call, liquidation or post-shock withdrawable balance.
     """
     if not isinstance(funds_result, dict) or funds_result.get('status') != 'AVAILABLE':
+        detail = funds_result.get('detail') if isinstance(funds_result, dict) else None
         return {
             'status': 'FUNDS_UNAVAILABLE',
             'scenarios': [],
-            'detail': (funds_result or {}).get('detail', 'A complete Upstox funds and margin snapshot is required.'),
+            'detail': detail or 'A complete Upstox funds and margin snapshot is required.',
+        }
+    if not isinstance(stress_result, dict):
+        return {
+            'status': 'STRESS_UNAVAILABLE',
+            'scenarios': [],
+            'detail': 'A valid cross-asset stress result is required.',
+        }
+    if stress_result.get('status') == 'NO_ELIGIBLE_EXPOSURES':
+        return {
+            'status': 'NO_ELIGIBLE_EXPOSURES',
+            'available_to_trade': round(float((funds_result.get('available_to_trade') or {}).get('available_to_trade_total') or 0), 2),
+            'scenarios': [],
+            'detail': 'No eligible broker exposures were available. Zero-risk coverage is not inferred.',
+        }
+    if stress_result.get('status') not in ('AVAILABLE', 'PARTIAL'):
+        return {
+            'status': 'STRESS_UNAVAILABLE',
+            'scenarios': [],
+            'detail': 'The cross-asset stress engine did not return a complete, usable result.',
         }
     try:
         available = float(
