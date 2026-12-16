@@ -44,7 +44,7 @@ Legend:
 - [~] Advanced drawing tools (trendlines, Fibonacci, rectangles), multi-chart layouts, synchronized multi-symbol crosshair and custom indicator parameters remain pending.
 - [~] Add multi-chart layouts, synchronized multi-symbol crosshair and advanced drawing tools.
 - [~] Add full chart-template presets and custom indicator parameters; current indicator visibility and horizontal levels are saved locally.
-- [ ] Add historical candle pagination and documented corporate-action adjustment behavior.
+- [~] Cursor-based historical candle pagination for Upstox and Yahoo is implemented with bounded per-interval lookback windows and a chart Load older candles control. Provider retention limits still apply. TradeX applies no additional split/dividend adjustment; Yahoo raw OHLC and Upstox provider-native candles may retain corporate-action discontinuities.
 - [x] Add optional Upstox V3 Protobuf streaming worker, Redis Channels fanout, reconnect/backoff, heartbeats, authenticated ASGI browser subscriptions and a server-side instrument allowlist.
 - [x] Overview stream panel shows only received ticks, last-tick freshness, worker heartbeat and explicit not-running/unsupported-provider states.
 - [~] Live Upstox credential/entitlement/Redis smoke test, option-contract subscriptions, connection orchestration across multiple workers, and load/backpressure testing remain pending; Yahoo remains REST-only.
