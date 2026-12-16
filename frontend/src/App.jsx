@@ -78,7 +78,9 @@ function MarketStreamPanel({ provider, user }) {
         catch { setSocketError('Invalid stream gateway message.'); return; }
         if (message.type === 'auth') {
           if (message.status === 'AUTHENTICATED') {
-            socket.send(JSON.stringify({ action: 'subscribe', instruments }));
+            for (let index = 0; index < instruments.length; index += 50) {
+              socket.send(JSON.stringify({ action: 'subscribe', instruments: instruments.slice(index, index + 50) }));
+            }
             setSocketState('SUBSCRIBING');
           } else {
             authRejected = true;
