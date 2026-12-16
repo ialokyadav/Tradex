@@ -30,6 +30,7 @@ function MarketStreamPanel({ provider, user }) {
     let authRejected = false;
     let upstreamAvailable = false;
     let upstreamStatus = 'NOT_RUNNING';
+    let browserConnectedAt = null;
 
     setWorker(null);
     setTicks({});
@@ -67,6 +68,7 @@ function MarketStreamPanel({ provider, user }) {
       }
       socket.onopen = () => {
         connecting = false;
+        browserConnectedAt = Date.now();
         if (!active) return;
         setSocketState('AUTHENTICATING');
         socket.send(JSON.stringify({ action: 'authenticate', token }));
@@ -90,8 +92,6 @@ function MarketStreamPanel({ provider, user }) {
           return;
         }
         if (message.type === 'subscription') {
-          reconnectAttempts = 0;
-          nextReconnectAt = 0;
           setSocketState('SUBSCRIBED');
           return;
         }
@@ -109,6 +109,8 @@ function MarketStreamPanel({ provider, user }) {
         socket = null;
         connecting = false;
         if (!active) return;
+        if (browserConnectedAt != null && Date.now() - browserConnectedAt >= 60000) reconnectAttempts = 0;
+        browserConnectedAt = null;
         if (event.code === 4401 || authRejected) {
           authRejected = true;
           setSocketState('AUTH_REJECTED');
