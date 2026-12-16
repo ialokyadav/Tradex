@@ -378,7 +378,7 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
     }
     brokerPortfolioMarginInFlightRef.current = true;
     setBrokerPortfolioMarginLoading(true);
-    if (!silent) { setBrokerPortfolioMargin(null); setError(''); }
+    if (!silent) setError('');
     try {
       const response = await fetch(`${API}/api/options/portfolio/broker/margin-estimate/`, {
         headers: { Authorization: `Token ${token}` },
