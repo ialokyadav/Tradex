@@ -2688,6 +2688,13 @@ class LocalModelRegistryTests(SimpleTestCase):
         finally:
             outside.unlink(missing_ok=True)
 
+    def test_tampered_active_artifact_is_rejected_by_checksum(self):
+        self._register('v1')
+        artifact = self.artifact_root / 'nifty_direction' / 'v1.json'
+        artifact.write_text('tampered model artifact', encoding='utf-8')
+        with self.assertRaisesMessage(RuntimeError, 'checksum mismatch'):
+            get_active_model('nifty_direction', 'upstox', '15min')
+
     def test_drift_reports_are_versioned_and_queryable(self):
         self._register('v1')
         report = record_drift_report('nifty_direction', 'v1', {
