@@ -1029,7 +1029,7 @@ def build_cross_asset_stress(equity_result, derivatives_result, shock_percentage
         valid_derivatives.append((item, underlying_price, delta_units, gamma_units, asset_class))
 
     equity_gross = float(((equity_result or {}).get('summary') or {}).get('gross_market_value') or 0)
-    derivative_gross = float(((derivatives_result or {}).get('summary') or {}).get('gross_delta_notional') or 0)
+    derivative_gross = sum(abs(delta_units * underlying_price) for _, underlying_price, delta_units, _, _ in valid_derivatives)
     derivative_class_counts = {}
     for item, _, _, _, asset_class in valid_derivatives:
         derivative_class_counts[asset_class] = derivative_class_counts.get(asset_class, 0) + 1
