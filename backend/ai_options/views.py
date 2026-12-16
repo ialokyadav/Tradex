@@ -1652,7 +1652,10 @@ class BrokerPortfolioFundsView(APIView):
                 value = Decimal(str(parent[key]))
                 if not value.is_finite():
                     raise InvalidOperation
-                return float(value)
+                converted = float(value)
+                if not math.isfinite(converted):
+                    raise InvalidOperation
+                return converted
             except (InvalidOperation, TypeError, ValueError, OverflowError):
                 raise MarketDataError('Upstox V3 funds response contains an invalid numeric field: ' + key + '.')
 
