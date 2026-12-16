@@ -3840,6 +3840,44 @@ class MultiUnderlyingOptionJournalTests(TestCase):
         }, format='json')
         self.assertEqual(response.status_code, 400)
 
+    def test_non_nifty_option_fills_can_link_to_matching_journal_trade(self):
+        from decimal import Decimal
+        from .models import BrokerTradeFill, OptionTrade
+        trade = OptionTrade.objects.create(
+            user=self.user,
+            underlying='RELIANCE',
+            expiry=self.expiry,
+            strike=Decimal('1500'),
+            option_type='CE',
+            side='BUY',
+            quantity=250,
+            entry_premium=Decimal('32.5'),
+        )
+        fill = BrokerTradeFill.objects.create(
+            user=self.user,
+            broker_trade_id='RELIANCE-ENTRY-1',
+            trade_date=date.today(),
+            exchange='NFO',
+            segment='FO',
+            transaction_type='BUY',
+            quantity=250,
+            price=Decimal('32.5'),
+            scrip_name='RELIANCE',
+            symbol='RELIANCE',
+            option_type='CE',
+            strike_price=Decimal('1500'),
+            expiry=self.expiry,
+            instrument_token='NSE_FO|RELIANCE',
+        )
+        response = self.client.post('/api/options/portfolio/broker/fills/link/', {
+            'journal_trade_id': trade.id,
+            'role': 'ENTRY',
+            'fill_ids': [fill.id],
+        }, format='json')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['trade']['underlying'], 'RELIANCE')
+        self.assertEqual(response.data['trade']['broker_fill_reconciliation']['entry_quantity'], 250)
+
     def test_linked_paper_signal_must_match_journal_underlying(self):
         from .models import PaperSignal
         signal = PaperSignal.objects.create(
