@@ -1,5 +1,6 @@
 import gzip
 import json
+import math
 import os
 import threading
 import time
@@ -611,6 +612,15 @@ class YahooFinanceProvider:
         self._circuit_lock = threading.Lock()
 
     @staticmethod
+    def _number(value, default=None):
+        """Convert provider values while treating NaN/inf as unavailable."""
+        try:
+            number = float(value)
+        except (TypeError, ValueError, OverflowError):
+            return default
+        return number if math.isfinite(number) else default
+
+    @staticmethod
     def _ticker_symbol(symbol):
         index = next((item for item in INDEX_UNIVERSE if item['symbol'] == symbol.upper()), None)
         if index:
@@ -619,7 +629,10 @@ class YahooFinanceProvider:
 
     @staticmethod
     def _volume_label(value):
-        value = int(value or 0)
+        try:
+            value = int(value or 0)
+        except (TypeError, ValueError, OverflowError):
+            value = 0
         if value >= 1_000_000:
             return f'{value / 1_000_000:.1f}M'
         if value >= 1_000:
@@ -695,23 +708,29 @@ class YahooFinanceProvider:
     def _quote(self, symbol):
         ticker_symbol = self._ticker_symbol(symbol)
         ticker, frame = self._history(ticker_symbol, period='5d', interval='1d')
-        latest = frame.iloc[-1]
-        previous = frame.iloc[-2] if len(frame.index) > 1 else latest
+        valid_rows = [
+            row for _, row in frame.iterrows()
+            if (close := self._number(row.get('Close'))) is not None and close > 0
+        ]
+        if not valid_rows:
+            raise MarketDataError(f'Yahoo Finance returned an invalid price for {symbol}.')
+        latest = valid_rows[-1]
+        previous = valid_rows[-2] if len(valid_rows) > 1 else latest
 
-        last_price = float(latest.get('Close') or 0)
-        previous_close = float(previous.get('Close') or last_price)
-        day_high = float(latest.get('High') or last_price)
-        day_low = float(latest.get('Low') or last_price)
-        volume = int(float(latest.get('Volume') or 0))
+        last_price = self._number(latest.get('Close'), 0.0)
+        previous_close = self._number(previous.get('Close'), last_price)
+        day_high = self._number(latest.get('High'), last_price)
+        day_low = self._number(latest.get('Low'), last_price)
+        volume = int(self._number(latest.get('Volume'), 0.0))
 
         # fast_info may expose a fresher intraday price; use it only when valid.
         try:
             fast_info = ticker.fast_info
-            last_price = float(fast_info.get('last_price') or last_price)
-            previous_close = float(fast_info.get('previous_close') or previous_close)
-            day_high = float(fast_info.get('day_high') or day_high)
-            day_low = float(fast_info.get('day_low') or day_low)
-            volume = int(float(fast_info.get('last_volume') or volume))
+            last_price = self._number(fast_info.get('last_price'), last_price)
+            previous_close = self._number(fast_info.get('previous_close'), previous_close)
+            day_high = self._number(fast_info.get('day_high'), day_high)
+            day_low = self._number(fast_info.get('day_low'), day_low)
+            volume = int(self._number(fast_info.get('last_volume'), volume))
         except Exception:
             pass
 
@@ -825,6 +844,15 @@ class YahooFinanceProvider:
             interval=yahoo_interval,
         )
 
+        valid_ohlc = frame.apply(
+            lambda row: all(
+                self._number(row.get(column)) is not None
+                for column in ('Open', 'High', 'Low', 'Close')
+            ),
+            axis=1,
+        )
+        frame = frame.loc[valid_ohlc]
+
         if interval == '4h':
             frame = frame.resample('4h').agg({
                 'Open': 'first',
@@ -838,11 +866,11 @@ class YahooFinanceProvider:
         for timestamp, row in frame.tail(min(max(int(outputsize), 10), 500)).iterrows():
             result.append({
                 'time': timestamp.isoformat(),
-                'open': float(row['Open']),
-                'high': float(row['High']),
-                'low': float(row['Low']),
-                'close': float(row['Close']),
-                'volume': int(float(row.get('Volume') or 0)),
+                'open': self._number(row['Open']),
+                'high': self._number(row['High']),
+                'low': self._number(row['Low']),
+                'close': self._number(row['Close']),
+                'volume': int(self._number(row.get('Volume'), 0.0)),
             })
         if not result:
             raise MarketDataError(f'Yahoo Finance returned no candles for {symbol.upper()}.')
