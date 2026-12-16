@@ -144,6 +144,16 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
   const [brokerHoldingsRisk, setBrokerHoldingsRisk] = useState(null);
   const [brokerAggregateRisk, setBrokerAggregateRisk] = useState(null);
   const [brokerAggregateRiskLoading, setBrokerAggregateRiskLoading] = useState(false);
+  const [portfolioRiskRefreshSeconds, setPortfolioRiskRefreshSeconds] = useState(() => {
+    try {
+      const saved = Number(localStorage.getItem('tradex_portfolio_risk_refresh_seconds'));
+      return [0, 60, 300, 900].includes(saved) ? saved : 300;
+    } catch { return 300; }
+  });
+  const [portfolioRiskCheckedAt, setPortfolioRiskCheckedAt] = useState(null);
+  const [portfolioRiskFreshnessNow, setPortfolioRiskFreshnessNow] = useState(Date.now());
+  const [portfolioRiskRefreshError, setPortfolioRiskRefreshError] = useState('');
+  const portfolioRiskRefreshInFlightRef = useRef(false);
   const [brokerHoldingsRiskLoading, setBrokerHoldingsRiskLoading] = useState(false);
   const [brokerPortfolioGreeksLoading, setBrokerPortfolioGreeksLoading] = useState(false);
   const [brokerPortfolioStress, setBrokerPortfolioStress] = useState(null);
@@ -580,6 +590,80 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
       setBrokerAggregateRisk(data);
     } catch (err) { setError(err.message); }
     finally { setBrokerAggregateRiskLoading(false); }
+  }
+
+  async function refreshBrokerRisk({ silent = false } = {}) {
+    const token = localStorage.getItem('tradex_token');
+    if (!token) {
+      setPortfolioRiskRefreshError('Sign in to sync live broker risk.');
+      return false;
+    }
+    if (provider !== 'upstox' || portfolioRiskRefreshInFlightRef.current) return false;
+
+    portfolioRiskRefreshInFlightRef.current = true;
+    if (!silent) setPortfolioRiskRefreshError('');
+    try {
+      const headers = { Authorization: `Token ${token}` };
+      const [aggregateResponse, greeksResponse] = await Promise.all([
+        fetch(`${API}/api/options/portfolio/broker/aggregate-risk/`, { headers }),
+        fetch(`${API}/api/options/portfolio/broker/greeks/`, { headers }),
+      ]);
+      const [aggregateData, greeksData] = await Promise.all([
+        aggregateResponse.json(),
+        greeksResponse.json(),
+      ]);
+      const failures = [];
+      if (!aggregateResponse.ok) failures.push(aggregateData.detail || 'Cross-asset risk unavailable.');
+      else if (!['AVAILABLE', 'PARTIAL'].includes(aggregateData.status)) failures.push(aggregateData.detail || 'Cross-asset risk snapshot is not available.');
+      if (!greeksResponse.ok) failures.push(greeksData.detail || 'Portfolio Greeks unavailable.');
+      else if (!['AVAILABLE', 'PARTIAL', 'NO_ELIGIBLE_NIFTY_OPTIONS', 'NO_FRESH_ELIGIBLE_QUOTES'].includes(greeksData.status)) failures.push(greeksData.detail || 'Portfolio Greeks snapshot is not available.');
+
+      if (aggregateResponse.ok && ['AVAILABLE', 'PARTIAL'].includes(aggregateData.status)) {
+        setBrokerAggregateRisk(aggregateData);
+      }
+      if (greeksResponse.ok && ['AVAILABLE', 'PARTIAL', 'NO_ELIGIBLE_NIFTY_OPTIONS', 'NO_FRESH_ELIGIBLE_QUOTES'].includes(greeksData.status)) {
+        setBrokerPortfolioGreeks(greeksData);
+        const positions = greeksData.positions || [];
+        if (positions.length) {
+          const stressResponse = await fetch(`${API}/api/options/portfolio/stress/`, {
+            method: 'POST',
+            headers: { ...headers, 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              positions: positions.map(item => ({
+                spot: item.spot,
+                strike: item.strike,
+                days: item.days_to_expiry,
+                iv: item.iv_decimal,
+                mark_premium: item.last_price,
+                type: item.type,
+                side: item.side,
+                quantity: item.quantity_units,
+                contract_multiplier: 1,
+              })),
+            }),
+          });
+          const stressData = await stressResponse.json();
+          if (stressResponse.ok) setBrokerPortfolioStress(stressData);
+          else failures.push(stressData.detail || 'Fresh portfolio stress scenarios unavailable.');
+        } else {
+          setBrokerPortfolioStress(null);
+        }
+      }
+
+      if (failures.length) {
+        setPortfolioRiskRefreshError(failures.join(' '));
+        return false;
+      }
+      setPortfolioRiskCheckedAt(new Date());
+      setPortfolioRiskFreshnessNow(Date.now());
+      setPortfolioRiskRefreshError('');
+      return true;
+    } catch (err) {
+      setPortfolioRiskRefreshError(err.message || 'Live portfolio risk refresh failed.');
+      return false;
+    } finally {
+      portfolioRiskRefreshInFlightRef.current = false;
+    }
   }
 
   async function loadBrokerHoldingsRisk() {
@@ -1373,6 +1457,24 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
   }
 
   useEffect(() => {
+    try { localStorage.setItem('tradex_portfolio_risk_refresh_seconds', String(portfolioRiskRefreshSeconds)); }
+    catch { /* Browser storage may be disabled. */ }
+  }, [portfolioRiskRefreshSeconds]);
+
+  useEffect(() => {
+    if (tab !== 'portfolio' || provider !== 'upstox' || portfolioRiskRefreshSeconds === 0) return undefined;
+    refreshBrokerRisk({ silent: true });
+    const timer = window.setInterval(() => refreshBrokerRisk({ silent: true }), portfolioRiskRefreshSeconds * 1000);
+    return () => window.clearInterval(timer);
+  }, [tab, provider, portfolioRiskRefreshSeconds]);
+
+  useEffect(() => {
+    if (!portfolioRiskCheckedAt) return undefined;
+    const timer = window.setInterval(() => setPortfolioRiskFreshnessNow(Date.now()), 10000);
+    return () => window.clearInterval(timer);
+  }, [portfolioRiskCheckedAt]);
+
+  useEffect(() => {
     if (tab === 'scanner') loadSavedScans();
     if (tab === 'risk') { loadRiskPolicy(); loadRiskPresets(); loadStrategyRiskBudgets(); loadStrategyPresets(); }
     if (tab === 'margin' && provider === 'upstox') loadContracts();
@@ -1669,6 +1771,17 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
     {tab === 'portfolio' && <>
       <section className="options-risk-policy">
         <div className="options-panel-heading"><div><h3>Live Upstox positions and holdings</h3><p>Read-only broker account snapshot. Only staff or allowlisted TradeX usernames can access the shared token; valid account API access and any static-IP restriction configured by Upstox are required.</p></div><div className="options-toolbar"><button type="button" onClick={loadBrokerPortfolio} disabled={brokerPortfolioLoading || provider !== 'upstox'}>{brokerPortfolioLoading ? 'Syncing…' : 'Sync broker portfolio'}</button><button type="button" onClick={loadBrokerAggregateRisk} disabled={brokerAggregateRiskLoading || provider !== 'upstox'}>{brokerAggregateRiskLoading ? 'Calculating…' : 'Calculate cross-asset risk'}</button><button type="button" onClick={loadBrokerHoldingsRisk} disabled={brokerHoldingsRiskLoading || provider !== 'upstox'}>{brokerHoldingsRiskLoading ? 'Analyzing…' : 'Analyze equity / ETF risk'}</button><button type="button" onClick={loadBrokerPortfolioGreeks} disabled={brokerPortfolioGreeksLoading || provider !== 'upstox'}>{brokerPortfolioGreeksLoading ? 'Calculating…' : 'Calculate live NIFTY Greeks'}</button></div></div>
+        <div className="options-toolbar">
+          <label>Live risk refresh <select value={portfolioRiskRefreshSeconds} onChange={event => setPortfolioRiskRefreshSeconds(Number(event.target.value))}>
+            <option value={0}>Off</option><option value={60}>1 min</option><option value={300}>5 min</option><option value={900}>15 min</option>
+          </select></label>
+          <button type="button" onClick={() => refreshBrokerRisk()} disabled={provider !== 'upstox' || portfolioRiskRefreshInFlightRef.current}>
+            {portfolioRiskRefreshInFlightRef.current ? 'Refreshing risk…' : 'Refresh combined risk now'}
+          </button>
+          {portfolioRiskCheckedAt && <small className="options-chain-freshness">{'LAST SUCCESSFUL RISK SYNC · ' + Math.max(0, Math.floor((portfolioRiskFreshnessNow - portfolioRiskCheckedAt.getTime()) / 1000)) + 's ago'}</small>}
+        </div>
+        {portfolioRiskRefreshError && <div className="options-error">Live risk refresh warning: {portfolioRiskRefreshError} Existing successful risk data is retained.</div>}
+        {provider !== 'upstox' && <div className="options-empty">Live broker risk synchronization requires Upstox account data. Yahoo Finance does not expose personal broker positions; no substitute data is shown.</div>}
         {brokerPortfolio && <>
           <div className="options-kpis"><div><small>OPEN POSITIONS</small><b>{brokerPortfolio.positions.length}</b></div><div><small>LONG-TERM HOLDINGS</small><b>{brokerPortfolio.holdings.length}</b></div><div><small>SNAPSHOT TIME</small><b>{new Date(brokerPortfolio.captured_at).toLocaleTimeString('en-IN')}</b></div></div>
           <div className="options-table-wrap"><table className="options-table"><thead><tr><th>POSITION</th><th>INSTRUMENT</th><th>QTY</th><th>AVG PRICE</th><th>LTP</th><th>UNREALIZED P&L</th><th>REALIZED P&L</th></tr></thead><tbody>{brokerPortfolio.positions.map((item,index)=><tr key={item.instrument_token || index}><td>{item.trading_symbol || '—'}</td><td>{item.instrument_token || '—'}</td><td>{item.quantity ?? '—'}</td><td>{money(item.average_price)}</td><td>{money(item.last_price)}</td><td>{money(item.unrealised)}</td><td>{money(item.realised)}</td></tr>)}</tbody></table></div>
