@@ -1428,6 +1428,13 @@ class EncryptedTradeXBackupTests(SimpleTestCase):
         self.assertTrue(_is_sensitive_file('/media/.env.backup'))
         self.assertFalse(_is_sensitive_file('/media/chart.png'))
 
+    def test_restore_command_requires_explicit_confirmation(self):
+        from django.core.management import call_command
+        from django.core.management.base import CommandError
+
+        with self.assertRaisesMessage(CommandError, 'Re-run with --yes'):
+            call_command('restore_tradex', 'not-a-real-backup.trdx')
+
     def test_backup_key_must_be_a_32_byte_urlsafe_key(self):
         from unittest.mock import patch
         from config.backup import _backup_key
