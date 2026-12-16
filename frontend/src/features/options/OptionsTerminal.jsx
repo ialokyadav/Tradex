@@ -942,8 +942,8 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
     if (provider !== 'upstox') { setError('Switch to Upstox to view broker account funds and margin.'); return; }
     setBrokerFundsMarginLoading(true); setBrokerFundsMargin(null); setError('');
     try {
-      const response = await fetch(\`\${API}/api/options/portfolio/broker/funds-margin/\`, {
-        headers: { Authorization: \`Token \${token}\` },
+      const response = await fetch(`${API}/api/options/portfolio/broker/funds-margin/`, {
+        headers: { Authorization: `Token ${token}` },
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.detail || 'Upstox funds and margin snapshot unavailable.');
