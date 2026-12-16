@@ -1,6 +1,9 @@
 import unittest
 import os
+import gzip
+import json
 from unittest.mock import Mock, patch
+from requests import RequestException
 
 from django.core.cache import cache
 from django.test import SimpleTestCase
@@ -210,6 +213,39 @@ class ProviderSelectionTests(SimpleTestCase):
     def test_yahoo_provider_has_no_order_book_endpoint(self):
         provider = get_provider('yahoo')
         self.assertFalse(hasattr(provider, 'order_flow'))
+
+
+class UpstoxDerivativeHistoryInstrumentTests(SimpleTestCase):
+    def test_instrument_lookup_includes_contract_specific_mcx_and_currency_futures(self):
+        cache.delete('tradex_upstox_instrument_keys_v3')
+        provider = UpstoxMarketDataProvider()
+        response = Mock()
+        response.content = gzip.compress(json.dumps([
+            {
+                'segment': 'MCX_FO',
+                'instrument_type': 'FUT',
+                'trading_symbol': 'GOLDM 05 JAN 27 FUT',
+                'instrument_key': 'MCX_FO|GOLDM',
+            },
+            {
+                'segment': 'MCX_FO',
+                'instrument_type': 'CE',
+                'trading_symbol': 'GOLDM 05 JAN 27 CE',
+                'instrument_key': 'MCX_FO|GOLDM_CE',
+            },
+            {
+                'segment': 'NCD_FO',
+                'instrument_type': 'FUT',
+                'trading_symbol': 'USDINR 27 JAN 27 FUT',
+                'instrument_key': 'NCD_FO|USDINR',
+            },
+        ]).encode('utf-8'))
+        provider.session.get = Mock(side_effect=[response, RequestException('optional global list unavailable')])
+        mapping = provider._instruments()
+        self.assertEqual(mapping['GOLDM 05 JAN 27 FUT'], 'MCX_FO|GOLDM')
+        self.assertEqual(mapping['USDINR 27 JAN 27 FUT'], 'NCD_FO|USDINR')
+        self.assertNotIn('GOLDM 05 JAN 27 CE', mapping)
+        cache.delete('tradex_upstox_instrument_keys_v3')
 
 
 class UpstoxFundsMarginTests(unittest.TestCase):
