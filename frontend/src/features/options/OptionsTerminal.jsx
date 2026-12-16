@@ -106,7 +106,7 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
   const [paperEvaluationResults, setPaperEvaluationResults] = useState([]);
   const [alertForm, setAlertForm] = useState({ alert_type: 'PRICE', operator: 'ABOVE', threshold: '', symbol: 'NIFTY', option_type: 'CE', strike: '', email_on_trigger: false, smc_event: 'BOS', smc_bias: 'ANY', interval: '15min' });
   const [riskForm, setRiskForm] = useState({ side: 'BUY', capital: '100000', risk_percent: '1', entry: '100', stop_loss: '75', lot_size: '25' });
-  const [riskPolicy, setRiskPolicy] = useState({ risk_percent: '1', default_lot_size: '25', max_daily_loss: '', max_weekly_loss: '', max_trades_per_day: '', cooldown_minutes: '0', max_exposure: '', kill_switch_enabled: false });
+  const [riskPolicy, setRiskPolicy] = useState({ risk_percent: '1', default_lot_size: '25', max_daily_loss: '', max_weekly_loss: '', max_trades_per_day: '', cooldown_minutes: '0', max_exposure: '', kill_switch_enabled: false, use_broker_daily_pnl: false });
   const [riskContext, setRiskContext] = useState(null);
   const [riskPolicySaving, setRiskPolicySaving] = useState(false);
   const [riskPresets, setRiskPresets] = useState([]);
@@ -968,7 +968,7 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
     const settings = {};
     Object.entries(riskPolicy).forEach(([key, value]) => {
       if (value === '' && optional.includes(key)) settings[key] = null;
-      else if (key === 'kill_switch_enabled') settings[key] = Boolean(value);
+      else if (['kill_switch_enabled','use_broker_daily_pnl'].includes(key)) settings[key] = Boolean(value);
       else if (integer.includes(key)) settings[key] = Number(value);
       else settings[key] = String(value);
     });
@@ -1102,7 +1102,7 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
     try {
       const numeric = ['risk_percent','default_lot_size','cooldown_minutes'];
       const optionalNumeric = ['max_daily_loss','max_weekly_loss','max_trades_per_day','max_exposure'];
-      const payload = { kill_switch_enabled: riskPolicy.kill_switch_enabled };
+      const payload = { kill_switch_enabled: riskPolicy.kill_switch_enabled, use_broker_daily_pnl: riskPolicy.use_broker_daily_pnl };
       numeric.forEach(key => { payload[key] = Number(riskPolicy[key]); });
       optionalNumeric.forEach(key => { payload[key] = riskPolicy[key] === '' ? null : Number(riskPolicy[key]); });
       const response = await fetch(API + '/api/options/risk/settings/', {
@@ -1573,7 +1573,7 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
         <form className="options-toolbar strategy-inputs" onSubmit={saveRiskPolicy}>
           {Object.entries(riskPolicy).map(([key,value]) => <label key={key} className={key==='kill_switch_enabled'?'risk-kill-toggle':''}>
             {key.replaceAll('_',' ')}
-            {key === 'kill_switch_enabled'
+            {['kill_switch_enabled','use_broker_daily_pnl'].includes(key)
               ? <input type="checkbox" checked={Boolean(value)} onChange={e=>setRiskPolicy({...riskPolicy,[key]:e.target.checked})}/>
               : <input type="number" min="0" step="any" value={value} onChange={e=>setRiskPolicy({...riskPolicy,[key]:e.target.value})} placeholder={['max_daily_loss','max_weekly_loss','max_trades_per_day','max_exposure'].includes(key)?'Disabled':''}/>}
           </label>)}
@@ -1581,7 +1581,7 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
         </form>
         {riskContext && <>
           <div className="options-kpis">
-            <div><small>REALIZED TODAY</small><b className={riskContext.daily_realized_pnl>=0?'positive':'negative'}>{money(riskContext.daily_realized_pnl)}</b></div>
+            <div><small>{riskContext.daily_pnl_source === 'UPSTOX_BROKER_POSITIONS' ? 'UPSTOX DAILY P&L' : riskContext.daily_pnl_source === 'UPSTOX_UNAVAILABLE' ? 'BROKER P&L UNAVAILABLE' : 'JOURNAL REALIZED TODAY'}</small><b className={riskContext.daily_realized_pnl>=0?'positive':'negative'}>{money(riskContext.daily_realized_pnl)}</b></div>
             <div><small>REALIZED THIS WEEK</small><b className={riskContext.weekly_realized_pnl>=0?'positive':'negative'}>{money(riskContext.weekly_realized_pnl)}</b></div>
             <div><small>JOURNAL ENTRIES TODAY</small><b>{riskContext.journal_entries_today}{riskContext.max_trades_per_day==null?'':' / '+riskContext.max_trades_per_day}</b></div>
             <div><small>COOLDOWN REMAINING</small><b>{riskContext.cooldown_remaining_seconds ? fmt(riskContext.cooldown_remaining_seconds)+' sec' : 'OFF'}</b></div>
@@ -1589,6 +1589,7 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
           </div>
           {riskContext.block_reasons?.map((reason,index)=><div className="options-error" key={index}>{reason}</div>)}
           <p className="options-footnote">{riskContext.scope_note}</p>
+          {riskContext.broker_daily_pnl?.status !== 'DISABLED' && <p className="options-footnote">Broker feed: {riskContext.broker_daily_pnl?.status} · {riskContext.broker_daily_pnl?.open_positions ?? 0} open positions · {riskContext.broker_daily_pnl?.detail || '—'}</p>}
         </>}
       </section>
 
