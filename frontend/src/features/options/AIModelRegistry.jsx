@@ -149,7 +149,7 @@ export default function AIModelRegistry({ apiBase = '', provider = 'upstox', use
             <div className="ai-model-meta"><span><Clock3 size={12}/> Trained {displayDate(model.trained_at)}</span><span>SHA-256 {String(model.sha256 || '').slice(0, 12) || 'not recorded'}…</span></div>
             <div className="ai-model-metrics">{metrics.length ? metrics.map(([label, value]) => <div key={label}><small>{label}</small><b>{typeof value === 'number' ? value.toFixed(4) : value}</b></div>) : <span>Holdout metrics unavailable.</span>}</div>
             {model.latest_drift && <div className="ai-model-drift"><b>Latest drift check: {model.latest_drift.status}</b><span>{displayDate(model.latest_drift.checked_at)}</span>{model.latest_drift.reasons?.length > 0 && <small>{model.latest_drift.reasons.join(', ')}</small>}</div>}
-            {!active && model.status !== 'SUPERSEDED' && <button className="secondary-btn" onClick={() => activate(model)} disabled={Boolean(working)}>{working === model.version ? 'Activating…' : 'Activate candidate'}</button>}
+            {!active && <button className="secondary-btn" onClick={() => activate(model)} disabled={Boolean(working)}>{working === model.version ? 'Activating…' : model.status === 'SUPERSEDED' ? 'Reactivate version' : 'Activate candidate'}</button>}
             {active && <div className="ai-model-active"><CheckCircle2 size={14}/> Active for {model.provider}{model.interval ? ' / ' + model.interval : ''}</div>}
           </section>;
         })}
