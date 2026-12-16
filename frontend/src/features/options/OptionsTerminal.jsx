@@ -104,6 +104,8 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
   const [error, setError] = useState('');
   const [tab, setTab] = useState('chain');
   const [expiry, setExpiry] = useState('');
+  const historyQueryRef = useRef({ provider, expiry: '', historyFilter: { strike: '', option_type: 'CE' } });
+  historyQueryRef.current = { provider, expiry, historyFilter };
   const contractsQueryRef = useRef({ provider, expiry });
   contractsQueryRef.current = { provider, expiry };
   const [training, setTraining] = useState(false);
@@ -728,6 +730,8 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
       }
       const response = await fetch(`${API}/api/options/history/?${query}`);
       const data = await response.json();
+      const currentQuery = historyQueryRef.current;
+      if (currentQuery.provider !== provider || currentQuery.expiry !== expiry || currentQuery.historyFilter.strike !== historyFilter.strike || currentQuery.historyFilter.option_type !== historyFilter.option_type) return false;
       if (!response.ok) throw new Error(data.detail || 'Upstox option history unavailable.');
       const validHistory = data?.kind === 'CONTRACT_HISTORY'
         ? Array.isArray(data.points)
@@ -750,7 +754,7 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
     if (historyRefreshInFlightRef.current) return false;
     if (provider !== 'upstox') return loadHistory({ silent });
     historyRefreshInFlightRef.current = true;
-    if (silent) setHistoryRefreshing(true);
+    setHistoryRefreshing(true);
     try {
       // The history archive is append-only and captures real broker chain responses.
       // Fetch a fresh chain first so this refresh can create a new real snapshot.
@@ -762,7 +766,7 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
       return await loadHistory({ silent });
     } finally {
       historyRefreshInFlightRef.current = false;
-      if (silent) setHistoryRefreshing(false);
+      setHistoryRefreshing(false);
     }
   }, [provider, loadChain, loadHistory]);
 
