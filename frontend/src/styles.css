@@ -175,3 +175,80 @@
   .watchlist-toolbar select { flex: 1; min-width: 0; }
   .watchlist-count { margin-left: 0; }
 }
+
+
+/* Watchlist price-alert workflow */
+.watchlist-alert-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 9px;
+  padding: 14px 18px 0;
+}
+.watchlist-alert-actions button,
+.watchlist-alert-form .secondary-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  border: 1px solid var(--border, rgba(255,255,255,.14));
+  border-radius: 8px;
+  padding: 8px 11px;
+  background: transparent;
+  color: var(--text, #e5e7eb);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.watchlist-alert-actions button:disabled { opacity: .45; cursor: not-allowed; }
+.watchlist-alert-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 12px;
+  margin: 14px 18px 4px;
+  padding: 14px;
+  border: 1px solid var(--border, rgba(255,255,255,.12));
+  border-radius: 10px;
+  background: rgba(255,255,255,.025);
+}
+.watchlist-alert-form label {
+  display: grid;
+  gap: 6px;
+  min-width: 150px;
+  color: var(--muted, #8b93a7);
+  font-size: 11px;
+}
+.watchlist-alert-form input,
+.watchlist-alert-form select {
+  min-width: 150px;
+  border: 1px solid var(--border, rgba(255,255,255,.14));
+  border-radius: 7px;
+  padding: 9px 10px;
+  background: var(--surface, #111827);
+  color: var(--text, #e5e7eb);
+  font: inherit;
+  font-size: 12px;
+}
+.watchlist-alert-form .primary-btn {
+  min-height: 35px;
+  padding: 8px 12px;
+  font-size: 12px;
+}
+.watchlist-alert-provider {
+  align-self: center;
+  color: var(--muted, #8b93a7);
+  font-size: 11px;
+}
+.watchlist-saved-alerts { padding: 16px 18px 8px; }
+.watchlist-saved-alerts .panel-heading { margin-bottom: 10px; }
+.watchlist-saved-alerts .panel-heading h3 { font-size: 14px; }
+.watchlist-row-actions { white-space: nowrap; }
+.watchlist-row-actions .row-save { margin-left: 4px; }
+@media (max-width: 640px) {
+  .watchlist-alert-form { align-items: stretch; }
+  .watchlist-alert-form label,
+  .watchlist-alert-form input,
+  .watchlist-alert-form select { width: 100%; min-width: 0; }
+  .watchlist-alert-form .primary-btn,
+  .watchlist-alert-form .secondary-btn { flex: 1; }
+}

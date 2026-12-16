@@ -532,6 +532,14 @@ function App() {
       return { price: true, change: true, side: true, strength: true, sector: true };
     }
   });
+  const [watchAlerts, setWatchAlerts] = useState([]);
+  const [watchAlertsLoading, setWatchAlertsLoading] = useState(false);
+  const [showWatchAlertForm, setShowWatchAlertForm] = useState(false);
+  const [watchAlertSymbol, setWatchAlertSymbol] = useState('');
+  const [watchAlertOperator, setWatchAlertOperator] = useState('ABOVE');
+  const [watchAlertThreshold, setWatchAlertThreshold] = useState('');
+  const [watchAlertSaving, setWatchAlertSaving] = useState(false);
+  const [watchAlertsChecking, setWatchAlertsChecking] = useState(false);
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState('all');
   const [marketSource, setMarketSource] = useState('loading');
@@ -628,6 +636,102 @@ function App() {
   function toggleWatchlistColumn(column) {
     setWatchlistColumns(current => ({ ...current, [column]: !current[column] }));
   }
+
+  async function loadWatchlistAlerts() {
+    const token = localStorage.getItem('tradex_token');
+    if (!user || !token) { setWatchAlerts([]); return; }
+    setWatchAlertsLoading(true);
+    try {
+      const response = await fetch(`${API}/api/options/alerts/`, { headers: { Authorization: `Token ${token}` } });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Unable to load saved price alerts.');
+      setWatchAlerts((Array.isArray(data) ? data : []).filter(alert => alert.alert_type === 'PRICE' && watchlist.includes(alert.symbol)));
+    } catch (error) {
+      setNotice(error.message || 'Unable to load watchlist alerts.');
+      setTimeout(() => setNotice(''), 2500);
+    } finally {
+      setWatchAlertsLoading(false);
+    }
+  }
+
+  async function saveWatchlistAlert(event) {
+    event.preventDefault();
+    const token = localStorage.getItem('tradex_token');
+    const threshold = Number(watchAlertThreshold);
+    if (!user || !token) { setShowLogin(true); return; }
+    if (!watchAlertSymbol || !Number.isFinite(threshold) || threshold <= 0) {
+      setNotice('Choose a watchlist symbol and a positive price threshold.');
+      setTimeout(() => setNotice(''), 2500);
+      return;
+    }
+    setWatchAlertSaving(true);
+    try {
+      const response = await fetch(`${API}/api/options/alerts/`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Token ${token}` },
+        body: JSON.stringify({
+          alert_type: 'PRICE',
+          symbol: watchAlertSymbol,
+          operator: watchAlertOperator,
+          threshold,
+          provider,
+          email_on_trigger: false,
+        }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Unable to save price alert.');
+      setShowWatchAlertForm(false);
+      setWatchAlertThreshold('');
+      setNotice(`Price alert saved for ${watchAlertSymbol}.`);
+      await loadWatchlistAlerts();
+    } catch (error) {
+      setNotice(error.message || 'Unable to save price alert.');
+    } finally {
+      setWatchAlertSaving(false);
+      setTimeout(() => setNotice(''), 2500);
+    }
+  }
+
+  async function deleteWatchlistAlert(alertId) {
+    const token = localStorage.getItem('tradex_token');
+    if (!token) { setShowLogin(true); return; }
+    try {
+      const response = await fetch(`${API}/api/options/alerts/${alertId}/`, {
+        method: 'DELETE',
+        headers: { Authorization: `Token ${token}` },
+      });
+      if (!response.ok && response.status !== 204) throw new Error('Unable to delete price alert.');
+      setWatchAlerts(current => current.filter(alert => alert.id !== alertId));
+    } catch (error) {
+      setNotice(error.message || 'Unable to delete price alert.');
+      setTimeout(() => setNotice(''), 2500);
+    }
+  }
+
+  async function checkWatchlistAlerts() {
+    const token = localStorage.getItem('tradex_token');
+    if (!token) { setShowLogin(true); return; }
+    setWatchAlertsChecking(true);
+    try {
+      const response = await fetch(`${API}/api/options/alerts/check/`, {
+        method: 'POST',
+        headers: { Authorization: `Token ${token}` },
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Unable to check saved alerts.');
+      await loadWatchlistAlerts();
+      setNotice('All active account alerts checked. See alert events in the Options Terminal.');
+    } catch (error) {
+      setNotice(error.message || 'Unable to check saved alerts.');
+    } finally {
+      setWatchAlertsChecking(false);
+      setTimeout(() => setNotice(''), 3000);
+    }
+  }
+
+  useEffect(() => {
+    if (page === 'watchlist' && user) loadWatchlistAlerts();
+  }, [page, user, watchlist]);
   const positiveCount = stocks.filter(s => s.change > 0).length;
 
   function addWatch(symbol) {
@@ -776,6 +880,48 @@ function App() {
               </details>
               <span className="watchlist-count">{filteredWatchStocks.length} shown</span>
             </div>
+            <div className="watchlist-alert-actions">
+              <button type="button" className="secondary-btn" onClick={() => {
+                if (!user) { setShowLogin(true); return; }
+                setWatchAlertSymbol(watchStocks[0]?.symbol || '');
+                setShowWatchAlertForm(value => !value);
+              }}><Bell size={14}/> New price alert</button>
+              <button type="button" className="secondary-btn" onClick={checkWatchlistAlerts} disabled={!user || watchAlertsChecking || !watchAlerts.length}>
+                {watchAlertsChecking ? 'Checking alerts…' : 'Check all saved alerts'}
+              </button>
+            </div>
+            {showWatchAlertForm && <form className="watchlist-alert-form" onSubmit={saveWatchlistAlert}>
+              <label>Symbol
+                <select value={watchAlertSymbol} onChange={event => setWatchAlertSymbol(event.target.value)} required>
+                  {watchStocks.map(stock => <option key={stock.symbol} value={stock.symbol}>{stock.symbol}</option>)}
+                </select>
+              </label>
+              <label>Trigger
+                <select value={watchAlertOperator} onChange={event => setWatchAlertOperator(event.target.value)}>
+                  <option value="ABOVE">Price rises to / above</option>
+                  <option value="BELOW">Price falls to / below</option>
+                </select>
+              </label>
+              <label>Target price
+                <input type="number" min="0.01" step="0.01" value={watchAlertThreshold} onChange={event => setWatchAlertThreshold(event.target.value)} placeholder="Enter target price" required/>
+              </label>
+              <span className="watchlist-alert-provider">Feed: {provider === 'upstox' ? 'Upstox' : 'Yahoo Finance'}</span>
+              <button className="primary-btn" type="submit" disabled={watchAlertSaving || !watchStocks.length}>{watchAlertSaving ? 'Saving…' : 'Save alert'}</button>
+              <button className="secondary-btn" type="button" onClick={() => setShowWatchAlertForm(false)}>Cancel</button>
+            </form>}
+            <div className="watchlist-saved-alerts">
+              <div className="panel-heading"><div><h3>Saved price alerts</h3><p>{watchAlertsLoading ? 'Loading alerts…' : `${watchAlerts.length} active or paused alerts for this watchlist`}</p></div></div>
+              {watchAlerts.length ? <div className="table-scroll"><table className="stock-table wide-table"><thead><tr><th>SYMBOL</th><th>CONDITION</th><th>FEED</th><th>LAST CHECKED VALUE</th><th>STATUS</th><th></th></tr></thead><tbody>
+                {watchAlerts.map(alert => <tr key={alert.id}>
+                  <td><b>{alert.symbol}</b></td>
+                  <td>{alert.operator === 'ABOVE' ? '≥' : '≤'} {money(alert.threshold)}</td>
+                  <td>{alert.provider.toUpperCase()}</td>
+                  <td>{alert.last_value ? money(alert.last_value) : '—'}</td>
+                  <td><span className={`side-pill ${alert.is_active ? 'bullish' : 'neutral'}`}>{alert.is_active ? 'ACTIVE' : alert.triggered_at ? 'TRIGGERED' : 'INACTIVE'}</span></td>
+                  <td><button className="row-save saved" title="Delete price alert" aria-label={`Delete ${alert.symbol} price alert`} onClick={() => deleteWatchlistAlert(alert.id)}><X size={15}/></button></td>
+                </tr>)}
+              </tbody></table></div> : <div className="empty-state">{user ? 'No saved price alerts for the symbols in this watchlist.' : 'Sign in to create and manage account-synced price alerts.'}</div>}
+            </div>
             <div className="table-scroll"><table className="stock-table wide-table"><thead><tr>
               <th>SYMBOL</th>
               {watchlistColumns.price && <th>LAST PRICE</th>}
@@ -791,7 +937,10 @@ function App() {
               {watchlistColumns.side && <td><span className={`side-pill ${stock.side}`}>{stock.side}</span></td>}
               {watchlistColumns.strength && <td><div className="strength-cell"><div className="strength-track"><i style={{width:`${Math.max(0, Math.min(100, Number(stock.strength) || 0))}%`}}/></div><small>{stock.strength}</small></div></td>}
               {watchlistColumns.sector && <td>{stock.sector}</td>}
-              <td><button className="row-save saved" title="Remove from watchlist" aria-label={`Remove ${stock.symbol} from watchlist`} onClick={event => {event.stopPropagation();addWatch(stock.symbol);}}><X size={15}/></button></td>
+              <td className="watchlist-row-actions">
+                <button className="row-save" title={`Create price alert for ${stock.symbol}`} aria-label={`Create price alert for ${stock.symbol}`} onClick={event => {event.stopPropagation();if (!user) {setShowLogin(true);return;}setWatchAlertSymbol(stock.symbol);setShowWatchAlertForm(true);}}><Bell size={14}/></button>
+                <button className="row-save saved" title="Remove from watchlist" aria-label={`Remove ${stock.symbol} from watchlist`} onClick={event => {event.stopPropagation();addWatch(stock.symbol);}}><X size={15}/></button>
+              </td>
             </tr>)}</tbody></table>
               {watchStocks.length === 0 && <div className="empty-state">Your watchlist is empty. Add symbols from the market boards.</div>}
               {watchStocks.length > 0 && filteredWatchStocks.length === 0 && <div className="empty-state">No watchlist symbols match “{query}”.</div>}
