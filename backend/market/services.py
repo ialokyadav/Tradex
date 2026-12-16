@@ -99,6 +99,98 @@ class UpstoxMarketDataProvider:
             api_version='3.0',
         )
 
+    def _margin_instrument_master(self):
+        """Load broker instruments usable by the official margin calculator."""
+        from django.core.cache import cache
+
+        cache_key = 'tradex_upstox_margin_instrument_master_v1'
+        cached = cache.get(cache_key)
+        if cached is not None:
+            return cached
+        try:
+            response = self.session.get(self.instruments_url, timeout=max(self.timeout, 30))
+            response.raise_for_status()
+            rows = json.loads(gzip.decompress(response.content))
+        except (requests.RequestException, OSError, ValueError) as exc:
+            raise MarketDataError('Unable to load the Upstox margin instrument master.') from exc
+        if not isinstance(rows, list):
+            raise MarketDataError('Upstox margin instrument master is not a valid list.')
+
+        supported_segments = {'NSE_EQ', 'BSE_EQ', 'NSE_FO', 'BSE_FO', 'MCX_FO', 'NCD_FO'}
+        output = []
+        for row in rows:
+            if not isinstance(row, dict) or row.get('segment') not in supported_segments:
+                continue
+            key = str(row.get('instrument_key') or '').strip()
+            instrument_type = str(row.get('instrument_type') or '').upper()
+            if not key or instrument_type not in {'EQ', 'CE', 'PE', 'FUT'}:
+                continue
+            try:
+                lot_size = int(row.get('lot_size') or 1)
+                if lot_size <= 0:
+                    continue
+                freeze_raw = row.get('freeze_quantity')
+                freeze_quantity = int(freeze_raw) if freeze_raw not in (None, '') else None
+                strike_raw = row.get('strike_price')
+                strike_price = float(strike_raw) if strike_raw not in (None, '') else None
+                tick_raw = row.get('tick_size')
+                tick_size = float(tick_raw) if tick_raw not in (None, '') else None
+            except (TypeError, ValueError, OverflowError):
+                continue
+            output.append({
+                'instrument_key': key,
+                'trading_symbol': str(row.get('trading_symbol') or ''),
+                'name': str(row.get('name') or ''),
+                'segment': str(row.get('segment') or ''),
+                'exchange': str(row.get('exchange') or ''),
+                'instrument_type': instrument_type,
+                'underlying_symbol': str(row.get('underlying_symbol') or ''),
+                'expiry': str(row.get('expiry') or ''),
+                'strike_price': strike_price,
+                'lot_size': lot_size,
+                'tick_size': tick_size,
+                'freeze_quantity': freeze_quantity,
+            })
+        cache.set(cache_key, output, timeout=60 * 60 * 12)
+        return output
+
+    def margin_instrument_search(self, query, limit=30):
+        """Search the current Upstox cash, equity/index F&O, MCX and currency master."""
+        needle = str(query or '').strip().upper()
+        if len(needle) < 2:
+            return []
+        try:
+            cap = min(max(int(limit), 1), 50)
+        except (TypeError, ValueError, OverflowError):
+            cap = 30
+        results = []
+        for item in self._margin_instrument_master():
+            haystack = ' '.join((
+                item['trading_symbol'],
+                item['name'],
+                item['underlying_symbol'],
+                item['instrument_key'],
+            )).upper()
+            if needle in haystack:
+                results.append(item)
+                if len(results) >= cap:
+                    break
+        return results
+
+    def margin_instruments_for_keys(self, instrument_keys):
+        requested = {
+            str(value).strip()
+            for value in (instrument_keys or [])
+            if str(value).strip()
+        }
+        if not requested:
+            return {}
+        return {
+            item['instrument_key']: item
+            for item in self._margin_instrument_master()
+            if item['instrument_key'] in requested
+        }
+
     def margin_estimate(self, instruments):
         """Fetch a hypothetical basket margin estimate from the official Upstox API.
 
