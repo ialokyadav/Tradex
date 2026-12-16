@@ -2438,14 +2438,14 @@ class BrokerRealizedPnLAPITests(TestCase):
             'trades': [
                 {
                     'scrip_name': 'NIFTY', 'isin': '', 'trade_type': 'OPT',
-                    'quantity': 25, 'buy_date': '01-04-2026', 'buy_average': 100,
-                    'sell_date': '02-04-2026', 'sell_average': 120,
+                    'quantity': 25, 'buy_date': self.fy_start.strftime('%d-%m-%Y'), 'buy_average': 100,
+                    'sell_date': (self.fy_start + timedelta(days=1)).strftime('%d-%m-%Y'), 'sell_average': 120,
                     'buy_amount': 2500, 'sell_amount': 3000,
                 },
                 {
                     'scrip_name': 'BANKNIFTY', 'isin': '', 'trade_type': 'OPT',
-                    'quantity': 15, 'buy_date': '03-04-2026', 'buy_average': 200,
-                    'sell_date': '04-04-2026', 'sell_average': 180,
+                    'quantity': 15, 'buy_date': (self.fy_start + timedelta(days=2)).strftime('%d-%m-%Y'), 'buy_average': 200,
+                    'sell_date': (self.fy_start + timedelta(days=3)).strftime('%d-%m-%Y'), 'sell_average': 180,
                     'buy_amount': 3000, 'sell_amount': 2700,
                 },
             ],
