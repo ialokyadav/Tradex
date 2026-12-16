@@ -135,7 +135,17 @@ class UpstoxMarketDataProvider:
                 strike_price = float(strike_raw) if strike_raw not in (None, '') else None
                 tick_raw = row.get('tick_size')
                 tick_size = float(tick_raw) if tick_raw not in (None, '') else None
-            except (TypeError, ValueError, OverflowError):
+                expiry_raw = row.get('expiry')
+                expiry = ''
+                if expiry_raw not in (None, ''):
+                    if isinstance(expiry_raw, (int, float)) or str(expiry_raw).isdigit():
+                        stamp = float(expiry_raw)
+                        if stamp > 100_000_000_000:
+                            stamp /= 1000
+                        expiry = datetime.fromtimestamp(stamp, tz=ZoneInfo('Asia/Kolkata')).date().isoformat()
+                    else:
+                        expiry = datetime.fromisoformat(str(expiry_raw).replace('Z', '+00:00')).date().isoformat()
+            except (TypeError, ValueError, OverflowError, OSError):
                 continue
             output.append({
                 'instrument_key': key,
@@ -145,7 +155,7 @@ class UpstoxMarketDataProvider:
                 'exchange': str(row.get('exchange') or ''),
                 'instrument_type': instrument_type,
                 'underlying_symbol': str(row.get('underlying_symbol') or ''),
-                'expiry': str(row.get('expiry') or ''),
+                'expiry': expiry,
                 'strike_price': strike_price,
                 'lot_size': lot_size,
                 'tick_size': tick_size,
