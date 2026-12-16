@@ -460,8 +460,8 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
     if (provider !== 'upstox') { setError('Switch to Upstox to access your broker portfolio and calculate historical risk.'); return; }
     setBrokerHistoricalRiskLoading(true); setBrokerHistoricalRisk(null); setError('');
     try {
-      const response = await fetch(\`\${API}/api/options/portfolio/broker/historical-risk/?market_provider=\${encodeURIComponent(provider)}\`, {
-        headers: { Authorization: \`Token \${token}\` },
+      const response = await fetch(`${API}/api/options/portfolio/broker/historical-risk/?market_provider=${encodeURIComponent(provider)}`, {
+        headers: { Authorization: `Token ${token}` },
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.detail || 'Historical portfolio risk unavailable.');
