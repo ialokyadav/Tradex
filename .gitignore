@@ -9,3 +9,5 @@ frontend/dist/
 .DS_Store
 backend/.option_alert_worker.lock
 backend/private_media/
+
+backend/backups/
