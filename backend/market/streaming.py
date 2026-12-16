@@ -397,7 +397,7 @@ def run_upstox_market_stream(instrument_keys=None, mode='full'):
                 closed_at=datetime.now(timezone.utc).isoformat(),
                 close_code=close_status_code,
                 last_connection_duration_seconds=round(duration, 2) if duration is not None else None,
-                last_error=fatal_error or (str(close_msg)[:240] if close_msg else current_error),
+                last_error=fatal_error or (str(close_msg).replace(token, '[REDACTED]')[:240] if close_msg and token else (str(close_msg)[:240] if close_msg else current_error)),
             )
 
         app = websocket.WebSocketApp(
