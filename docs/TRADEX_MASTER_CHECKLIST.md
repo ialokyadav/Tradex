@@ -104,7 +104,7 @@ Legend:
 - [~] Separate volatility forecasting, confidence intervals, calibration, regime detection and model-drift monitoring remain pending.
 - [x] User-scoped paper-signal ledger stores CE/PE recommendation snapshots and tracks subsequent NIFTY underlying direction over a configurable candle horizon.
 - [x] Track distinct post-signal fresh V3 option bid snapshots for the same instrument key against the captured entry ask; calculate premium mark-change percentage and positive/negative/flat status after the configured observation horizon.
-- [~] Premium tracking remains an indicative bid-vs-ask mark comparison, not execution/fills, net P&L or realised returns. Read-only Upstox executed fills are available in Broker Fills; linking fills into the journal and computing charge/slippage-aware realised P&L and prediction attribution remain pending.
+- [~] Premium tracking remains an indicative bid-vs-ask mark comparison, not execution/fills, net P&L or realised returns. Read-only Upstox executed fills are available in Broker Fills; private idempotent fill import and explicit entry/exit linking to owner-scoped NIFTY option journal trades now calculate weighted-average broker-fill gross realised P&L. Broker charge ledger, slippage attribution and prediction-performance attribution remain pending.
 - [x] Recommendation requires fresh Upstox V3 Full Market Quotes snapshots (default max age 60 seconds), positive/non-crossed bid/ask, configured spread ceiling, displayed depth, traded volume and OI.
 - [x] Recommendation requires all five option Greeks (IV, delta, gamma, theta, vega) to be present and within valid ranges; missing or invalid fields force NO TRADE.
 - [x] UI displays exchange snapshot timestamp/age, spread, depth, volume/OI and all five Greeks; option-chain retrieval time is not substituted for quote freshness.
@@ -216,3 +216,5 @@ This branch is a substantial enterprise-grade private trading workstation founda
 
 
 - [x] Generalize official Upstox margin estimator from NIFTY-only baskets to validated multi-expiry NSE/BSE equity/index options and futures plus MCX commodity and NSE/BSE currency futures; expose searchable F&O contract master, lot/freeze validation and per-leg broker margin results.
+
+- [x] Import validated Upstox executed fills into a private, owner-scoped local table with idempotency by broker trade ID; explicitly link same-contract entry/exit fills to a journal trade, validate side/strike/expiry/quantity, and calculate weighted-average fill-derived gross realised P&L separately from journal prices.
