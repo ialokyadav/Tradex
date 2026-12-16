@@ -96,9 +96,11 @@ Legend:
 - [x] Separate XGBoost option-premium regression pipeline with chronological 70/15/15 time partitions, boundary-label purging, minimum history gates and holdout metrics.
 - [x] Premium forecast endpoint and Options Terminal controls; it abstains until enough real Upstox archive history and an artifact exist.
 - [~] Premium forecast horizon is the next retained snapshot for the same instrument key, not a fixed-time or expiry-price forecast. It is not a probability or trade instruction.
-- [~] Model metadata includes provider, expiry filter, feature list, training time, sample span and holdout metrics; full artifact version registry and drift dashboard remain.
+- [x] Local versioned artifact registry for direction and option-premium models with provider/timeframe scope, holdout metadata, candidate/active states, activation history and SHA-256 integrity checks.
+- [x] Registry API supports listing versions and authenticated candidate activation; drift reports are queryable through a separate API.
+- [x] Post-training performance drift checks for direction and premium models use only newly observed real provider candles or retained Upstox option snapshots; minimum sample gates and explicit thresholds are recorded.
 - [x] Add optional local SHAP feature attribution to the top ten options-premium forecasts; missing SHAP or explanation errors do not block forecasts.
-- [~] Separate volatility forecasting, confidence intervals, calibration, regime detection and model-drift monitoring remain pending.
+- [~] Drift monitoring is manual/on-demand or run through `python manage.py monitor_model_drift`; scheduled cadence, dashboard visualization, volatility forecasting, confidence intervals, calibration and regime detection remain pending. No automatic retraining or model deactivation.
 - [x] User-scoped paper-signal ledger stores CE/PE recommendation snapshots and tracks subsequent NIFTY underlying direction over a configurable candle horizon.
 - [x] Track distinct post-signal fresh V3 option bid snapshots for the same instrument key against the captured entry ask; calculate premium mark-change percentage and positive/negative/flat status after the configured observation horizon.
 - [~] Premium tracking is an indicative bid-vs-ask mark comparison, not execution/fills, net P&L or realized returns; charges, quantity, slippage and prediction attribution to journal fills remain pending.
