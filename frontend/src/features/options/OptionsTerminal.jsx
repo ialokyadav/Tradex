@@ -2216,7 +2216,7 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
             <div><small>PLEDGE AVAILABLE</small><b>{money(brokerFundsSnapshot.funds.available_to_trade.pledge_available_to_trade.total)}</b></div>
             <div><small>CASH MARGIN USED</small><b>{money(brokerFundsSnapshot.funds.available_to_trade.cash_available_to_trade.margin_used.total)}</b></div>
             <div><small>PLEDGE MARGIN USED</small><b>{money(brokerFundsSnapshot.funds.available_to_trade.pledge_available_to_trade.margin_used.total)}</b></div>
-            <div><small>UNSETTLED PROFIT</small><b>{money((brokerFundsSnapshot.funds.unavailable_to_trade.cash_unavailable_to_trade.unsettled_profit.todays_profit ?? 0) + (brokerFundsSnapshot.funds.unavailable_to_trade.cash_unavailable_to_trade.unsettled_profit.previous_days ?? 0))}</b></div>
+            <div><small>UNSETTLED PROFIT</small><b>{brokerFundsSnapshot.funds.unavailable_to_trade.cash_unavailable_to_trade.unsettled_profit.todays_profit == null || brokerFundsSnapshot.funds.unavailable_to_trade.cash_unavailable_to_trade.unsettled_profit.previous_days == null ? '—' : money(brokerFundsSnapshot.funds.unavailable_to_trade.cash_unavailable_to_trade.unsettled_profit.todays_profit + brokerFundsSnapshot.funds.unavailable_to_trade.cash_unavailable_to_trade.unsettled_profit.previous_days)}</b></div>
           </div>
           <div className="options-table-wrap"><table className="options-table"><thead><tr><th>ACCOUNT COMPONENT</th><th>AMOUNT</th></tr></thead><tbody>
             <tr><td>Cash opening balance</td><td>{money(brokerFundsSnapshot.funds.available_to_trade.cash_available_to_trade.cash.opening_balance)}</td></tr>
