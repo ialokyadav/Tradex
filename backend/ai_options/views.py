@@ -462,8 +462,12 @@ def _broker_daily_pnl_context(user):
             if raw_pnl not in (None, ''):
                 position_pnl = Decimal(str(raw_pnl))
             else:
-                realised = Decimal(str(row.get('realised') or 0))
-                unrealised = Decimal(str(row.get('unrealised') or 0))
+                raw_realised = row.get('realised')
+                raw_unrealised = row.get('unrealised')
+                if raw_realised in (None, '') and raw_unrealised in (None, ''):
+                    raise InvalidOperation
+                realised = Decimal(str(raw_realised or 0))
+                unrealised = Decimal(str(raw_unrealised or 0))
                 position_pnl = realised + unrealised
             if not position_pnl.is_finite():
                 raise InvalidOperation
