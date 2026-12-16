@@ -73,6 +73,8 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
   const [contractsRefreshError, setContractsRefreshError] = useState('');
   const [contractsRefreshing, setContractsRefreshing] = useState(false);
   const contractsRefreshInFlightRef = useRef(false);
+  const contractsQueryRef = useRef({ provider, expiry });
+  contractsQueryRef.current = { provider, expiry };
   const [chainWindow, setChainWindow] = useState('all');
   const [historyData, setHistoryData] = useState(null);
   const [historyFilter, setHistoryFilter] = useState({ strike: '', option_type: 'CE' });
@@ -339,6 +341,7 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
       if (expiry) query.set('expiry', expiry);
       const response = await fetch(`${API}/api/options/contracts/?${query}`);
       const data = await response.json();
+      if (contractsQueryRef.current.provider !== 'upstox' || contractsQueryRef.current.expiry !== expiry) return;
       if (!response.ok) throw new Error(data.detail || 'Upstox contract master unavailable.');
       if (!data || !Array.isArray(data.contracts) || data.contracts.length === 0 || !data.source || !String(data.source).toLowerCase().includes('upstox')) {
         throw new Error('Contract master integrity check failed: expected an Upstox-sourced contract list.');
