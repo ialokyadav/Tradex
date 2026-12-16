@@ -458,17 +458,13 @@ def _broker_daily_pnl_context(user):
             if quantity != 0:
                 open_positions += 1
 
-            raw_pnl = row.get('pnl')
-            if raw_pnl not in (None, ''):
-                position_pnl = Decimal(str(raw_pnl))
-            else:
-                raw_realised = row.get('realised')
-                raw_unrealised = row.get('unrealised')
-                if raw_realised in (None, '') and raw_unrealised in (None, ''):
-                    raise InvalidOperation
-                realised = Decimal(str(raw_realised or 0))
-                unrealised = Decimal(str(raw_unrealised or 0))
-                position_pnl = realised + unrealised
+            raw_realised = row.get('realised')
+            raw_unrealised = row.get('unrealised')
+            if raw_realised in (None, '') or raw_unrealised in (None, ''):
+                raise InvalidOperation
+            realised = Decimal(str(raw_realised))
+            unrealised = Decimal(str(raw_unrealised))
+            position_pnl = realised + unrealised
             if not position_pnl.is_finite():
                 raise InvalidOperation
             total += position_pnl
@@ -491,7 +487,7 @@ def _broker_daily_pnl_context(user):
             'open_positions': open_positions,
             'position_rows': len(rows),
             'captured_at': snapshot.get('captured_at'),
-            'detail': 'Daily P&L uses Upstox position P&L (realised plus unrealised where the net P&L field is absent).',
+            'detail': 'Daily P&L is the sum of Upstox position realised and unrealised day-P&L fields; lifetime/net P&L is not substituted.',
         }
     cache.set(cache_key, result, timeout=10)
     return result
