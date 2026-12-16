@@ -195,3 +195,5 @@ This branch is a substantial enterprise-grade private trading workstation founda
 - [x] Broker portfolio risk workspace supports persisted Off/1/5/15-minute synchronization while the workspace is open; refreshes combined cash-equity/ETF/derivatives exposure, fresh NIFTY position Greeks and stress scenarios together, prevents overlapping refreshes, and retains last successful results on provider/API failures.
 
 - [x] Combined portfolio sector and asset-class aggregation across cash holdings and supported equity/index derivatives (sector metadata remains explicitly unclassified when unknown).
+
+- [ ] Upstox cross-asset derivatives risk covers equity/index options and futures plus MCX commodity and NSE/BSE currency futures; commodity/currency futures require a valid broker position multiplier and fresh exchange quote; unsupported option/rate products remain explicitly excluded.

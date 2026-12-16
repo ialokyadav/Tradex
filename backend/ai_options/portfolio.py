@@ -306,6 +306,13 @@ def _sector_for_underlying(value, underlying_type=None):
     }
     if symbol in index_sectors:
         return index_sectors[symbol]
+    kind = str(underlying_type or '').upper()
+    if kind == 'COM':
+        return 'Commodities'
+    if kind == 'CUR':
+        return 'Currencies'
+    if kind == 'IRD':
+        return 'Interest Rates'
     from market.data import STOCK_UNIVERSE
     sector_by_symbol = {
         _normalized_sector_symbol(item.get('symbol')): item.get('sector')
@@ -470,11 +477,12 @@ def _provider_quote_map(payload):
 
 
 def build_broker_derivatives_exposure(snapshot, provider, max_quote_age_seconds=60):
-    """Aggregate actual supported NSE/BSE equity/index F&O positions from Upstox.
+    """Aggregate equity/index F&O and currency/commodity futures from Upstox.
 
-    Options use Upstox's own option-Greeks endpoint; futures use unit delta.
-    Both require timestamped V3 exchange quote marks. Quantity is the signed
-    broker net quantity in underlying units, not a count of lots.
+    Equity/index options use Upstox option Greeks. Futures use unit delta and
+    their own fresh V3 mark. Commodity/currency futures require the broker's
+    position multiplier to translate broker quantities into exposure units.
+    Currency/commodity options and interest-rate derivatives remain excluded.
     """
     if not isinstance(snapshot, dict):
         raise ValueError('Broker portfolio snapshot must be an object.')
@@ -505,7 +513,19 @@ def build_broker_derivatives_exposure(snapshot, provider, max_quote_age_seconds=
         if not key:
             skipped.append({'instrument': symbol, 'reason': 'Broker instrument key is missing.'})
             continue
-        active.append({'instrument_key': key, 'trading_symbol': symbol, 'quantity_units': int(raw_quantity)})
+        raw_multiplier = row.get('multiplier')
+        try:
+            broker_multiplier = float(raw_multiplier) if raw_multiplier is not None else None
+        except (TypeError, ValueError, OverflowError):
+            broker_multiplier = None
+        if broker_multiplier is not None and (not isfinite(broker_multiplier) or broker_multiplier <= 0):
+            broker_multiplier = None
+        active.append({
+            'instrument_key': key,
+            'trading_symbol': symbol,
+            'raw_quantity': int(raw_quantity),
+            'broker_multiplier': broker_multiplier,
+        })
 
     if not active:
         return {
@@ -521,10 +541,30 @@ def build_broker_derivatives_exposure(snapshot, provider, max_quote_age_seconds=
 
     contract_map = provider.option_contracts_for_keys([item['instrument_key'] for item in active])
     matched = []
+    supported_segments = ('NSE_FO', 'BSE_FO', 'NCD_FO', 'BCD_FO', 'MCX_FO')
     for position in active:
         contract = contract_map.get(position['instrument_key'])
         if not contract:
-            skipped.append({'instrument': position['trading_symbol'], 'reason': 'Not found in the current supported NSE/BSE equity/index F&O instrument master.'})
+            skipped.append({'instrument': position['trading_symbol'], 'reason': 'Not found in the current supported Upstox F&O instrument master.'})
+            continue
+        kind = str(contract.get('instrument_type') or '').upper()
+        segment = str(contract.get('segment') or '').upper()
+        underlying_type = str(contract.get('underlying_type') or '').upper()
+        if segment not in supported_segments:
+            skipped.append({'instrument': position['trading_symbol'], 'reason': 'Derivative segment is not supported for portfolio risk.'})
+            continue
+        if kind == 'FUT' and underlying_type in ('COM', 'CUR'):
+            multiplier = position.get('broker_multiplier')
+            if multiplier is None:
+                skipped.append({'instrument': position['trading_symbol'], 'reason': 'Broker quantity multiplier is missing or invalid; commodity/currency exposure is not estimated.'})
+                continue
+            position['quantity_units'] = position['raw_quantity'] * multiplier
+        elif kind == 'FUT' and underlying_type in ('EQUITY', 'INDEX'):
+            position['quantity_units'] = position['raw_quantity']
+        elif kind in ('CE', 'PE') and segment in ('NSE_FO', 'BSE_FO') and underlying_type in ('EQUITY', 'INDEX'):
+            position['quantity_units'] = position['raw_quantity']
+        else:
+            skipped.append({'instrument': position['trading_symbol'], 'reason': 'Only equity/index CE/PE options and equity/index/currency/commodity futures are supported; currency/commodity options and interest-rate derivatives are excluded.'})
             continue
         matched.append((position, contract))
 
@@ -543,13 +583,13 @@ def build_broker_derivatives_exposure(snapshot, provider, max_quote_age_seconds=
     option_keys = [
         position['instrument_key']
         for position, contract in matched
-        if contract.get('instrument_type') in ('CE', 'PE')
+        if contract.get('instrument_type') in ('CE', 'PE') and contract.get('segment') in ('NSE_FO', 'BSE_FO') and contract.get('underlying_type') in ('EQUITY', 'INDEX')
     ]
     option_greeks = provider.option_greeks(option_keys) if option_keys else {}
     quote_keys = set()
     for position, contract in matched:
         quote_keys.add(position['instrument_key'])
-        if contract.get('instrument_type') in ('CE', 'PE') and contract.get('underlying_key'):
+        if contract.get('instrument_type') in ('CE', 'PE') and contract.get('segment') in ('NSE_FO', 'BSE_FO') and contract.get('underlying_type') in ('EQUITY', 'INDEX') and contract.get('underlying_key'):
             quote_keys.add(contract['underlying_key'])
     quote_keys = sorted(quote_keys)
     quote_payload = {}
@@ -595,7 +635,7 @@ def build_broker_derivatives_exposure(snapshot, provider, max_quote_age_seconds=
             gamma = theta = vega = iv = None
             underlying_price = ltp
             greeks_source = 'FUTURE_UNIT_DELTA'
-        elif kind in ('CE', 'PE'):
+        elif kind in ('CE', 'PE') and contract.get('segment') in ('NSE_FO', 'BSE_FO') and contract.get('underlying_type') in ('EQUITY', 'INDEX'):
             greek_row = option_greeks.get(key)
             if not isinstance(greek_row, dict):
                 skipped.append({'instrument': symbol, 'reason': 'Upstox returned no option-Greeks record for this contract.'})
@@ -628,7 +668,7 @@ def build_broker_derivatives_exposure(snapshot, provider, max_quote_age_seconds=
             skipped.append({'instrument': symbol, 'reason': 'Only CE/PE options and FUT contracts are supported.'})
             continue
 
-        quantity = position['quantity_units']
+        quantity = float(position['quantity_units'])
         delta_notional = delta * quantity * underlying_price
         exposure = {
             'delta_units': delta * quantity,
@@ -644,6 +684,8 @@ def build_broker_derivatives_exposure(snapshot, provider, max_quote_age_seconds=
             'underlying_symbol': underlying_symbol,
             'underlying_type': contract.get('underlying_type'),
             'segment': contract.get('segment'),
+            'price_quote_unit': contract.get('price_quote_unit'),
+            'quantity_multiplier': position.get('broker_multiplier') if contract.get('underlying_type') in ('COM', 'CUR') else 1,
             'instrument_type': kind,
             'expiry': contract.get('expiry'),
             'strike_price': contract.get('strike_price'),
@@ -690,11 +732,12 @@ def build_broker_derivatives_exposure(snapshot, provider, max_quote_age_seconds=
             'skipped_count': len(skipped),
         },
         'skipped_positions': skipped,
-        'method': 'Signed broker net quantities are treated as underlying units. Equity/index options use Upstox V3 option Greeks; futures use unit delta. Delta notional is first-order delta × signed quantity × fresh underlying mark. All derivative and underlying marks must have a verifiable V3 exchange timestamp within the configured freshness limit.',
+        'method': 'Signed broker net quantities are treated as underlying units. Equity/index options use Upstox V3 option Greeks; futures use unit delta. Commodity/currency futures multiply broker net quantity by the broker-reported position multiplier. Delta notional is first-order delta × normalized signed quantity × fresh derivative mark. All derivative and required underlying marks must have a verifiable V3 exchange timestamp within the configured freshness limit.',
         'limitations': [
             'Delta notional is a first-order directional exposure estimate, not market value, margin, VaR, liquidation value or a forecast.',
             'Upstox-reported theta and vega are exposed in provider units; no unverified per-day or per-volatility-point conversion is applied.',
-            'Only current NSE/BSE equity/index CE/PE and FUT contracts are included. Currency, commodity, debt and expired contracts are excluded.',
+            'Equity/index CE/PE options and futures are supported on NSE/BSE. MCX commodity futures and NSE/BSE currency futures are included only when the broker supplies a valid position multiplier. Currency/commodity options, interest-rate derivatives, debt and expired contracts are excluded.',
+            'Currency and commodity futures notional uses broker quantity × broker position multiplier × futures mark; confirm contract-specific quote units before comparing exposures across different commodities or currencies.',
             'No missing/stale quote or Greek is substituted with Yahoo or synthetic data.',
         ],
         'disclaimer': 'Read-only analysis of actual Upstox broker positions. No orders are placed, modified or cancelled.',
@@ -725,11 +768,20 @@ def build_cross_asset_exposure(equity_result, derivatives_result):
     for item in derivative_positions:
         value = float((item.get('exposure') or {}).get('delta_notional') or 0)
         underlying_type = str(item.get('underlying_type') or '').upper()
-        is_index = 'INDEX' in underlying_type or _normalized_sector_symbol(item.get('underlying_symbol')) in (
+        segment = str(item.get('segment') or '').upper()
+        if underlying_type == 'COM' or segment == 'MCX_FO':
+            asset_class = 'COMMODITY_DERIVATIVES'
+        elif underlying_type == 'CUR' or segment in ('NCD_FO', 'BCD_FO'):
+            asset_class = 'CURRENCY_DERIVATIVES'
+        elif underlying_type == 'IRD':
+            asset_class = 'INTEREST_RATE_DERIVATIVES'
+        elif 'INDEX' in underlying_type or _normalized_sector_symbol(item.get('underlying_symbol')) in (
             'NIFTY', 'NIFTY50', 'NIFTYBANK', 'BANKNIFTY', 'NIFTYIT',
             'NIFTYFINANCIALSERVICES', 'FINNIFTY', 'SENSEX',
-        )
-        asset_class = 'INDEX_DERIVATIVES' if is_index else 'EQUITY_DERIVATIVES'
+        ):
+            asset_class = 'INDEX_DERIVATIVES'
+        else:
+            asset_class = 'EQUITY_DERIVATIVES'
         buckets.append({
             'asset_class': asset_class,
             'instrument': item.get('trading_symbol'),

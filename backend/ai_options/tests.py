@@ -2951,6 +2951,8 @@ class CrossAssetSectorAggregationTests(SimpleTestCase):
 
     def test_unknown_underlying_is_never_guessed(self):
         self.assertEqual(_sector_for_underlying('UNKNOWNXYZ'), 'UNCLASSIFIED')
+        self.assertEqual(_sector_for_underlying('GOLD', 'COM'), 'Commodities')
+        self.assertEqual(_sector_for_underlying('USDINR', 'CUR'), 'Currencies')
 
     def test_combined_exposure_groups_cash_equity_and_derivatives_by_sector_and_asset_class(self):
         equity = {
@@ -2978,4 +2980,71 @@ class CrossAssetSectorAggregationTests(SimpleTestCase):
         self.assertEqual(assets['CASH_EQUITY_ETF']['gross_exposure'], 1000)
         self.assertEqual(assets['EQUITY_DERIVATIVES']['gross_exposure'], 500)
         self.assertEqual(assets['INDEX_DERIVATIVES']['net_exposure'], -200)
+        multi_asset = build_cross_asset_exposure(
+            {'status': 'AVAILABLE', 'summary': {'gross_market_value': 0, 'net_market_value': 0}, 'positions': []},
+            {'status': 'AVAILABLE', 'summary': {'gross_delta_notional': 180, 'delta_notional': 20}, 'positions': [
+                {'trading_symbol': 'GOLD FUT', 'underlying_symbol': 'GOLD', 'underlying_type': 'COM', 'segment': 'MCX_FO', 'exposure': {'delta_notional': 100}},
+                {'trading_symbol': 'USDINR FUT', 'underlying_symbol': 'USDINR', 'underlying_type': 'CUR', 'segment': 'NCD_FO', 'exposure': {'delta_notional': -80}},
+            ]},
+        )
+        multi_assets = {item['asset_class']: item for item in multi_asset['asset_class_breakdown']}
+        self.assertEqual(multi_assets['COMMODITY_DERIVATIVES']['net_exposure'], 100)
+        self.assertEqual(multi_assets['CURRENCY_DERIVATIVES']['net_exposure'], -80)
         self.assertAlmostEqual(result['summary']['classified_gross_exposure_percent'], 100)
+
+
+from .portfolio import build_broker_derivatives_exposure
+
+
+class MultiAssetFuturesRiskTests(SimpleTestCase):
+    def _provider(self, contracts, quotes):
+        provider = Mock()
+        provider.name = 'upstox'
+        provider.option_contracts_for_keys.return_value = contracts
+        provider.full_market_quotes.return_value = quotes
+        provider.option_greeks.return_value = {}
+        return provider
+
+    def test_mcx_commodity_future_uses_broker_position_multiplier(self):
+        key = 'MCX_FO|12345'
+        now = datetime.now(timezone.utc).isoformat()
+        provider = self._provider(
+            {key: {'instrument_key': key, 'segment': 'MCX_FO', 'instrument_type': 'FUT', 'underlying_type': 'COM', 'underlying_symbol': 'GOLD', 'expiry': '2027-01-05'}},
+            {key: {'instrument_token': key, 'last_price': 6000, 'timestamp': now}},
+        )
+        result = build_broker_derivatives_exposure({
+            'positions': [{'instrument_token': key, 'trading_symbol': 'GOLD FUT', 'quantity': 2, 'multiplier': 100}],
+            'captured_at': now,
+        }, provider)
+        self.assertEqual(result['status'], 'AVAILABLE')
+        self.assertEqual(result['positions'][0]['quantity_units'], 200)
+        self.assertEqual(result['positions'][0]['exposure']['delta_notional'], 1200000)
+        self.assertEqual(result['positions'][0]['underlying_type'], 'COM')
+        provider.option_greeks.assert_not_called()
+
+    def test_currency_future_uses_broker_position_multiplier(self):
+        key = 'NCD_FO|98765'
+        now = datetime.now(timezone.utc).isoformat()
+        provider = self._provider(
+            {key: {'instrument_key': key, 'segment': 'NCD_FO', 'instrument_type': 'FUT', 'underlying_type': 'CUR', 'underlying_symbol': 'USDINR', 'expiry': '2027-01-05'}},
+            {key: {'instrument_token': key, 'last_price': 83, 'timestamp': now}},
+        )
+        result = build_broker_derivatives_exposure({
+            'positions': [{'instrument_token': key, 'trading_symbol': 'USDINR FUT', 'quantity': 3, 'multiplier': 1000}],
+            'captured_at': now,
+        }, provider)
+        self.assertEqual(result['status'], 'AVAILABLE')
+        self.assertEqual(result['positions'][0]['quantity_units'], 3000)
+        self.assertEqual(result['positions'][0]['exposure']['delta_notional'], 249000)
+
+    def test_commodity_future_without_broker_multiplier_is_excluded(self):
+        key = 'MCX_FO|12345'
+        provider = self._provider(
+            {key: {'instrument_key': key, 'segment': 'MCX_FO', 'instrument_type': 'FUT', 'underlying_type': 'COM', 'underlying_symbol': 'GOLD'}},
+            {},
+        )
+        result = build_broker_derivatives_exposure({
+            'positions': [{'instrument_token': key, 'trading_symbol': 'GOLD FUT', 'quantity': 2}],
+        }, provider)
+        self.assertEqual(result['status'], 'NO_ELIGIBLE_DERIVATIVES')
+        self.assertIn('multiplier', result['skipped_positions'][0]['reason'])
