@@ -199,3 +199,5 @@ This branch is a substantial enterprise-grade private trading workstation founda
 - [x] Upstox cross-asset derivatives risk covers equity/index options and futures plus MCX commodity and NSE/BSE currency futures; commodity/currency futures require a valid broker position multiplier and fresh exchange quote; unsupported option/rate products remain explicitly excluded.
 
 - [x] Shared live-feed workspace synchronization: browser-received tick freshness is the common source for stream health, watchlist prices/alerts, charts, options quotes and SMC selected-symbol LTP; breadth displays stream health separately while retaining REST aggregate snapshots.
+
+- [x] Cross-asset parallel percentage stress reports derivative P&L separately for equity, index, currency and commodity futures; unsupported currency/commodity options and interest-rate derivatives remain excluded, and gross-return denominator is recomputed from eligible fresh marks only.
