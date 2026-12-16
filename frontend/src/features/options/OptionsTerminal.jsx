@@ -1783,7 +1783,7 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
     </div>
 
     <div className="options-tabs">
-      {['chain','scanner','contracts','history','greeks','strategy','charges','expiry','risk','margin','portfolio','correlation','journal','paper','alerts','ai'].map(item => <button key={item} className={tab === item ? 'active' : ''} onClick={() => setTab(item)}>{item === 'ai' ? 'AI Assistant' : item === 'chain' ? 'Option Chain' : item === 'scanner' ? 'Options Scanner' : item === 'contracts' ? 'Contracts' : item === 'history' ? 'Chain History' : item === 'greeks' ? 'Greeks' : item === 'strategy' ? 'Strategy Builder' : item === 'charges' ? 'Charges' : item === 'expiry' ? 'Expiry & Volatility' : item === 'risk' ? 'Risk Manager' : item === 'margin' ? 'Broker Margin' : item === 'portfolio' ? 'Portfolio Greeks' : item === 'correlation' ? 'Correlation' : item === 'journal' ? 'Trade Journal' : item === 'paper' ? 'Paper Tracker' : item === 'alerts' ? 'Smart Alerts' : 'Risk Manager'}</button>)}
+      {['chain','scanner','contracts','history','greeks','strategy','charges','expiry','risk','margin','portfolio','correlation','fills','journal','paper','alerts','ai'].map(item => <button key={item} className={tab === item ? 'active' : ''} onClick={() => setTab(item)}>{item === 'ai' ? 'AI Assistant' : item === 'chain' ? 'Option Chain' : item === 'scanner' ? 'Options Scanner' : item === 'contracts' ? 'Contracts' : item === 'history' ? 'Chain History' : item === 'greeks' ? 'Greeks' : item === 'strategy' ? 'Strategy Builder' : item === 'charges' ? 'Charges' : item === 'expiry' ? 'Expiry & Volatility' : item === 'risk' ? 'Risk Manager' : item === 'margin' ? 'Broker Margin' : item === 'portfolio' ? 'Portfolio Greeks' : item === 'correlation' ? 'Correlation' : item === 'fills' ? 'Broker Fills' : item === 'journal' ? 'Trade Journal' : item === 'paper' ? 'Paper Tracker' : item === 'alerts' ? 'Smart Alerts' : 'Risk Manager'}</button>)}
     </div>
 
     {error && <div className="options-error">{error}</div>}
@@ -2353,6 +2353,30 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
       </section>}
     </>}
 
+    {tab === 'fills' && <>
+      <div className="options-panel-heading"><div><h3>Broker executed fills</h3><p>Read-only trade history from Upstox across equity, F&amp;O, commodity, currency derivatives and mutual funds. Partial executions can appear as separate fills.</p></div></div>
+      {provider !== 'upstox' && <div className="options-empty">Switch to Upstox to view your linked broker fills. Yahoo Finance has no personal execution history.</div>}
+      <form className="options-toolbar strategy-inputs" onSubmit={event=>{event.preventDefault();loadBrokerTradeHistory(1);}}>
+        <label>From <input type="date" required value={brokerTradeStartDate} onChange={event=>{setBrokerTradeStartDate(event.target.value);setBrokerTradeHistory(null);}}/></label>
+        <label>To <input type="date" required value={brokerTradeEndDate} onChange={event=>{setBrokerTradeEndDate(event.target.value);setBrokerTradeHistory(null);}}/></label>
+        <label>Segment <select value={brokerTradeSegment} onChange={event=>{setBrokerTradeSegment(event.target.value);setBrokerTradeHistory(null);}}><option value="">All segments</option><option value="EQ">Equity</option><option value="FO">Futures &amp; Options</option><option value="COM">Commodity</option><option value="CD">Currency Derivatives</option><option value="MF">Mutual Funds</option></select></label>
+        <label>Rows per page <select value={brokerTradePageSize} onChange={event=>{setBrokerTradePageSize(Number(event.target.value));setBrokerTradeHistory(null);}}><option value={50}>50</option><option value={100}>100</option><option value={250}>250</option><option value={500}>500</option></select></label>
+        <button type="submit" disabled={brokerTradeHistoryLoading || provider !== 'upstox'}>{brokerTradeHistoryLoading ? 'Loading broker fills…' : 'Load executed fills'}</button>
+      </form>
+      {brokerTradeHistoryError && <div className="options-error">{brokerTradeHistoryError}</div>}
+      {brokerTradeHistory && <>
+        <div className="options-kpis">
+          <div><small>VALID FILLS</small><b>{brokerTradeHistory.trade_count}</b></div>
+          <div><small>TOTAL RECORDS</small><b>{brokerTradeHistory.pagination?.total_records ?? '—'}</b></div>
+          <div><small>PAGE</small><b>{brokerTradeHistory.pagination?.page_number ?? brokerTradePage} / {brokerTradeHistory.pagination?.total_pages ?? '—'}</b></div>
+          <div><small>SKIPPED ROWS</small><b>{brokerTradeHistory.skipped_rows?.length || 0}</b></div>
+        </div>
+        {brokerTradeHistory.trades?.length ? <div className="options-table-wrap"><table className="options-table"><thead><tr><th>TRADE DATE</th><th>INSTRUMENT</th><th>SEGMENT</th><th>CONTRACT</th><th>SIDE</th><th>QUANTITY</th><th>FILL PRICE</th><th>TRADE AMOUNT</th><th>TRADE ID</th></tr></thead><tbody>{brokerTradeHistory.trades.map((item,index)=><tr key={item.trade_id || item.instrument_token+'-'+item.trade_date+'-'+index}><td>{item.trade_date}</td><td>{item.symbol || item.scrip_name || item.instrument_token || '—'}</td><td>{item.segment || '—'}</td><td>{item.option_type ? item.option_type+' '+(item.strike_price ?? '')+' · '+(item.expiry || '') : item.expiry || '—'}</td><td className={item.transaction_type === 'BUY' ? 'positive' : 'negative'}>{item.transaction_type}</td><td>{fmt(item.quantity)}</td><td>{money(item.price)}</td><td>{money(item.amount)}</td><td>{item.trade_id || '—'}</td></tr>)}</tbody></table></div> : <div className="options-empty">No executed fills were returned for this page and date range.</div>}
+        {brokerTradeHistory.skipped_rows?.length > 0 && <p className="options-footnote">Rows excluded after validation: {brokerTradeHistory.skipped_rows.map(item=>'row '+item.row+': '+item.reason).join(' · ')}</p>}
+        <div className="options-toolbar"><button type="button" disabled={brokerTradeHistoryLoading || brokerTradePage <= 1} onClick={()=>loadBrokerTradeHistory(brokerTradePage-1)}>Previous page</button><button type="button" disabled={brokerTradeHistoryLoading || !brokerTradeHistory.pagination?.total_pages || brokerTradePage >= brokerTradeHistory.pagination.total_pages} onClick={()=>loadBrokerTradeHistory(brokerTradePage+1)}>Next page</button></div>
+        <p className="options-footnote">{brokerTradeHistory.disclaimer} Upstox exposes up to the last three financial years of history. This view does not infer realised P&amp;L, taxes, fees or tax lots.</p>
+      </>}
+    </>}
     {tab === 'journal' && <>
       <form className="options-toolbar strategy-inputs" onSubmit={createOptionTrade}>
         <label>Expiry <input type="date" required value={journalForm.expiry} onChange={e=>setJournalForm({...journalForm,expiry:e.target.value})}/></label>
