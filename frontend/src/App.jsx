@@ -29,6 +29,7 @@ function MarketStreamPanel({ provider, user }) {
     let nextReconnectAt = 0;
     let authRejected = false;
     let upstreamAvailable = false;
+    let upstreamStatus = 'NOT_RUNNING';
 
     setWorker(null);
     setTicks({});
@@ -112,7 +113,7 @@ function MarketStreamPanel({ provider, user }) {
           return;
         }
         if (!upstreamAvailable) {
-          setSocketState('NOT_RUNNING');
+          setSocketState(upstreamStatus || 'NOT_RUNNING');
           return;
         }
         scheduleReconnect();
@@ -126,6 +127,7 @@ function MarketStreamPanel({ provider, user }) {
         if (!active) return;
         setWorker(data);
         allowedInstruments = data.instrument_keys || [];
+        upstreamStatus = data.status || 'NOT_RUNNING';
         upstreamAvailable = ['CONNECTED', 'DEGRADED'].includes(data.status);
         if (upstreamAvailable) connect(allowedInstruments);
         else {
