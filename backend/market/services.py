@@ -91,6 +91,55 @@ class UpstoxMarketDataProvider:
             raise MarketDataError('Upstox did not return market data. Check your access token and API permissions.')
         return payload.get('data', {})
 
+    def historical_trades(self, start_date, end_date, segment=None, page_number=1, page_size=100):
+        """Fetch one page of executed Upstox trade history (read-only)."""
+        self._require_token()
+        params = {
+            'start_date': str(start_date),
+            'end_date': str(end_date),
+            'page_number': int(page_number),
+            'page_size': int(page_size),
+        }
+        if segment:
+            params['segment'] = str(segment).upper()
+        try:
+            response = self.session.get(
+                f'{self.base_url}/v2/charges/historical-trades',
+                params=params,
+                headers={
+                    'Accept': 'application/json',
+                    'Content-Type': 'application/json',
+                    'Authorization': f'Bearer {self.access_token}',
+                },
+                timeout=self.timeout,
+            )
+            response.raise_for_status()
+            payload = response.json()
+        except requests.HTTPError as exc:
+            status_code = exc.response.status_code if exc.response is not None else None
+            if status_code == 401:
+                raise MarketDataError('Upstox rejected the access token for historical trades.') from exc
+            if status_code == 403:
+                raise MarketDataError('Upstox denied historical-trades access. Check account/API permissions.') from exc
+            if status_code == 429:
+                raise MarketDataError('Upstox historical-trades rate limit reached. Wait before requesting another page.') from exc
+            raise MarketDataError(f'Upstox historical-trades API request failed ({status_code or "unknown status"}).') from exc
+        except requests.Timeout as exc:
+            raise MarketDataError('Upstox historical-trades request timed out.') from exc
+        except requests.RequestException as exc:
+            raise MarketDataError('Upstox historical-trades network request failed.') from exc
+        except ValueError as exc:
+            raise MarketDataError('Upstox returned an invalid historical-trades response.') from exc
+        if not isinstance(payload, dict) or payload.get('status') != 'success' or not isinstance(payload.get('data'), list):
+            raise MarketDataError('Upstox did not return a valid historical-trades page.')
+        metadata = payload.get('meta_data')
+        if metadata is not None and not isinstance(metadata, dict):
+            raise MarketDataError('Upstox returned invalid historical-trades pagination metadata.')
+        return {
+            'trades': payload['data'],
+            'metadata': metadata or {},
+        }
+
     def funds_and_margin_v3(self):
         """Fetch the official Upstox V3 account funds and margin breakdown (read-only)."""
         self._require_token()
