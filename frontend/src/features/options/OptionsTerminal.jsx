@@ -1358,6 +1358,14 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
         {brokerAggregateRisk.derivatives.skipped_positions?.length > 0 && <p className="options-footnote">Excluded derivative rows: {brokerAggregateRisk.derivatives.skipped_positions.map(item=>item.instrument+': '+item.reason).join(' · ')}</p>}
         <p className="options-footnote">{brokerAggregateRisk.derivatives.method} {brokerAggregateRisk.derivatives.limitations?.join(' ')}</p>
         <p className="options-footnote">{brokerAggregateRisk.combined.limitations?.join(' ')}</p>
+        <h4>Cross-asset stress scenarios</h4>
+        {brokerAggregateRisk.stress_scenarios?.scenarios?.length ? <>
+          <div className="options-table-wrap options-stress-table"><table className="options-table"><thead><tr><th>SCENARIO</th><th>CASH EQUITY P&amp;L</th><th>DERIVATIVE DELTA P&amp;L</th><th>ESTIMATED TOTAL P&amp;L</th><th>GROSS EXPOSURE RETURN</th></tr></thead><tbody>
+            {brokerAggregateRisk.stress_scenarios.scenarios.map(item=><tr key={item.id}><td><b>{item.name}</b><small>{item.description}</small></td><td className={item.cash_equity_pnl>=0?'positive':'negative'}>{money(item.cash_equity_pnl)}</td><td className={item.derivatives_delta_pnl>=0?'positive':'negative'}>{money(item.derivatives_delta_pnl)}</td><td className={item.estimated_pnl>=0?'positive':'negative'}>{money(item.estimated_pnl)}</td><td>{item.gross_exposure_return_percent == null ? '—' : fmt(item.gross_exposure_return_percent)+'%'}</td></tr>)}
+          </tbody></table></div>
+          {brokerAggregateRisk.stress_scenarios.worst_scenario && <p className="options-footnote">Worst tested: {brokerAggregateRisk.stress_scenarios.worst_scenario.name} ({money(brokerAggregateRisk.stress_scenarios.worst_scenario.estimated_pnl)}). Best tested: {brokerAggregateRisk.stress_scenarios.best_scenario.name} ({money(brokerAggregateRisk.stress_scenarios.best_scenario.estimated_pnl)}).</p>}
+          <p className="options-footnote">{brokerAggregateRisk.stress_scenarios.method} {brokerAggregateRisk.stress_scenarios.limitations?.join(' ')}</p>
+        </> : <div className="options-empty">No eligible broker exposures were available for cross-asset stress scenarios.</div>}
       </section>}
       {brokerPortfolioGreeks && <section className="options-risk-policy">
         <div className="options-panel-heading"><div><h3>Live broker portfolio Greeks</h3><p>{brokerPortfolioGreeks.status} · {brokerPortfolioGreeks.coverage?.greeks_calculated || 0} of {brokerPortfolioGreeks.coverage?.broker_open_positions || 0} open broker positions evaluated.</p></div><span className="options-status">{brokerPortfolioGreeks.source?.toUpperCase()}</span></div>
