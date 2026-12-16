@@ -3801,3 +3801,66 @@ class BrokerTradeChargesViewTests(TestCase):
         response = self.client.get('/api/options/portfolio/broker/trade-charges/?start_date=2026-04-01&end_date=2026-12-16&segment=FO')
         self.assertEqual(response.status_code, 503)
 
+
+
+class MultiUnderlyingOptionJournalTests(TestCase):
+    def setUp(self):
+        from datetime import date, timedelta
+        self.user = get_user_model().objects.create_user(
+            username='multi-underlying-owner', password='test-password-123', is_staff=True,
+        )
+        self.client = APIClient()
+        self.client.force_authenticate(user=self.user)
+        self.expiry = (date.today() + timedelta(days=14)).isoformat()
+
+    def test_journal_accepts_non_nifty_equity_option_underlying(self):
+        response = self.client.post('/api/options/journal/', {
+            'underlying': 'RELIANCE',
+            'expiry': self.expiry,
+            'strike': '1500',
+            'option_type': 'CE',
+            'side': 'BUY',
+            'quantity': 250,
+            'entry_premium': '32.5',
+            'charges': '12',
+        }, format='json')
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.data['underlying'], 'RELIANCE')
+
+    def test_journal_rejects_invalid_underlying_symbol(self):
+        response = self.client.post('/api/options/journal/', {
+            'underlying': 'NIFTY;DROP',
+            'expiry': self.expiry,
+            'strike': '25000',
+            'option_type': 'CE',
+            'side': 'BUY',
+            'quantity': 25,
+            'entry_premium': '100',
+            'charges': '0',
+        }, format='json')
+        self.assertEqual(response.status_code, 400)
+
+    def test_linked_paper_signal_must_match_journal_underlying(self):
+        from .models import PaperSignal
+        signal = PaperSignal.objects.create(
+            user=self.user,
+            provider='upstox',
+            interval='15min',
+            signal='CE',
+            underlying='NIFTY',
+            reference_spot='25000',
+        )
+        response = self.client.post('/api/options/journal/', {
+            'underlying': 'RELIANCE',
+            'expiry': self.expiry,
+            'strike': '1500',
+            'option_type': 'CE',
+            'side': 'BUY',
+            'quantity': 250,
+            'entry_premium': '32.5',
+            'charges': '0',
+            'paper_signal_id': signal.id,
+        }, format='json')
+        self.assertEqual(response.status_code, 400)
+        self.assertIn('same underlying', response.data['detail'])
+
