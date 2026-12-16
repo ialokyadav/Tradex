@@ -75,6 +75,18 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
   const contractsRefreshInFlightRef = useRef(false);
   const [chainWindow, setChainWindow] = useState('all');
   const [historyData, setHistoryData] = useState(null);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyRefreshSeconds, setHistoryRefreshSeconds] = useState(() => {
+    try {
+      const saved = localStorage.getItem('tradex_options_history_refresh_seconds');
+      return saved == null ? 300 : normalizeMarketWidgetRefreshInterval(saved, provider);
+    } catch { return 300; }
+  });
+  const [historyCheckedAt, setHistoryCheckedAt] = useState(null);
+  const [historyFreshnessNow, setHistoryFreshnessNow] = useState(Date.now());
+  const [historyRefreshError, setHistoryRefreshError] = useState('');
+  const [historyRefreshing, setHistoryRefreshing] = useState(false);
+  const historyRefreshInFlightRef = useRef(false);
   const [historyFilter, setHistoryFilter] = useState({ strike: '', option_type: 'CE' });
   const [chargeResult, setChargeResult] = useState(null);
   const [marginProduct, setMarginProduct] = useState('I');
@@ -181,9 +193,11 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
       setChainUpdatedAt(new Date());
       setChainFreshnessNow(Date.now());
       setRecommendation(null);
+      return true;
     } catch (err) {
       setChainRefreshError(err.message || 'Option-chain refresh failed.');
       if (!chain) setError(err.message || 'Option-chain feed unavailable.');
+      return false;
     } finally {
       chainRefreshInFlightRef.current = false;
       if (silent) setChainRefreshing(false);
@@ -698,10 +712,15 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
     finally { setCorrelationLoading(false); }
   }
 
-  async function loadHistory() {
-    setHistoryData(null); setError('');
+  const loadHistory = useCallback(async ({ silent = false } = {}) => {
+    if (provider !== 'upstox') {
+      setHistoryRefreshError('Yahoo Finance does not provide this archived Upstox option-chain history.');
+      return false;
+    }
+    if (!silent) { setHistoryLoading(true); setError(''); }
+    setHistoryRefreshError('');
     try {
-      const query = new URLSearchParams({ provider, limit: '100' });
+      const query = new URLSearchParams({ provider: 'upstox', limit: '100' });
       if (expiry) query.set('expiry', expiry);
       if (historyFilter.strike) {
         query.set('strike', historyFilter.strike);
@@ -709,10 +728,43 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
       }
       const response = await fetch(`${API}/api/options/history/?${query}`);
       const data = await response.json();
-      if (!response.ok) throw new Error(data.detail || 'Option history unavailable.');
+      if (!response.ok) throw new Error(data.detail || 'Upstox option history unavailable.');
+      const validHistory = data?.kind === 'CONTRACT_HISTORY'
+        ? Array.isArray(data.points)
+        : Array.isArray(data?.snapshots);
+      if (!validHistory) throw new Error('Archive response failed validation. The last successful history view has been retained.');
       setHistoryData(data);
-    } catch (err) { setError(err.message); }
-  }
+      setHistoryCheckedAt(new Date());
+      setHistoryFreshnessNow(Date.now());
+      return true;
+    } catch (err) {
+      setHistoryRefreshError(err.message || 'Option history refresh failed.');
+      if (!historyData) setError(err.message || 'Upstox option history unavailable.');
+      return false;
+    } finally {
+      if (!silent) setHistoryLoading(false);
+    }
+  }, [provider, expiry, historyFilter, historyData]);
+
+  const refreshHistory = useCallback(async ({ silent = false } = {}) => {
+    if (historyRefreshInFlightRef.current) return false;
+    if (provider !== 'upstox') return loadHistory({ silent });
+    historyRefreshInFlightRef.current = true;
+    if (silent) setHistoryRefreshing(true);
+    try {
+      // The history archive is append-only and captures real broker chain responses.
+      // Fetch a fresh chain first so this refresh can create a new real snapshot.
+      const captured = await loadChain({ silent: true });
+      if (!captured) {
+        setHistoryRefreshError('Could not capture a fresh Upstox chain; the archived history remains unchanged.');
+        return false;
+      }
+      return await loadHistory({ silent });
+    } finally {
+      historyRefreshInFlightRef.current = false;
+      if (silent) setHistoryRefreshing(false);
+    }
+  }, [provider, loadChain, loadHistory]);
 
   async function loadStrategyPresets() {
     try {
@@ -1011,6 +1063,8 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
   const chainFreshness = getMarketWidgetFreshness(chainUpdatedAt, chainFreshnessNow, provider, Boolean(chain));
   const expiryFreshness = getMarketWidgetFreshness(expiryUpdatedAt, expiryFreshnessNow, provider, Boolean(expiryData));
   const scannerFreshness = getMarketWidgetFreshness(scannerUpdatedAt, scannerFreshnessNow, provider, Boolean(scannerData));
+  const historyAgeSeconds = historyCheckedAt ? Math.max(0, Math.floor((historyFreshnessNow - historyCheckedAt.getTime()) / 1000)) : null;
+  const historyIsStale = historyAgeSeconds !== null && historyAgeSeconds > (historyRefreshSeconds || 300) * 2;
   const contractsAgeSeconds = contractsUpdatedAt ? Math.max(0, Math.floor((contractsFreshnessNow - contractsUpdatedAt.getTime()) / 1000)) : null;
   const contractsIsStale = contractsAgeSeconds !== null && contractsAgeSeconds >= (contractsRefreshSeconds > 0 ? contractsRefreshSeconds * 2 : 86400);
 
@@ -1314,7 +1368,7 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
     if (tab === 'scanner') loadSavedScans();
     if (tab === 'risk') { loadRiskPolicy(); loadRiskPresets(); loadStrategyRiskBudgets(); loadStrategyPresets(); }
     if (tab === 'margin' && provider === 'upstox') loadContracts();
-    if (tab === 'history') loadHistory();
+    if (tab === 'history' && provider === 'upstox') refreshHistory();
     if (tab === 'strategy') loadStrategyPresets();
     if (tab === 'journal') { loadOptionJournal(); loadStrategyPresets(); loadPaperSignals(); }
     if (tab === 'paper') loadPaperSignals();
@@ -1323,7 +1377,25 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
 
   useEffect(() => {
     setContractsRefreshSeconds(current => normalizeContractMasterRefreshInterval(current));
+    setHistoryRefreshSeconds(current => normalizeMarketWidgetRefreshInterval(current, provider));
   }, [provider]);
+
+  useEffect(() => {
+    try { localStorage.setItem('tradex_options_history_refresh_seconds', String(historyRefreshSeconds)); }
+    catch { /* Browser storage may be disabled. */ }
+  }, [historyRefreshSeconds]);
+
+  useEffect(() => {
+    if (tab !== 'history' || provider !== 'upstox' || historyRefreshSeconds === 0) return undefined;
+    const timer = window.setInterval(() => refreshHistory({ silent: true }), historyRefreshSeconds * 1000);
+    return () => window.clearInterval(timer);
+  }, [tab, provider, historyRefreshSeconds, refreshHistory]);
+
+  useEffect(() => {
+    if (!historyCheckedAt) return undefined;
+    const timer = window.setInterval(() => setHistoryFreshnessNow(Date.now()), 10000);
+    return () => window.clearInterval(timer);
+  }, [historyCheckedAt]);
 
   useEffect(() => {
     try { localStorage.setItem('tradex_options_contracts_refresh_seconds', String(contractsRefreshSeconds)); }
@@ -1393,6 +1465,7 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
     {tab === 'expiry' && expiryRefreshError && expiryData && <div className="options-refresh-warning">Refresh failed; showing the last successful expiry analytics. {expiryRefreshError}</div>}
     {tab === 'scanner' && scannerRefreshError && scannerData && <div className="options-refresh-warning">Refresh failed; showing the last successful scanner results. {scannerRefreshError}</div>}
     {tab === 'contracts' && contractsRefreshError && contracts && <div className="options-refresh-warning">Contract master refresh failed; showing the last validated Upstox snapshot. {contractsRefreshError}</div>}
+    {tab === 'history' && historyRefreshError && historyData && <div className="options-refresh-warning">History refresh failed; showing the last successful archive view. {historyRefreshError}</div>}
     {loading && <div className="options-empty">Loading data from {provider === 'upstox' ? 'Upstox' : 'Yahoo Finance'}…</div>}
 
     {tab === 'scanner' && <>
@@ -1498,9 +1571,13 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
       <div className="options-toolbar strategy-inputs">
         <label>Expiry <input value={expiry} onChange={e => setExpiry(e.target.value)} placeholder="YYYY-MM-DD (optional)"/></label>
         <label>Contract strike <input type="number" value={historyFilter.strike} onChange={e => setHistoryFilter({...historyFilter,strike:e.target.value})} placeholder="Blank = all snapshots"/></label>
-        <label>Option <select value={historyFilter.option_type} onChange={e => setHistoryFilter({...historyFilter,option_type:e.target.value})}><option>CE</option><option>PE</option></select></label>
-        <button onClick={loadHistory}>Load archived history</button>
+        <label>Option <select value={historyFilter.option_type} onChange={e => setHistoryFilter({...historyFilter,strike:historyFilter.strike,option_type:e.target.value})}><option>CE</option><option>PE</option></select></label>
+        <label>Auto refresh <select value={historyRefreshSeconds} onChange={e => setHistoryRefreshSeconds(normalizeMarketWidgetRefreshInterval(e.target.value, provider))}>{MARKET_WIDGET_REFRESH_OPTIONS.map(value => <option key={value} value={value} disabled={provider === 'yahoo' && value > 0 && value < 300}>{value === 0 ? 'Off' : value / 60 + ' min'}</option>)}</select></label>
+        <button onClick={() => refreshHistory()} disabled={historyLoading || historyRefreshing || provider !== 'upstox'}>{historyLoading || historyRefreshing ? 'Refreshing…' : 'Capture & refresh archive'}</button>
+        {historyCheckedAt && <small className={'options-chain-freshness ' + (historyIsStale ? 'stale' : '')}>{historyIsStale ? 'STALE' : 'CHECKED'} · {historyAgeSeconds >= 60 ? Math.floor(historyAgeSeconds / 60) + 'm' : historyAgeSeconds + 's'}</small>}
       </div>
+      {provider !== 'upstox' && <div className="options-empty">Yahoo Finance does not provide this archived Upstox option-chain history. Switch to Upstox; no substitute or synthetic history is shown.</div>}
+      {historyLoading && !historyData && <div className="options-empty">Loading archived Upstox snapshots…</div>}
       <div className="options-empty">Snapshots are retained only from the moment TradeX starts receiving real Upstox option-chain responses. This is not a complete exchange backfill. Yahoo option history is not substituted.</div>
       {historyData?.kind === 'CONTRACT_HISTORY' ? <div className="options-table-wrap"><table className="options-table"><thead><tr><th>CAPTURED AT</th><th>SPOT</th><th>STRIKE</th><th>TYPE</th><th>PREMIUM</th><th>BID</th><th>ASK</th><th>OI</th><th>IV</th><th>VOLUME</th></tr></thead><tbody>{(historyData.points || []).map((point,index)=><tr key={index}><td>{new Date(point.captured_at).toLocaleString('en-IN')}</td><td>{fmt(point.spot)}</td><td>{fmt(point.strike)}</td><td>{point.option_type}</td><td>{fmt(point.premium)}</td><td>{fmt(point.bid)}</td><td>{fmt(point.ask)}</td><td>{fmt(point.oi)}</td><td>{fmt(point.iv)}</td><td>{fmt(point.volume)}</td></tr>)}</tbody></table></div>
         : historyData ? <div className="options-table-wrap"><table className="options-table"><thead><tr><th>CAPTURED AT</th><th>EXPIRY</th><th>SPOT</th><th>ATM IV</th><th>STRIKES</th></tr></thead><tbody>{(historyData.snapshots || []).map(item=><tr key={item.id}><td>{new Date(item.captured_at).toLocaleString('en-IN')}</td><td>{item.expiry}</td><td>{fmt(item.spot)}</td><td>{item.atm_iv == null ? '—' : (item.atm_iv*100).toFixed(2)+'%'}</td><td>{item.strike_count}</td></tr>)}</tbody></table></div> : <div className="options-empty">No archived snapshots are available yet.</div>}
