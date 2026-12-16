@@ -1239,7 +1239,7 @@ class CandlePaginationAPITests(SimpleTestCase):
         provider = YahooFinanceProvider()
         provider._yf = Mock()
         provider._yf.return_value.Ticker.return_value.history.return_value = pd.DataFrame()
-        candles = provider.candles('SBIN', '15min', 10, before='2026-12-14T10:00:00+05:30')
+        candles = provider.candles('INFY', '15min', 10, before='2026-12-14T10:00:00+05:30')
         self.assertEqual(candles, [])
         self.assertEqual(provider._failure_count, 0)
         provider._yf.return_value.Ticker.return_value.history.assert_called_once()
