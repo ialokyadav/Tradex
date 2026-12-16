@@ -169,6 +169,13 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
   const [premiumForecastLoading, setPremiumForecastLoading] = useState(false);
   const [payoff, setPayoff] = useState(null);
   const [payoffRisk, setPayoffRisk] = useState(null);
+  const [calendarSpreadForm, setCalendarSpreadForm] = useState({
+    target_date: '', spot: '', risk_free_rate_percent: '7', charges: '0',
+    near_expiry: '', near_option_type: 'CE', near_side: 'SELL', near_strike: '', near_entry_premium: '', near_quantity: '1', near_iv_percent: '',
+    far_expiry: '', far_option_type: 'CE', far_side: 'BUY', far_strike: '', far_entry_premium: '', far_quantity: '1', far_iv_percent: '',
+  });
+  const [calendarSpreadResult, setCalendarSpreadResult] = useState(null);
+  const [calendarSpreadLoading, setCalendarSpreadLoading] = useState(false);
   const [expiryData, setExpiryData] = useState(null);
   const [expiryRefreshSeconds, setExpiryRefreshSeconds] = useState(() => {
     try { return normalizeMarketWidgetRefreshInterval(localStorage.getItem('tradex_options_expiry_refresh_seconds'), provider); }
@@ -1776,6 +1783,52 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
     } catch (err) { setError(err.message); }
   }
 
+  async function calculateCalendarDiagonal() {
+    setCalendarSpreadLoading(true);
+    setCalendarSpreadResult(null);
+    setError('');
+    try {
+      const center = Number(calendarSpreadForm.spot || chain?.spot || 0);
+      if (!Number.isFinite(center) || center <= 0) throw new Error('Enter a valid underlying spot or load a live option chain.');
+      const legs = [
+        {
+          expiry: calendarSpreadForm.near_expiry,
+          option_type: calendarSpreadForm.near_option_type,
+          side: calendarSpreadForm.near_side,
+          strike: Number(calendarSpreadForm.near_strike),
+          entry_premium: Number(calendarSpreadForm.near_entry_premium),
+          quantity: Number(calendarSpreadForm.near_quantity),
+          implied_volatility_percent: Number(calendarSpreadForm.near_iv_percent),
+        },
+        {
+          expiry: calendarSpreadForm.far_expiry,
+          option_type: calendarSpreadForm.far_option_type,
+          side: calendarSpreadForm.far_side,
+          strike: Number(calendarSpreadForm.far_strike),
+          entry_premium: Number(calendarSpreadForm.far_entry_premium),
+          quantity: Number(calendarSpreadForm.far_quantity),
+          implied_volatility_percent: Number(calendarSpreadForm.far_iv_percent),
+        },
+      ];
+      const spotScenarios = Array.from({ length: 41 }, (_, index) => Number((center * (0.8 + index * 0.01)).toFixed(4)));
+      const response = await fetch(`${API}/api/options/strategy/calendar-diagonal/`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          target_date: calendarSpreadForm.target_date,
+          risk_free_rate_percent: Number(calendarSpreadForm.risk_free_rate_percent),
+          charges: Number(calendarSpreadForm.charges),
+          spot_scenarios: spotScenarios,
+          legs,
+        }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Calendar/diagonal strategy analysis failed.');
+      setCalendarSpreadResult(data);
+    } catch (err) { setError(err.message); }
+    finally { setCalendarSpreadLoading(false); }
+  }
+
   async function calculatePayoff() {
     setPayoff(null); setPayoffRisk(null); setError('');
     try {
@@ -2066,6 +2119,49 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
         <div className="options-table-wrap"><table className="options-table"><thead><tr><th>EXPIRY SPOT</th>{strategyComparison.strategies.map(item=><th key={item.name}>{item.name.toUpperCase()} P&amp;L</th>)}</tr></thead><tbody>{strategyComparison.expiry_spots.map((spot,index)=><tr key={spot}><td>{fmt(spot)}</td>{strategyComparison.strategies.map(item=><td key={item.name} className={item.gross_scenarios[index].pnl>=0?'positive':'negative'}>{money(item.gross_scenarios[index].pnl)}</td>)}</tr>)}</tbody></table></div>
         <p className="options-footnote">{strategyComparison.limitations}</p>
       </section>}
+      <section className="options-risk-policy">
+        <div className="options-panel-heading"><div><h3>Calendar &amp; diagonal spread analysis</h3><p>Choose a target date around the near expiry. Expired legs use intrinsic value; unexpired legs are repriced with Black-Scholes-Merton using each leg's supplied IV.</p></div></div>
+        <div className="options-toolbar strategy-inputs">
+          <label>Target valuation date <input type="date" required value={calendarSpreadForm.target_date} onChange={e=>setCalendarSpreadForm({...calendarSpreadForm,target_date:e.target.value})}/></label>
+          <label>Underlying spot <input type="number" min="0.01" step="any" value={calendarSpreadForm.spot} onChange={e=>setCalendarSpreadForm({...calendarSpreadForm,spot:e.target.value})} placeholder={chain?.spot ? String(chain.spot) : 'Live spot'}/></label>
+          <label>Risk-free rate % <input type="number" step="any" value={calendarSpreadForm.risk_free_rate_percent} onChange={e=>setCalendarSpreadForm({...calendarSpreadForm,risk_free_rate_percent:e.target.value})}/></label>
+          <label>Total charges <input type="number" min="0" step="any" value={calendarSpreadForm.charges} onChange={e=>setCalendarSpreadForm({...calendarSpreadForm,charges:e.target.value})}/></label>
+        </div>
+        <h4>Near-expiry leg</h4>
+        <div className="options-toolbar strategy-inputs">
+          <label>Expiry <input type="date" required value={calendarSpreadForm.near_expiry} onChange={e=>setCalendarSpreadForm({...calendarSpreadForm,near_expiry:e.target.value})}/></label>
+          <label>Type <select value={calendarSpreadForm.near_option_type} onChange={e=>setCalendarSpreadForm({...calendarSpreadForm,near_option_type:e.target.value})}><option value="CE">CE</option><option value="PE">PE</option></select></label>
+          <label>Side <select value={calendarSpreadForm.near_side} onChange={e=>setCalendarSpreadForm({...calendarSpreadForm,near_side:e.target.value})}><option value="BUY">BUY</option><option value="SELL">SELL</option></select></label>
+          <label>Strike <input type="number" min="0.01" step="any" required value={calendarSpreadForm.near_strike} onChange={e=>setCalendarSpreadForm({...calendarSpreadForm,near_strike:e.target.value})}/></label>
+          <label>Entry premium <input type="number" min="0" step="any" required value={calendarSpreadForm.near_entry_premium} onChange={e=>setCalendarSpreadForm({...calendarSpreadForm,near_entry_premium:e.target.value})}/></label>
+          <label>Quantity (units) <input type="number" min="1" step="1" required value={calendarSpreadForm.near_quantity} onChange={e=>setCalendarSpreadForm({...calendarSpreadForm,near_quantity:e.target.value})}/></label>
+          <label>IV % <input type="number" min="0.01" max="500" step="any" required value={calendarSpreadForm.near_iv_percent} onChange={e=>setCalendarSpreadForm({...calendarSpreadForm,near_iv_percent:e.target.value})} placeholder="e.g. 18"/></label>
+        </div>
+        <h4>Far-expiry leg</h4>
+        <div className="options-toolbar strategy-inputs">
+          <label>Expiry <input type="date" required value={calendarSpreadForm.far_expiry} onChange={e=>setCalendarSpreadForm({...calendarSpreadForm,far_expiry:e.target.value})}/></label>
+          <label>Type <select value={calendarSpreadForm.far_option_type} onChange={e=>setCalendarSpreadForm({...calendarSpreadForm,far_option_type:e.target.value})}><option value="CE">CE</option><option value="PE">PE</option></select></label>
+          <label>Side <select value={calendarSpreadForm.far_side} onChange={e=>setCalendarSpreadForm({...calendarSpreadForm,far_side:e.target.value})}><option value="BUY">BUY</option><option value="SELL">SELL</option></select></label>
+          <label>Strike <input type="number" min="0.01" step="any" required value={calendarSpreadForm.far_strike} onChange={e=>setCalendarSpreadForm({...calendarSpreadForm,far_strike:e.target.value})}/></label>
+          <label>Entry premium <input type="number" min="0" step="any" required value={calendarSpreadForm.far_entry_premium} onChange={e=>setCalendarSpreadForm({...calendarSpreadForm,far_entry_premium:e.target.value})}/></label>
+          <label>Quantity (units) <input type="number" min="1" step="1" required value={calendarSpreadForm.far_quantity} onChange={e=>setCalendarSpreadForm({...calendarSpreadForm,far_quantity:e.target.value})}/></label>
+          <label>IV % <input type="number" min="0.01" max="500" step="any" required value={calendarSpreadForm.far_iv_percent} onChange={e=>setCalendarSpreadForm({...calendarSpreadForm,far_iv_percent:e.target.value})} placeholder="e.g. 20"/></label>
+        </div>
+        <div className="options-toolbar"><button type="button" disabled={calendarSpreadLoading} onClick={calculateCalendarDiagonal}>{calendarSpreadLoading ? 'Repricing multi-expiry legs…' : 'Calculate calendar / diagonal scenarios'}</button></div>
+        <p className="options-footnote">Use actual broker premiums and IVs from the relevant expiries. The model holds each leg's IV constant to the target date and does not assume a future quote feed or guaranteed exit price.</p>
+        {calendarSpreadResult && <>
+          <div className="options-kpis">
+            <div><small>BEST TESTED SPOT</small><b>{fmt(calendarSpreadResult.summary.best_tested_scenario.spot)}</b><b className="positive">{money(calendarSpreadResult.summary.maximum_gross_pnl_in_tested_range)}</b></div>
+            <div><small>WORST TESTED SPOT</small><b>{fmt(calendarSpreadResult.summary.worst_tested_scenario.spot)}</b><b className="negative">{money(calendarSpreadResult.summary.maximum_gross_loss_in_tested_range)}</b></div>
+            <div><small>SPOT SCENARIOS</small><b>{calendarSpreadResult.scenario_count}</b></div>
+            <div><small>SUPPLIED CHARGES</small><b>{money(calendarSpreadResult.summary.charges_supplied)}</b></div>
+          </div>
+          <Chart content={{chartType:"line",xKey:"spot",series:[{dataKey:"gross_pnl",label:"Gross P&L"},{dataKey:"net_pnl_after_supplied_charges",label:"Net after supplied charges"}],data:calendarSpreadResult.scenarios}}/>
+          <h4>Leg marks at target date · middle spot scenario</h4>
+          <div className="options-table-wrap"><table className="options-table"><thead><tr><th>LEG</th><th>EXPIRY</th><th>TYPE / SIDE</th><th>STRIKE</th><th>REMAINING DAYS</th><th>VALUATION</th><th>TARGET VALUE</th><th>GROSS P&amp;L</th></tr></thead><tbody>{calendarSpreadResult.scenarios[Math.floor(calendarSpreadResult.scenarios.length/2)].legs.map(item=><tr key={item.leg}><td>{item.leg}</td><td>{item.expiry}</td><td>{item.option_type} · {item.side}</td><td>{fmt(item.strike)}</td><td>{item.remaining_days}</td><td>{item.valuation_method.replaceAll('_',' ')}</td><td>{money(item.target_value)}</td><td className={item.gross_pnl>=0?'positive':'negative'}>{money(item.gross_pnl)}</td></tr>)}</tbody></table></div>
+          <p className="options-footnote">{calendarSpreadResult.limitations.join(' ')}</p>
+        </>}
+      </section>
     </>}
 
     {tab === 'charges' && <>

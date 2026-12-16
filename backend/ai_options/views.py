@@ -23,6 +23,7 @@ from market.services import MarketDataError, get_provider
 from .analytics import (
     STRATEGY_PRESETS,
     calculate_option_charges,
+    calendar_diagonal_strategy_payoff,
     option_analytics,
     strategy_payoff,
     strategy_risk_profile,
@@ -234,6 +235,25 @@ class StrategyPayoffView(APIView):
                 'risk_profile': strategy_risk_profile(legs),
             })
         except (KeyError, TypeError, ValueError) as exc:
+            return Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
+
+class CalendarDiagonalPayoffView(APIView):
+    """Scenario analysis for calendar/diagonal spreads across multiple expiries."""
+    permission_classes = [AllowAny]
+    authentication_classes = []
+
+    def post(self, request):
+        try:
+            result = calendar_diagonal_strategy_payoff(
+                legs=request.data.get('legs'),
+                spot_scenarios=request.data.get('spot_scenarios'),
+                target_date=request.data.get('target_date'),
+                risk_free_rate_percent=request.data.get('risk_free_rate_percent', 7),
+                charges=request.data.get('charges', 0),
+            )
+            return Response(result)
+        except (KeyError, TypeError, ValueError, InvalidOperation) as exc:
             return Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
 
 

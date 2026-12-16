@@ -1,4 +1,5 @@
 import math
+from datetime import date
 
 
 def _finite_number(value, field):
@@ -59,6 +60,138 @@ def strategy_payoff(legs, expiry_spot):
         leg_pnl = (intrinsic - premium) * quantity
         pnl += leg_pnl if side == 'BUY' else -leg_pnl
     return round(pnl, 2)
+
+
+def calendar_diagonal_strategy_payoff(legs, spot_scenarios, target_date, risk_free_rate_percent=7, charges=0, valuation_date=None):
+    """Mark multi-expiry option legs at a target date using intrinsic or BSM value."""
+    from .greeks import black_scholes_greeks
+
+    if not isinstance(legs, list) or not 2 <= len(legs) <= 4:
+        raise ValueError('Provide between two and four option legs.')
+    if not isinstance(spot_scenarios, list) or not 3 <= len(spot_scenarios) <= 101:
+        raise ValueError('Provide between three and 101 spot scenarios.')
+    valuation = date.fromisoformat(str(valuation_date)) if valuation_date else date.today()
+    target = date.fromisoformat(str(target_date))
+    if target <= valuation:
+        raise ValueError('Target date must be after the valuation date.')
+    rate_percent = _finite_number(risk_free_rate_percent, 'risk_free_rate_percent')
+    if not -100 <= rate_percent <= 100:
+        raise ValueError('risk_free_rate_percent must be between -100 and 100.')
+    rate = rate_percent / 100
+    total_charges = _finite_number(charges, 'charges')
+    if total_charges < 0:
+        raise ValueError('charges cannot be negative.')
+
+    normalized_legs = []
+    expiries = []
+    for index, leg in enumerate(legs):
+        if not isinstance(leg, dict):
+            raise ValueError('Each leg must be an object.')
+        try:
+            expiry = date.fromisoformat(str(leg.get('expiry') or ''))
+        except ValueError as exc:
+            raise ValueError(f'Leg {index + 1} requires expiry in YYYY-MM-DD format.') from exc
+        if expiry < valuation:
+            raise ValueError(f'Leg {index + 1} expiry cannot be in the past.')
+        kind = str(leg.get('option_type') or '').upper()
+        side = str(leg.get('side') or '').upper()
+        strike = _finite_number(leg.get('strike'), f'legs[{index}].strike')
+        premium = _finite_number(leg.get('entry_premium'), f'legs[{index}].entry_premium')
+        quantity_number = _finite_number(leg.get('quantity'), f'legs[{index}].quantity')
+        iv_percent = _finite_number(leg.get('implied_volatility_percent'), f'legs[{index}].implied_volatility_percent')
+        if kind not in ('CE', 'PE') or side not in ('BUY', 'SELL'):
+            raise ValueError(f'Leg {index + 1} requires CE/PE and BUY/SELL.')
+        if strike <= 0 or premium < 0 or quantity_number <= 0 or not quantity_number.is_integer():
+            raise ValueError(f'Leg {index + 1} requires positive strike/quantity and non-negative entry premium; quantity must be an integer.')
+        if iv_percent <= 0 or iv_percent > 500:
+            raise ValueError(f'Leg {index + 1} implied volatility must be greater than 0 and at most 500 percent.')
+        normalized_legs.append({
+            'expiry': expiry,
+            'option_type': kind,
+            'side': side,
+            'strike': strike,
+            'entry_premium': premium,
+            'quantity': int(quantity_number),
+            'iv_percent': iv_percent,
+            'volatility': iv_percent / 100,
+        })
+        expiries.append(expiry)
+    if target > max(expiries):
+        raise ValueError('Target date cannot be later than every option expiry.')
+
+    spots = sorted(set(_finite_number(value, 'spot_scenario') for value in spot_scenarios))
+    if len(spots) < 3 or any(value <= 0 for value in spots):
+        raise ValueError('Spot scenarios must contain at least three distinct positive values.')
+
+    scenarios = []
+    for spot in spots:
+        total_gross_pnl = 0.0
+        leg_marks = []
+        for index, leg in enumerate(normalized_legs):
+            sign = 1 if leg['side'] == 'BUY' else -1
+            if leg['expiry'] <= target:
+                model_value = max(0.0, spot - leg['strike']) if leg['option_type'] == 'CE' else max(0.0, leg['strike'] - spot)
+                method = 'INTRINSIC_AT_EXPIRY'
+                remaining_days = 0
+            else:
+                remaining_days = (leg['expiry'] - target).days
+                model = black_scholes_greeks(
+                    spot=spot,
+                    strike=leg['strike'],
+                    days=remaining_days,
+                    rate=rate,
+                    volatility=leg['volatility'],
+                    option_type=leg['option_type'],
+                )
+                model_value = model['theoretical_price']
+                method = 'BLACK_SCHOLES_MARK_TO_MODEL'
+            leg_pnl = sign * (model_value - leg['entry_premium']) * leg['quantity']
+            total_gross_pnl += leg_pnl
+            leg_marks.append({
+                'leg': index + 1,
+                'expiry': leg['expiry'].isoformat(),
+                'option_type': leg['option_type'],
+                'side': leg['side'],
+                'strike': leg['strike'],
+                'quantity': leg['quantity'],
+                'entry_premium': round(leg['entry_premium'], 4),
+                'implied_volatility_percent': leg['iv_percent'],
+                'remaining_days': remaining_days,
+                'valuation_method': method,
+                'target_value': round(model_value, 4),
+                'gross_pnl': round(leg_pnl, 2),
+            })
+        scenarios.append({
+            'spot': round(spot, 4),
+            'gross_pnl': round(total_gross_pnl, 2),
+            'charges': round(total_charges, 2),
+            'net_pnl_after_supplied_charges': round(total_gross_pnl - total_charges, 2),
+            'legs': leg_marks,
+        })
+
+    best = max(scenarios, key=lambda item: item['gross_pnl'])
+    worst = min(scenarios, key=lambda item: item['gross_pnl'])
+    return {
+        'status': 'AVAILABLE',
+        'valuation_date': valuation.isoformat(),
+        'target_date': target.isoformat(),
+        'risk_free_rate_percent': rate_percent,
+        'scenario_count': len(scenarios),
+        'summary': {
+            'best_tested_scenario': best,
+            'worst_tested_scenario': worst,
+            'maximum_gross_pnl_in_tested_range': best['gross_pnl'],
+            'maximum_gross_loss_in_tested_range': worst['gross_pnl'],
+            'charges_supplied': round(total_charges, 2),
+        },
+        'scenarios': scenarios,
+        'limitations': [
+            'Expired legs are valued at intrinsic value on the target date; unexpired legs are valued with Black-Scholes-Merton using each leg’s supplied IV held constant.',
+            'This is a scenario mark-to-model, not a forecast, guaranteed exit price or broker margin calculation.',
+            'Volatility skew/term-structure changes, dividends, early exercise, liquidity, bid/ask spread, market impact and unprovided transaction charges are not modeled.',
+            'Results depend on user-supplied entry premiums, implied volatilities, target date and spot scenarios; no demo or synthetic market quotes are inserted.',
+        ],
+    }
 
 
 STRATEGY_PRESETS = [

@@ -49,6 +49,7 @@ from .views import (
     SmartAlertListCreateView,
     StrategyChargesView,
     StrategyCompareView,
+    CalendarDiagonalPayoffView,
     StrategyPayoffView,
     StrategyPresetView,
 )
@@ -66,6 +67,7 @@ urlpatterns = [
     path('strategy/presets/', StrategyPresetView.as_view(), name='options-strategy-presets'),
     path('strategy/charges/', StrategyChargesView.as_view(), name='options-strategy-charges'),
     path('strategy/compare/', StrategyCompareView.as_view(), name='options-strategy-compare'),
+    path('strategy/calendar-diagonal/', CalendarDiagonalPayoffView.as_view(), name='options-calendar-diagonal-payoff'),
     path('ai/recommendation/', AIRecommendationView.as_view(), name='options-ai-recommendation'),
     path('ai/train/', ModelTrainView.as_view(), name='options-ai-train'),
     path('ai/premium/train/', PremiumModelTrainView.as_view(), name='options-ai-premium-train'),
