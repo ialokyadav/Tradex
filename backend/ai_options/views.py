@@ -37,7 +37,7 @@ from .premium_ml import forecast_chain_premiums, train_premium_forecaster
 from .risk import calculate_position_risk
 from .signals import build_recommendation
 from .paper import evaluate_paper_signal
-from .portfolio import build_broker_derivatives_exposure, build_broker_equity_exposure, build_cross_asset_exposure, build_correlation_matrix, daily_returns, weighted_portfolio_metrics
+from .portfolio import build_broker_derivatives_exposure, build_broker_equity_exposure, build_cross_asset_exposure, build_cross_asset_stress_scenarios, build_correlation_matrix, daily_returns, weighted_portfolio_metrics
 
 
 class OptionsChainView(APIView):
@@ -1519,6 +1519,7 @@ class BrokerPortfolioAggregateRiskView(APIView):
                 max_quote_age_seconds=os.getenv('TRADEX_OPTIONS_MAX_QUOTE_AGE_SECONDS', '60'),
             )
             combined = build_cross_asset_exposure(equity, derivatives)
+            stress_scenarios = build_cross_asset_stress_scenarios(equity, derivatives)
             return Response({
                 'status': 'AVAILABLE' if combined['status'] == 'AVAILABLE' else 'PARTIAL',
                 'source': 'upstox',
@@ -1526,6 +1527,7 @@ class BrokerPortfolioAggregateRiskView(APIView):
                 'equity': equity,
                 'derivatives': derivatives,
                 'combined': combined,
+                'stress_scenarios': stress_scenarios,
                 'disclaimer': 'Read-only analysis of the current Upstox broker snapshot. No orders are placed, modified or cancelled.',
             })
         except MarketDataError as exc:
