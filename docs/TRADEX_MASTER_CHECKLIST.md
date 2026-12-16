@@ -88,7 +88,7 @@ Legend:
 - [x] ATM IV, expected move, historical volatility and observed archived IV Rank/Percentile when the minimum history threshold is met.
 - [x] Strike-window selection and CSV export for displayed chain rows.
 - [x] Side-by-side expiry payoff/risk comparison API and UI for current strategy versus a selected preset, including unlimited-risk and breakeven reporting.
-- [~] Complete strategy catalogue still needs covered calls/protective puts (equity legs) and calendar/diagonal spreads (multi-expiry time-value repricing); those are intentionally excluded from the single-expiry option-only calculator.
+- [~] Calendar/diagonal spreads now have a separate multi-expiry time-value model: expired legs use intrinsic value and unexpired legs use BSM mark-to-model with user-supplied per-leg IV. Covered calls/protective puts with equity legs remain pending.
 - [~] Official broker margin estimate is available through Upstox; liquidation estimates and auto-updated statutory/broker charge schedules remain unavailable.
 - [~] Live chain timestamp and actual Upstox entitlement behavior must be checked with the user's connected account.
 
@@ -222,3 +222,5 @@ This branch is a substantial enterprise-grade private trading workstation founda
 - [x] Add read-only Upstox official trade-charge breakdown by segment and one Indian financial-year date range; show brokerage, GST, STT, stamp duty and other aggregate charges in Broker Fills without falsely allocating account-level totals to individual journal trades.
 
 - [x] Generalize the private options journal and broker-fill reconciliation to validated equity/index underlying symbols beyond NIFTY; paper-signal links must match the journal underlying.
+
+- [x] Add a separate calendar/diagonal spread scenario engine with per-leg expiry, IV and entry premium; expired legs use intrinsic value, unexpired legs use Black-Scholes-Merton repricing at a selected target date, and gross/net-after-supplied-charges scenarios are shown with explicit model limitations.
