@@ -771,7 +771,10 @@ def build_cross_asset_stress_scenarios(equity_result, derivatives_result):
             },
         })
 
-    available = bool(equity_positions or derivative_positions)
+    available = bool(results and (
+        results[0]['coverage']['cash_equity_positions']
+        or results[0]['coverage']['derivative_positions']
+    ))
     return {
         'status': 'AVAILABLE' if available else 'NO_ELIGIBLE_EXPOSURES',
         'method': 'Cash-equity P&L = signed broker market value × sector shock. Derivative P&L = current signed delta-notional × underlying price shock. Derivatives are first-order delta-only; option gamma, vega, theta, basis, correlation changes and nonlinear repricing are excluded.',
@@ -782,8 +785,8 @@ def build_cross_asset_stress_scenarios(equity_result, derivatives_result):
             'Only positions with valid marks and fresh eligible derivative quotes returned by the broker exposure builders are included.',
         ],
         'scenarios': results,
-        'worst_scenario': min(results, key=lambda item: item['estimated_pnl']) if results else None,
-        'best_scenario': max(results, key=lambda item: item['estimated_pnl']) if results else None,
+        'worst_scenario': min(results, key=lambda item: item['estimated_pnl']) if available else None,
+        'best_scenario': max(results, key=lambda item: item['estimated_pnl']) if available else None,
     }
 
 
