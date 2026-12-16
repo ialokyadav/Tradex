@@ -686,8 +686,6 @@ def build_broker_derivatives_exposure(snapshot, provider, max_quote_age_seconds=
             'segment': contract.get('segment'),
             'price_quote_unit': contract.get('price_quote_unit'),
             'quantity_multiplier': position.get('broker_multiplier') if contract.get('underlying_type') in ('COM', 'CUR') else 1,
-            'price_quote_unit': contract.get('price_quote_unit'),
-            'quantity_multiplier': position.get('broker_multiplier') if contract.get('underlying_type') in ('COM', 'CUR') else 1,
             'instrument_type': kind,
             'expiry': contract.get('expiry'),
             'strike_price': contract.get('strike_price'),
