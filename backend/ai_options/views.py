@@ -1289,6 +1289,123 @@ class OptionTradeCloseView(APIView):
         return Response(_serialize_option_trade(trade))
 
 
+class BrokerMarginInstrumentSearchView(APIView):
+    """Search real Upstox instruments supported by its official margin calculator."""
+    permission_classes = [IsAuthenticated, IsBrokerAccountUser]
+
+    def get(self, request):
+        query = str(request.query_params.get('q') or '').strip()
+        if len(query) < 2:
+            return Response({'detail': 'Enter at least two characters to search the Upstox instrument master.'}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            limit = int(request.query_params.get('limit', '30'))
+        except (TypeError, ValueError):
+            return Response({'detail': 'limit must be an integer.'}, status=status.HTTP_400_BAD_REQUEST)
+        limit = min(max(limit, 1), 50)
+        try:
+            results = get_provider('upstox').margin_instrument_search(query, limit=limit)
+            return Response({
+                'status': 'AVAILABLE',
+                'source': 'upstox',
+                'query': query,
+                'count': len(results),
+                'results': results,
+            })
+        except MarketDataError as exc:
+            return Response({'status': 'UNAVAILABLE', 'source': 'upstox', 'detail': str(exc)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+
+
+class BrokerMultiAssetMarginEstimateView(APIView):
+    """Read-only Upstox margin estimate for a hypothetical multi-asset basket."""
+    permission_classes = [IsAuthenticated, IsBrokerAccountUser]
+
+    def post(self, request):
+        product = str(request.data.get('product', 'D')).upper()
+        if product not in ('I', 'D', 'CO', 'MTF'):
+            return Response({'detail': 'Product must be I, D, CO or MTF.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        raw_instruments = request.data.get('instruments')
+        if not isinstance(raw_instruments, list) or not 1 <= len(raw_instruments) <= 20:
+            return Response({'detail': 'Provide between 1 and 20 instruments.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        keys = []
+        for index, item in enumerate(raw_instruments):
+            if not isinstance(item, dict):
+                return Response({'detail': f'Instrument at index {index} must be an object.'}, status=status.HTTP_400_BAD_REQUEST)
+            key = str(item.get('instrument_key') or '').strip()
+            if not key or key in keys:
+                return Response({'detail': 'Each instrument_key must be present and unique.'}, status=status.HTTP_400_BAD_REQUEST)
+            keys.append(key)
+
+        try:
+            provider = get_provider('upstox')
+            contract_map = provider.margin_instruments_for_keys(keys)
+        except MarketDataError as exc:
+            return Response({'status': 'UNAVAILABLE', 'source': 'upstox', 'detail': str(exc)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+
+        normalized = []
+        for index, item in enumerate(raw_instruments):
+            key = keys[index]
+            contract = contract_map.get(key)
+            if contract is None:
+                return Response({'detail': f'Instrument {key} is not in the current supported Upstox margin instrument master.'}, status=status.HTTP_400_BAD_REQUEST)
+            transaction_type = str(item.get('transaction_type') or '').upper()
+            if transaction_type not in ('BUY', 'SELL'):
+                return Response({'detail': f'Instrument {key}: transaction_type must be BUY or SELL.'}, status=status.HTTP_400_BAD_REQUEST)
+            try:
+                raw_quantity = Decimal(str(item.get('quantity')))
+                if not raw_quantity.is_finite() or raw_quantity != raw_quantity.to_integral_value():
+                    raise InvalidOperation
+                quantity = int(raw_quantity)
+            except (TypeError, ValueError, InvalidOperation, OverflowError):
+                return Response({'detail': f'Instrument {key}: quantity must be a positive whole-number lot multiple.'}, status=status.HTTP_400_BAD_REQUEST)
+            lot_size = int(contract.get('lot_size') or 1)
+            if quantity <= 0 or quantity > 2_147_483_647 or quantity % lot_size != 0:
+                return Response({'detail': f'Instrument {key}: quantity must be a positive multiple of lot size {lot_size}.'}, status=status.HTTP_400_BAD_REQUEST)
+            freeze_quantity = contract.get('freeze_quantity')
+            if freeze_quantity and quantity > int(freeze_quantity):
+                return Response({'detail': f'Instrument {key}: quantity exceeds freeze quantity {freeze_quantity}.'}, status=status.HTTP_400_BAD_REQUEST)
+
+            leg = {
+                'instrument_key': key,
+                'quantity': quantity,
+                'transaction_type': transaction_type,
+                'product': product,
+            }
+            if item.get('price') not in (None, ''):
+                try:
+                    price = Decimal(str(item['price']))
+                    if not price.is_finite() or price <= 0:
+                        raise InvalidOperation
+                except (InvalidOperation, TypeError, ValueError, OverflowError):
+                    return Response({'detail': f'Instrument {key}: price must be a positive finite number.'}, status=status.HTTP_400_BAD_REQUEST)
+                leg['price'] = float(price)
+            normalized.append(leg)
+
+        try:
+            margin = provider.margin_estimate(normalized)
+        except MarketDataError as exc:
+            return Response({'status': 'UNAVAILABLE', 'source': 'upstox', 'detail': str(exc)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+        return Response({
+            'source': 'upstox',
+            'status': 'BROKER_ESTIMATE',
+            'product': product,
+            'instrument_count': len(normalized),
+            'instruments': [
+                {**leg, 'trading_symbol': contract_map[leg['instrument_key']]['trading_symbol'],
+                 'segment': contract_map[leg['instrument_key']]['segment'],
+                 'instrument_type': contract_map[leg['instrument_key']]['instrument_type'],
+                 'lot_size': contract_map[leg['instrument_key']]['lot_size']}
+                for leg in normalized
+            ],
+            'margin': margin,
+            'disclaimer': (
+                'Read-only estimate returned by the official Upstox margin API for this hypothetical basket. '
+                'It is not a reservation, guarantee or order; margin can change with market conditions, positions and broker rules.'
+            ),
+        })
+
+
 class OptionMarginEstimateView(APIView):
     """Read-only margin estimate from Upstox; this endpoint never places orders."""
     permission_classes = [IsAuthenticated, IsBrokerAccountUser]
