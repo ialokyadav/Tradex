@@ -37,7 +37,7 @@ from .premium_ml import forecast_chain_premiums, train_premium_forecaster
 from .risk import calculate_position_risk
 from .signals import build_recommendation
 from .paper import evaluate_paper_signal
-from .portfolio import build_broker_derivatives_exposure, build_broker_equity_exposure, build_cross_asset_exposure, build_cross_asset_stress_scenarios, build_correlation_matrix, daily_returns, weighted_portfolio_metrics
+from .portfolio import build_broker_derivatives_exposure, build_broker_equity_exposure, build_cross_asset_exposure, build_cross_asset_stress_scenarios, build_historical_portfolio_risk, build_correlation_matrix, daily_returns, weighted_portfolio_metrics
 
 
 class OptionsChainView(APIView):
@@ -1496,6 +1496,127 @@ class BrokerPortfolioHoldingsRiskView(APIView):
             }, status=status.HTTP_503_SERVICE_UNAVAILABLE)
         except ValueError as exc:
             return Response({'status': 'UNAVAILABLE', 'detail': str(exc)}, status=status.HTTP_502_BAD_GATEWAY)
+
+
+class BrokerPortfolioHistoricalRiskView(APIView):
+    """Historical one-day VaR/ES for the actual Upstox account, using the selected market-data provider."""
+    permission_classes = [IsAuthenticated, IsBrokerAccountUser]
+
+    def get(self, request):
+        market_provider_name = str(
+            request.query_params.get('market_provider') or os.getenv('MARKET_DATA_PROVIDER', 'upstox')
+        ).lower()
+        if market_provider_name not in ('upstox', 'yahoo'):
+            return Response({'status': 'UNAVAILABLE', 'detail': 'Choose Upstox or Yahoo as the historical market-data provider.'}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            provider = get_provider(market_provider_name)
+            broker = get_provider('upstox')
+            snapshot = broker.portfolio_snapshot()
+            equity = build_broker_equity_exposure(snapshot)
+            derivatives = build_broker_derivatives_exposure(
+                snapshot,
+                broker,
+                max_quote_age_seconds=os.getenv('TRADEX_OPTIONS_MAX_QUOTE_AGE_SECONDS', '60'),
+            )
+
+            exposures = {}
+            for item in equity.get('positions') or []:
+                symbol = str(item.get('trading_symbol') or '').strip().upper()
+                if symbol.endswith('-EQ'):
+                    symbol = symbol[:-3]
+                try:
+                    value = float(item.get('market_value'))
+                except (TypeError, ValueError, OverflowError):
+                    continue
+                if symbol and math.isfinite(value):
+                    exposures[symbol] = exposures.get(symbol, 0.0) + value
+
+            for item in derivatives.get('positions') or []:
+                symbol = str(item.get('underlying_symbol') or '').strip().upper()
+                try:
+                    value = float((item.get('exposure') or {}).get('delta_notional'))
+                except (TypeError, ValueError, OverflowError):
+                    continue
+                if symbol and math.isfinite(value):
+                    exposures[symbol] = exposures.get(symbol, 0.0) + value
+
+            if not exposures:
+                return Response({
+                    'status': 'NO_ELIGIBLE_EXPOSURES',
+                    'source': market_provider_name,
+                    'broker_source': 'upstox',
+                    'observations': 0,
+                    'risk': {},
+                    'detail': 'No supported, valid cash-equity or fresh derivative exposures were returned by Upstox.',
+                })
+
+            if len(exposures) > 40:
+                return Response({
+                    'status': 'TOO_MANY_POSITIONS',
+                    'source': market_provider_name,
+                    'broker_source': 'upstox',
+                    'risk': {},
+                    'detail': 'Historical risk is limited to 40 distinct underlying symbols per request to protect provider rate limits. No partial VaR was calculated.',
+                    'symbol_count': len(exposures),
+                }, status=status.HTTP_400_BAD_REQUEST)
+
+            from django.core.cache import cache
+            return_series = {}
+            missing = []
+            for symbol in sorted(exposures):
+                cache_key = f'tradex_historical_var_{market_provider_name}_{symbol}_1day_v1'
+                candles = cache.get(cache_key)
+                if candles is None:
+                    try:
+                        candles = provider.candles(symbol, interval='1day', outputsize=500)
+                    except MarketDataError:
+                        missing.append(symbol)
+                        continue
+                    if candles:
+                        cache.set(cache_key, candles, timeout=60 * 60)
+                series = daily_returns(candles or [])
+                if not series:
+                    missing.append(symbol)
+                else:
+                    return_series[symbol] = series
+
+            if missing:
+                return Response({
+                    'status': 'INCOMPLETE_COVERAGE',
+                    'source': market_provider_name,
+                    'broker_source': 'upstox',
+                    'observations': 0,
+                    'missing_symbols': missing,
+                    'covered_symbols': sorted(return_series),
+                    'risk': {},
+                    'detail': 'Historical VaR was withheld because the selected provider did not return usable daily history for every exposure symbol. No Yahoo/Upstox fallback was applied.',
+                }, status=status.HTTP_200_OK)
+
+            result = build_historical_portfolio_risk(exposures, return_series, min_observations=60)
+            return Response({
+                **result,
+                'source': market_provider_name,
+                'broker_source': 'upstox',
+                'captured_at': snapshot.get('captured_at'),
+                'exposure_symbols': len(exposures),
+                'disclaimer': 'Read-only analysis of current Upstox holdings and positions. No orders are placed, modified or cancelled.',
+            })
+        except MarketDataError as exc:
+            return Response({
+                'status': 'UNAVAILABLE',
+                'source': market_provider_name,
+                'broker_source': 'upstox',
+                'detail': str(exc),
+                'risk': {},
+            }, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+        except (KeyError, TypeError, ValueError) as exc:
+            return Response({
+                'status': 'UNAVAILABLE',
+                'source': market_provider_name,
+                'broker_source': 'upstox',
+                'detail': f'Unable to validate historical portfolio risk inputs: {exc}',
+                'risk': {},
+            }, status=status.HTTP_502_BAD_GATEWAY)
 
 
 class BrokerPortfolioAggregateRiskView(APIView):
