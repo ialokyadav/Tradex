@@ -227,7 +227,7 @@ def weighted_portfolio_metrics(return_series, raw_weights, min_observations=20):
 
 
 
-def build_broker_equity_exposure(snapshot):
+def build_broker_equity_exposure(snapshot, sector_overrides=None):
     """Summarize broker-reported NSE/BSE cash-equity and ETF exposure.
 
     Uses only signed broker quantities and broker-reported last prices. It does
@@ -311,10 +311,24 @@ def build_broker_equity_exposure(snapshot):
             item['gross_exposure_weight_percent'] = round(item['absolute_market_value'] / gross_value * 100, 4)
 
     from market.data import STOCK_UNIVERSE
-    sector_by_symbol = {str(item.get('symbol') or '').upper(): item.get('sector') for item in STOCK_UNIVERSE}
+
+    def normalize_symbol(value):
+        symbol = str(value or '').strip().upper()
+        return symbol[:-3] if symbol.endswith('-EQ') else symbol
+
+    sector_by_symbol = {
+        normalize_symbol(item.get('symbol')): item.get('sector')
+        for item in STOCK_UNIVERSE
+    }
+    for symbol, sector in (sector_overrides or {}).items():
+        normalized_symbol = normalize_symbol(symbol)
+        normalized_sector = str(sector or '').strip()
+        if normalized_symbol and normalized_sector:
+            sector_by_symbol[normalized_symbol] = normalized_sector
+
     sector_totals = {}
     for item in positions:
-        symbol = str(item.get('trading_symbol') or '').upper()
+        symbol = normalize_symbol(item.get('trading_symbol'))
         sector = sector_by_symbol.get(symbol) or 'UNCLASSIFIED'
         item['sector'] = sector
         bucket = sector_totals.setdefault(sector, {'sector': sector, 'instrument_count': 0, 'gross_market_value': 0.0, 'net_market_value': 0.0})
@@ -333,7 +347,7 @@ def build_broker_equity_exposure(snapshot):
         'captured_at': snapshot.get('captured_at'),
         'positions': positions,
         'sector_breakdown': sectors,
-        'sector_classification_source': 'TradeX local static STOCK_UNIVERSE metadata; unlisted broker symbols remain UNCLASSIFIED.',
+        'sector_classification_source': 'TradeX static STOCK_UNIVERSE metadata plus user-owned symbol overrides; unclassified broker symbols remain UNCLASSIFIED.',
         'summary': {
             'instrument_count': len(positions),
             'gross_market_value': round(gross_value, 2),
@@ -734,7 +748,7 @@ def build_historical_portfolio_risk(exposure_by_symbol, return_series, min_obser
     }
 
 
-def build_cross_asset_stress_scenarios(equity_result, derivatives_result):
+def build_cross_asset_stress_scenarios(equity_result, derivatives_result, sector_overrides=None):
     """Estimate first-order cross-asset P&L under explicit sector/underlying shocks.
 
     Cash equity uses signed broker market value. Derivatives use signed delta
@@ -747,6 +761,11 @@ def build_cross_asset_stress_scenarios(equity_result, derivatives_result):
         str(item.get('symbol') or '').strip().upper(): str(item.get('sector') or 'UNCLASSIFIED')
         for item in STOCK_UNIVERSE
     }
+    sector_by_symbol.update({
+        str(symbol or '').strip().upper(): str(sector or '').strip()
+        for symbol, sector in (sector_overrides or {}).items()
+        if str(symbol or '').strip() and str(sector or '').strip()
+    })
     equity_positions = (equity_result or {}).get('positions') or []
     derivative_positions = (derivatives_result or {}).get('positions') or []
 
@@ -847,7 +866,9 @@ def build_cross_asset_stress_scenarios(equity_result, derivatives_result):
                 'BANK' in underlying or 'BANK' in sector.upper()
             ):
                 shock_pct = scenario['bank_underlying_shock_pct']
-            elif scenario['it_underlying_shock_pct'] is not None and sector.upper() == 'IT':
+            elif scenario['it_underlying_shock_pct'] is not None and (
+                sector.upper() == 'IT' or underlying in ('NIFTY IT', 'NIFTYIT', 'CNX IT')
+            ):
                 shock_pct = scenario['it_underlying_shock_pct']
             derivative_pnl += delta_notional * shock_pct / 100.0
             derivative_count += 1
