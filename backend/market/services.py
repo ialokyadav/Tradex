@@ -140,9 +140,12 @@ class UpstoxMarketDataProvider:
                 if expiry_raw not in (None, ''):
                     if isinstance(expiry_raw, (int, float)) or str(expiry_raw).isdigit():
                         stamp = float(expiry_raw)
-                        if stamp > 100_000_000_000:
-                            stamp /= 1000
-                        expiry = datetime.fromtimestamp(stamp, tz=ZoneInfo('Asia/Kolkata')).date().isoformat()
+                        if stamp <= 0:
+                            expiry = ''
+                        else:
+                            if stamp > 100_000_000_000:
+                                stamp /= 1000
+                            expiry = datetime.fromtimestamp(stamp, tz=ZoneInfo('Asia/Kolkata')).date().isoformat()
                     else:
                         expiry = datetime.fromisoformat(str(expiry_raw).replace('Z', '+00:00')).date().isoformat()
             except (TypeError, ValueError, OverflowError, OSError):
