@@ -1624,6 +1624,164 @@ class OptionTradeDeleteView(APIView):
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
+class BrokerRealizedPnLView(APIView):
+    """Read-only official Upstox trade-wise realised P&L and period-level charges."""
+    permission_classes = [IsAuthenticated, IsBrokerAccountUser]
+
+    def get(self, request):
+        provider_name = str(request.query_params.get('provider', 'upstox')).lower()
+        if provider_name != 'upstox':
+            return Response({
+                'source': provider_name,
+                'status': 'UNAVAILABLE',
+                'detail': 'Broker realised P&L is available only from Upstox. Yahoo Finance has no personal broker P&L API.',
+            }, status=status.HTTP_400_BAD_REQUEST)
+        segment = str(request.query_params.get('segment', '')).upper().strip()
+        if segment not in ('EQ', 'FO', 'COM', 'CD'):
+            return Response({'detail': 'segment must be EQ, FO, COM or CD.'}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            start_date = date.fromisoformat(str(request.query_params.get('start_date', '')))
+            end_date = date.fromisoformat(str(request.query_params.get('end_date', '')))
+            page_number = int(request.query_params.get('page_number', '1'))
+            requested_page_size = int(request.query_params.get('page_size', '100'))
+        except (TypeError, ValueError):
+            return Response({'detail': 'Provide valid YYYY-MM-DD dates and integer page_number/page_size.'}, status=status.HTTP_400_BAD_REQUEST)
+        today = date.today()
+        current_fy_start = date(today.year if today.month >= 4 else today.year - 1, 4, 1)
+        earliest_allowed = date(current_fy_start.year - 2, 4, 1)
+        if start_date > end_date or end_date > today or start_date < earliest_allowed:
+            return Response({
+                'detail': f'Date range must be ordered, not future-dated and within the last three financial years (from {earliest_allowed.isoformat()}).',
+            }, status=status.HTTP_400_BAD_REQUEST)
+        start_fy_year = start_date.year if start_date.month >= 4 else start_date.year - 1
+        end_fy_year = end_date.year if end_date.month >= 4 else end_date.year - 1
+        if start_fy_year != end_fy_year:
+            return Response({'detail': 'The Upstox P&L API requires the selected dates to be within one financial year.'}, status=status.HTTP_400_BAD_REQUEST)
+        if page_number < 1 or page_number > 10000 or requested_page_size < 1 or requested_page_size > 500:
+            return Response({'detail': 'page_number must be 1–10000 and page_size must be 1–500.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        financial_year = f'{start_fy_year % 100:02d}{(start_fy_year + 1) % 100:02d}'
+        api_from_date = start_date.strftime('%d-%m-%Y')
+        api_to_date = end_date.strftime('%d-%m-%Y')
+
+        def finite_number(value, field, allow_none=False):
+            if value is None or value == '':
+                if allow_none:
+                    return None
+                raise MarketDataError('Upstox P&L response is missing ' + field + '.')
+            try:
+                decimal_value = Decimal(str(value))
+                if not decimal_value.is_finite():
+                    raise InvalidOperation
+                result = float(decimal_value)
+                if not math.isfinite(result):
+                    raise InvalidOperation
+                return result
+            except (InvalidOperation, TypeError, ValueError, OverflowError):
+                raise MarketDataError('Upstox P&L response contains an invalid ' + field + '.')
+
+        try:
+            provider = get_provider('upstox')
+            metadata = provider.trade_profit_loss_metadata(
+                segment, financial_year, api_from_date, api_to_date,
+            )
+            trades_count = int(metadata.get('trades_count'))
+            page_size_limit = int(metadata.get('page_size_limit'))
+            if trades_count < 0 or page_size_limit < 1:
+                raise ValueError
+            page_size = min(requested_page_size, page_size_limit, 500)
+            result = provider.trade_profit_loss_data(
+                segment, financial_year, page_number, page_size, api_from_date, api_to_date,
+            )
+            raw_trades = result.get('trades') or []
+            if not isinstance(raw_trades, list):
+                raise MarketDataError('Upstox P&L report data is not a list.')
+            trades = []
+            skipped = []
+            page_gross_pnl = 0.0
+            for index, item in enumerate(raw_trades):
+                if not isinstance(item, dict):
+                    skipped.append({'row': index, 'reason': 'Malformed P&L row.'})
+                    continue
+                try:
+                    quantity = finite_number(item.get('quantity'), 'trade quantity')
+                    buy_amount = finite_number(item.get('buy_amount'), 'buy amount')
+                    sell_amount = finite_number(item.get('sell_amount'), 'sell amount')
+                    buy_average = finite_number(item.get('buy_average'), 'buy average', allow_none=True)
+                    sell_average = finite_number(item.get('sell_average'), 'sell average', allow_none=True)
+                    if quantity <= 0 or buy_amount < 0 or sell_amount < 0:
+                        raise MarketDataError('Upstox P&L row has a non-positive quantity or negative trade amount.')
+                    gross_pnl = sell_amount - buy_amount
+                    trades.append({
+                        'scrip_name': str(item.get('scrip_name') or ''),
+                        'isin': str(item.get('isin') or ''),
+                        'trade_type': str(item.get('trade_type') or ''),
+                        'quantity': quantity,
+                        'buy_date': str(item.get('buy_date') or ''),
+                        'buy_average': buy_average,
+                        'sell_date': str(item.get('sell_date') or ''),
+                        'sell_average': sell_average,
+                        'buy_amount': buy_amount,
+                        'sell_amount': sell_amount,
+                        'gross_realised_pnl': round(gross_pnl, 2),
+                    })
+                    page_gross_pnl += gross_pnl
+                except MarketDataError as exc:
+                    skipped.append({'row': index, 'reason': str(exc)})
+            charges_result = provider.trade_profit_loss_charges(
+                segment, financial_year, api_from_date, api_to_date,
+            )
+            breakdown = charges_result.get('charges_breakdown') if isinstance(charges_result, dict) else None
+            if not isinstance(breakdown, dict):
+                raise MarketDataError('Upstox did not return a valid P&L charges breakdown.')
+            taxes = breakdown.get('taxes') if isinstance(breakdown.get('taxes'), dict) else {}
+            other_charges = breakdown.get('charges') if isinstance(breakdown.get('charges'), dict) else {}
+            charges = {
+                'total': finite_number(breakdown.get('total'), 'total charges'),
+                'brokerage': finite_number(breakdown.get('brokerage'), 'brokerage', allow_none=True),
+                'taxes': {
+                    'gst': finite_number(taxes.get('gst'), 'GST', allow_none=True),
+                    'stt': finite_number(taxes.get('stt'), 'STT', allow_none=True),
+                    'stamp_duty': finite_number(taxes.get('stamp_duty'), 'stamp duty', allow_none=True),
+                },
+                'other_charges': {
+                    'transaction': finite_number(other_charges.get('transaction'), 'transaction charges', allow_none=True),
+                    'clearing': finite_number(other_charges.get('clearing'), 'clearing charges', allow_none=True),
+                    'ipft': finite_number(other_charges.get('ipft'), 'IPFT', allow_none=True),
+                    'others': finite_number(other_charges.get('others'), 'other charges', allow_none=True),
+                    'sebi_turnover': finite_number(other_charges.get('sebi_turnover'), 'SEBI turnover charges', allow_none=True),
+                    'demat_transaction': finite_number(other_charges.get('demat_transaction'), 'demat transaction charges', allow_none=True),
+                },
+            }
+            total_pages = math.ceil(trades_count / page_size) if page_size else 0
+            return Response({
+                'source': 'upstox',
+                'status': 'PARTIAL' if skipped else 'AVAILABLE',
+                'query': {
+                    'segment': segment,
+                    'financial_year': financial_year,
+                    'start_date': start_date.isoformat(),
+                    'end_date': end_date.isoformat(),
+                },
+                'summary': {
+                    'trades_count': trades_count,
+                    'page_gross_realised_pnl': round(page_gross_pnl, 2),
+                    'page_number': page_number,
+                    'page_size': page_size,
+                    'total_pages': total_pages,
+                },
+                'trades': trades,
+                'charges': charges,
+                'charges_scope': 'Brokerage, taxes and transaction charges for the entire selected segment/date period. Upstox does not attribute this aggregate charge total to only the closed P&L rows on the current page.',
+                'skipped_rows': skipped,
+                'disclaimer': 'Gross realised P&L is calculated per Upstox matched trade row as sell amount minus buy amount. Charges are reported separately for the full selected segment/date period and are not subtracted from page gross P&L. Net realised P&L, taxes and journal attribution are not inferred.',
+            })
+        except (MarketDataError, TypeError, ValueError, OverflowError) as exc:
+            message = str(exc) or 'Upstox trade P&L report is unavailable.'
+            return Response({'source': 'upstox', 'status': 'UNAVAILABLE', 'detail': message},
+                            status=status.HTTP_503_SERVICE_UNAVAILABLE)
+
+
 class BrokerHistoricalTradesView(APIView):
     """Authenticated read-only Upstox executed-trade history with bounded pagination."""
     permission_classes = [IsAuthenticated, IsBrokerAccountUser]
