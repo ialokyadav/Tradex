@@ -25,10 +25,22 @@ function MarketStreamPanel({ provider, user }) {
     let pollTimer = null;
     let connecting = false;
     let allowedInstruments = [];
+    let reconnectAttempts = 0;
+    let nextReconnectAt = 0;
+    let authRejected = false;
+    let upstreamAvailable = false;
 
     setWorker(null);
     setTicks({});
     setSocketError('');
+
+    function scheduleReconnect() {
+      reconnectAttempts += 1;
+      const ceiling = Math.min(30, 2 ** Math.min(reconnectAttempts - 1, 5));
+      const delayMs = Math.round(ceiling * (0.8 + Math.random() * 0.4) * 1000);
+      nextReconnectAt = Date.now() + delayMs;
+      setSocketState('RECONNECTING');
+    }
 
     if (provider !== 'upstox') {
       setSocketState('UNSUPPORTED_PROVIDER');
@@ -41,7 +53,7 @@ function MarketStreamPanel({ provider, user }) {
     }
 
     function connect(instruments) {
-      if (!active || socket || connecting || !instruments?.length) return;
+      if (!active || socket || connecting || authRejected || Date.now() < nextReconnectAt || !instruments?.length) return;
       connecting = true;
       const scheme = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
       try {
@@ -49,7 +61,7 @@ function MarketStreamPanel({ provider, user }) {
       } catch (err) {
         connecting = false;
         setSocketError(err.message);
-        setSocketState('DISCONNECTED');
+        scheduleReconnect();
         return;
       }
       socket.onopen = () => {
@@ -68,11 +80,15 @@ function MarketStreamPanel({ provider, user }) {
             socket.send(JSON.stringify({ action: 'subscribe', instruments }));
             setSocketState('SUBSCRIBING');
           } else {
+            authRejected = true;
             setSocketError(message.detail || 'Stream authentication rejected.');
+            setSocketState('AUTH_REJECTED');
           }
           return;
         }
         if (message.type === 'subscription') {
+          reconnectAttempts = 0;
+          nextReconnectAt = 0;
           setSocketState('SUBSCRIBED');
           return;
         }
@@ -86,10 +102,20 @@ function MarketStreamPanel({ provider, user }) {
       socket.onerror = () => {
         if (active) setSocketError('Browser WebSocket connection failed. Check Daphne/ASGI and the /ws proxy.');
       };
-      socket.onclose = () => {
+      socket.onclose = event => {
         socket = null;
         connecting = false;
-        if (active) setSocketState('DISCONNECTED');
+        if (!active) return;
+        if (event.code === 4401 || authRejected) {
+          authRejected = true;
+          setSocketState('AUTH_REJECTED');
+          return;
+        }
+        if (!upstreamAvailable) {
+          setSocketState('NOT_RUNNING');
+          return;
+        }
+        scheduleReconnect();
       };
     }
 
@@ -100,8 +126,12 @@ function MarketStreamPanel({ provider, user }) {
         if (!active) return;
         setWorker(data);
         allowedInstruments = data.instrument_keys || [];
-        if (data.status === 'CONNECTED') connect(allowedInstruments);
-        else if (!socket && !connecting) setSocketState(data.status || 'NOT_RUNNING');
+        upstreamAvailable = ['CONNECTED', 'DEGRADED'].includes(data.status);
+        if (upstreamAvailable) connect(allowedInstruments);
+        else {
+          if (socket && socket.readyState < WebSocket.CLOSING) socket.close(1012, 'Upstream worker unavailable');
+          else if (!connecting) setSocketState(data.status || 'NOT_RUNNING');
+        }
       } catch (err) {
         if (active) {
           setSocketError(err.message);
@@ -134,6 +164,9 @@ function MarketStreamPanel({ provider, user }) {
     CONNECTED: 'UPSTREAM CONNECTED',
     CONNECTING: 'WORKER CONNECTING',
     RECONNECTING: 'RECONNECTING',
+    STALE: 'WORKER HEARTBEAT STALE',
+    DEGRADED: 'WORKER DEGRADED',
+    AUTH_REJECTED: 'AUTHENTICATION REJECTED',
     NOT_RUNNING: 'WORKER NOT RUNNING',
     DISCONNECTED: 'BROWSER DISCONNECTED',
     SIGN_IN_REQUIRED: 'SIGN IN REQUIRED',
@@ -161,7 +194,7 @@ function MarketStreamPanel({ provider, user }) {
         {tick.open_interest != null && <small>OI {Number(tick.open_interest).toLocaleString('en-IN')}</small>}
       </div>)}
     </div>}
-    <small className="local-note">Feed freshness: {tickFreshness}{tickAgeSeconds == null ? '' : ' · ' + tickAgeSeconds + 's ago'} · Last heartbeat: {heartbeatDate && Number.isFinite(heartbeatDate.getTime()) ? heartbeatDate.toLocaleTimeString('en-IN') : 'Unavailable'} · Count: {worker?.tick_count ?? 0}. A quiet stream can be normal outside the active market; a connected socket is not proof of a recent tick. No market values are fabricated.</small>
+    <small className="local-note">Feed freshness: {tickFreshness}{tickAgeSeconds == null ? '' : ' · ' + tickAgeSeconds + 's ago'} · Last heartbeat: {heartbeatDate && Number.isFinite(heartbeatDate.getTime()) ? heartbeatDate.toLocaleTimeString('en-IN') : 'Unavailable'} · Count: {worker?.tick_count ?? 0} · Reconnects: {worker?.reconnect_count ?? 0} · Decode/publish errors: {worker?.decode_error_count ?? 0}/{worker?.publish_error_count ?? 0} · Retry: {worker?.next_retry_seconds == null ? '—' : worker.next_retry_seconds + 's'}. A quiet stream can be normal outside the active market; a connected socket is not proof of a recent tick. No market values are fabricated.</small>
   </section>;
 }
 
