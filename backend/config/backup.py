@@ -218,6 +218,10 @@ def create_backup(destination=None):
             output_path = backup_dir / f'tradex-backup-{stamp}-{uuid4().hex[:8]}.trdx'
         if output_path.suffix.lower() != '.trdx':
             raise ValueError('Encrypted TradeX backup files must use the .trdx extension.')
+        if output_path == media_root or media_root in output_path.parents:
+            raise ValueError('Backup output must not be written inside MEDIA_ROOT.')
+        if output_path == artifact_root or artifact_root in output_path.parents:
+            raise ValueError('Backup output must not be written inside the ML artifact directory.')
         _encrypt_file(archive_path, output_path, key)
         return {
             'path': str(output_path),
@@ -238,6 +242,10 @@ def _safe_member_path(name, root):
         raise ValueError('Backup archive contains a path traversal entry.')
     if relative.parts[0] not in {'manifest.json', 'database.json', 'media', 'model_artifacts'}:
         raise ValueError('Backup archive contains an unsupported file category.')
+    if relative.parts[0] in {'manifest.json', 'database.json'} and len(relative.parts) != 1:
+        raise ValueError('Backup archive contains an invalid root-level file path.')
+    if relative.parts[0] in {'media', 'model_artifacts'} and len(relative.parts) < 2:
+        raise ValueError('Backup archive contains an invalid data path.')
     destination = (Path(root) / Path(*relative.parts)).resolve()
     try:
         destination.relative_to(Path(root).resolve())
@@ -264,6 +272,8 @@ def _extract_and_verify(archive_path, stage_root):
                 raise ValueError('Backup archive file could not be read.')
             with source, destination.open('wb') as output:
                 shutil.copyfileobj(source, output, length=CHUNK_SIZE)
+            if destination.stat().st_size != member.size:
+                raise ValueError(f'Backup archive member size mismatch: {relative}')
 
     manifest_path = stage_root / 'manifest.json'
     if not manifest_path.is_file() or not (stage_root / 'database.json').is_file():
