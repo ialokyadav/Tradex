@@ -205,3 +205,5 @@ This branch is a substantial enterprise-grade private trading workstation founda
 - [x] Extend private daily broker snapshot history to supported MCX commodity and NSE/BSE currency futures, retaining normalized broker quantities and quote units; exclude historical intervals when quote units are missing or change between snapshots.
 
 - [x] Official Upstox read-only basket margin estimates support validated NSE/BSE equity/index options and futures plus MCX commodity and NSE/BSE currency futures, with per-contract expiry, lot-size and freeze-quantity checks; Yahoo remains explicitly unsupported and no orders are placed.
+
+- [x] Generalize official Upstox margin estimator from NIFTY-only baskets to validated multi-expiry NSE/BSE equity/index options and futures plus MCX commodity and NSE/BSE currency futures; expose searchable F&O contract master, lot/freeze validation and per-leg broker margin results.
