@@ -6,7 +6,7 @@ from ai_options.portfolio_history import broker_equity_historical_var, record_br
 
 
 class Command(BaseCommand):
-    help = 'Capture a private daily Upstox cash-equity/ETF and equity/index F&O snapshot for historical risk analysis.'
+    help = 'Capture a private daily Upstox cash-equity/ETF and supported F&O snapshot for historical risk analysis.'
 
     def handle(self, *args, **options):
         try:
@@ -18,7 +18,7 @@ class Command(BaseCommand):
             raise CommandError(f'Unable to capture a valid Upstox broker portfolio snapshot: {exc}') from exc
 
         if not equity.get('positions') and not derivatives.get('positions'):
-            raise CommandError('No eligible NSE/BSE cash-equity/ETF or equity/index F&O positions were returned; no snapshot was written.')
+            raise CommandError('No eligible cash-equity/ETF or supported F&O positions were returned; no snapshot was written.')
 
         recorded = record_broker_equity_snapshot(equity, captured_at=snapshot.get('captured_at'), derivatives_result=derivatives)
         if recorded.get('status') == 'NOT_A_TRADING_DAY':
@@ -28,7 +28,7 @@ class Command(BaseCommand):
 
         history = broker_equity_historical_var()
         self.stdout.write(self.style.SUCCESS(
-            f"Recorded {recorded['positions']} supported cash and derivatives positions for {recorded['session_date']}. "
+            f"Recorded {recorded['positions']} supported cash and derivatives positions for {recorded['session_date']}. Commodity/currency futures enter historical VaR only when quote units are verifiable. "
             f"Historical VaR observations: {history['observations']}."
         ))
         if history['status'] != 'AVAILABLE':
