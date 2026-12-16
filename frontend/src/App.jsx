@@ -20,8 +20,9 @@ import { appendActivityEvent, clearActivityEvents, filterActivityEvents, readAct
 function MarketStreamPanel({ provider, user }) {
   const { worker, status, ticks, error, freshness, tickAgeSeconds } = useMarketData();
   const heartbeatDate = worker?.last_heartbeat_at ? new Date(worker.last_heartbeat_at) : null;
-  const statusLabel = {
-    LIVE: 'LIVE TICKS RECEIVED',
+  const statusLabel = status === 'LIVE'
+    ? (freshness === 'RECENT TICK' ? 'LIVE TICKS RECEIVED' : freshness === 'STALE' ? 'STALE TICKS' : 'WAITING FOR TICKS')
+    : ({
     SUBSCRIBED: 'SUBSCRIBED · WAITING FOR TICKS',
     SUBSCRIBING: 'SUBSCRIBING',
     AUTHENTICATING: 'AUTHENTICATING',
@@ -34,7 +35,7 @@ function MarketStreamPanel({ provider, user }) {
     UNSUPPORTED_PROVIDER: 'UPSTOX ONLY',
     STATUS_UNAVAILABLE: 'STATUS UNAVAILABLE',
     AUTH_FAILED: 'AUTHENTICATION FAILED',
-  }[status] || status;
+  }[status] || status);
 
   const visibleTicks = Object.values(ticks).slice(0, 20);
   return <section className="panel institution-panel market-stream-panel">
