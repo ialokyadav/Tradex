@@ -32,6 +32,15 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
   const chainRefreshInFlightRef = useRef(false);
   const [scannerData, setScannerData] = useState(null);
   const [scannerLoading, setScannerLoading] = useState(false);
+  const [scannerRefreshSeconds, setScannerRefreshSeconds] = useState(() => {
+    try { return normalizeMarketWidgetRefreshInterval(localStorage.getItem('tradex_options_scanner_refresh_seconds'), provider); }
+    catch { return normalizeMarketWidgetRefreshInterval(null, provider); }
+  });
+  const [scannerUpdatedAt, setScannerUpdatedAt] = useState(null);
+  const [scannerFreshnessNow, setScannerFreshnessNow] = useState(Date.now());
+  const [scannerRefreshError, setScannerRefreshError] = useState('');
+  const [scannerRefreshing, setScannerRefreshing] = useState(false);
+  const scannerRefreshInFlightRef = useRef(false);
   const [scannerType, setScannerType] = useState('all');
   const [scannerMinOi, setScannerMinOi] = useState('0');
   const [scannerMinVolume, setScannerMinVolume] = useState('0');
@@ -212,8 +221,12 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
       await loadSavedScans();
     } catch (err) { setError(err.message); }
   }
-  async function loadScanner() {
-    setScannerLoading(true); setScannerData(null); setError('');
+  const loadScanner = useCallback(async ({ silent = false } = {}) => {
+    if (scannerRefreshInFlightRef.current || provider !== 'upstox') return;
+    scannerRefreshInFlightRef.current = true;
+    if (silent) setScannerRefreshing(true);
+    else { setScannerLoading(true); setError(''); }
+    setScannerRefreshError('');
     try {
       const query = new URLSearchParams({
         provider, scan_type: scannerType, min_oi: scannerMinOi,
@@ -229,9 +242,17 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
       const data = await response.json();
       if (!response.ok) throw new Error(data.detail || 'Live options scanner unavailable.');
       setScannerData(data);
-    } catch (err) { setError(err.message); }
-    finally { setScannerLoading(false); }
-  }
+      setScannerUpdatedAt(new Date());
+      setScannerFreshnessNow(Date.now());
+    } catch (err) {
+      setScannerRefreshError(err.message || 'Options scanner refresh failed.');
+      if (!scannerData) setError(err.message || 'Live options scanner unavailable.');
+    } finally {
+      scannerRefreshInFlightRef.current = false;
+      if (silent) setScannerRefreshing(false);
+      else setScannerLoading(false);
+    }
+  }, [provider, scannerType, scannerMinOi, scannerMinVolume, scannerMaxSpread, scannerMaxAtmDistance, scannerMinIv, scannerMaxIv, scannerMinVolumeOiRatio, scannerMinScore, scannerActivityWeight, scannerOiWeight, scannerIvBonus, expiry, scannerData]);
 
   async function estimateBrokerMargin(event) {
     event.preventDefault();
@@ -880,7 +901,30 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
     return () => window.clearInterval(timer);
   }, [chainUpdatedAt]);
 
+  useEffect(() => {
+    setScannerRefreshSeconds(current => normalizeMarketWidgetRefreshInterval(current, provider));
+  }, [provider]);
+
+  useEffect(() => {
+    try { localStorage.setItem('tradex_options_scanner_refresh_seconds', String(scannerRefreshSeconds)); }
+    catch { /* Browser storage may be disabled. */ }
+  }, [scannerRefreshSeconds]);
+
+  useEffect(() => {
+    if (tab !== 'scanner' || provider !== 'upstox' || scannerRefreshSeconds === 0 || !scannerData) return undefined;
+    const interval = normalizeMarketWidgetRefreshInterval(scannerRefreshSeconds, provider);
+    const timer = window.setInterval(() => loadScanner({ silent: true }), interval * 1000);
+    return () => window.clearInterval(timer);
+  }, [tab, provider, expiry, scannerRefreshSeconds, scannerData, loadScanner]);
+
+  useEffect(() => {
+    if (!scannerUpdatedAt) return undefined;
+    const timer = window.setInterval(() => setScannerFreshnessNow(Date.now()), 10000);
+    return () => window.clearInterval(timer);
+  }, [scannerUpdatedAt]);
+
   const chainFreshness = getMarketWidgetFreshness(chainUpdatedAt, chainFreshnessNow, provider, Boolean(chain));
+  const scannerFreshness = getMarketWidgetFreshness(scannerUpdatedAt, scannerFreshnessNow, provider, Boolean(scannerData));
 
   async function trainModel() {
     setTraining(true); setTrainingResult(null); setError('');
@@ -1209,6 +1253,7 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
 
     {error && <div className="options-error">{error}</div>}
     {tab === 'chain' && chainRefreshError && chain && <div className="options-refresh-warning">Refresh failed; showing last successful option-chain snapshot. {chainRefreshError}</div>}
+    {tab === 'scanner' && scannerRefreshError && scannerData && <div className="options-refresh-warning">Refresh failed; showing the last successful scanner results. {scannerRefreshError}</div>}
     {loading && <div className="options-empty">Loading data from {provider === 'upstox' ? 'Upstox' : 'Yahoo Finance'}…</div>}
 
     {tab === 'scanner' && <>
@@ -1238,7 +1283,9 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
         <label>Activity weight <input type="number" min="0" step="0.5" value={scannerActivityWeight} onChange={e => setScannerActivityWeight(e.target.value)} /></label>
         <label>OI-change weight <input type="number" min="0" step="0.1" value={scannerOiWeight} onChange={e => setScannerOiWeight(e.target.value)} /></label>
         <label>IV bonus <input type="number" min="0" step="0.5" value={scannerIvBonus} onChange={e => setScannerIvBonus(e.target.value)} /></label>
-        <button onClick={loadScanner} disabled={scannerLoading || provider !== 'upstox'}>{scannerLoading ? 'Scanning…' : 'Run live scan'}</button>
+        <label>Auto refresh <select value={scannerRefreshSeconds} onChange={e => setScannerRefreshSeconds(normalizeMarketWidgetRefreshInterval(e.target.value, provider))}>{MARKET_WIDGET_REFRESH_OPTIONS.map(value => <option key={value} value={value} disabled={provider === 'yahoo' && value > 0 && value < 300}>{value === 0 ? 'Off' : value / 60 + ' min'}</option>)}</select></label>
+        <button onClick={() => loadScanner()} disabled={scannerLoading || scannerRefreshing || provider !== 'upstox'}>{scannerLoading || scannerRefreshing ? 'Scanning…' : 'Run live scan'}</button>
+        {scannerUpdatedAt && <small className={'options-chain-freshness ' + (scannerFreshness.isStale ? 'stale' : '')}>{scannerFreshness.isStale ? 'STALE' : 'UPDATED'} · {scannerFreshness.ageSeconds ?? '—'}s</small>}
         <label>Save as <input maxLength="64" value={savedScanName} onChange={e => setSavedScanName(e.target.value)} placeholder="e.g. Morning CE" /></label>
         <button onClick={saveScannerConfig} disabled={savedScanLoading}>{savedScanLoading ? 'Saving…' : 'Save scan'}</button>
         {savedScans.map(scan => <button key={scan.id} className="secondary" onClick={() => deleteSavedScanner(scan.id)}>Delete {scan.name}</button>)}
