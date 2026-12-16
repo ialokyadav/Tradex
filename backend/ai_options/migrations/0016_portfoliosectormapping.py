@@ -29,7 +29,7 @@ class Migration(migrations.Migration):
             model_name='portfoliosectormapping',
             constraint=models.UniqueConstraint(
                 fields=('user', 'symbol'),
-                name='uniq_user_portfolio_sector_symbol',
+                name='uniq_user_sector_symbol',
             ),
         ),
     ]
