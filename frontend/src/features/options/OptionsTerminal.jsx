@@ -5,6 +5,9 @@ import { MARKET_WIDGET_REFRESH_OPTIONS, getMarketWidgetFreshness, normalizeMarke
 
 const API = import.meta.env.VITE_API_BASE || '';
 const CONTRACT_MASTER_REFRESH_OPTIONS = [0, 3600, 21600, 43200, 86400];
+const BROKER_MARGIN_REFRESH_OPTIONS = [0, 300, 900];
+const normalizeBrokerMarginRefreshInterval = value => BROKER_MARGIN_REFRESH_OPTIONS.includes(Number(value)) ? Number(value) : 300;
+const brokerMarginRefreshLabel = seconds => seconds === 0 ? 'Off' : seconds === 300 ? '5 minutes' : '15 minutes';
 const normalizeContractMasterRefreshInterval = value => {
   const parsed = Number(value);
   return CONTRACT_MASTER_REFRESH_OPTIONS.includes(parsed) ? parsed : 21600;
@@ -95,6 +98,16 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
   const [marginEstimateLoading, setMarginEstimateLoading] = useState(false);
   const [brokerPortfolioMargin, setBrokerPortfolioMargin] = useState(null);
   const [brokerPortfolioMarginLoading, setBrokerPortfolioMarginLoading] = useState(false);
+  const [brokerPortfolioMarginRefreshSeconds, setBrokerPortfolioMarginRefreshSeconds] = useState(() => {
+    try {
+      const saved = localStorage.getItem('tradex_options_broker_margin_refresh_seconds');
+      return saved == null ? 300 : normalizeBrokerMarginRefreshInterval(saved);
+    } catch { return 300; }
+  });
+  const [brokerPortfolioMarginCheckedAt, setBrokerPortfolioMarginCheckedAt] = useState(null);
+  const [brokerPortfolioMarginFreshnessNow, setBrokerPortfolioMarginFreshnessNow] = useState(Date.now());
+  const [brokerPortfolioMarginRefreshError, setBrokerPortfolioMarginRefreshError] = useState('');
+  const brokerPortfolioMarginInFlightRef = useRef(false);
   const [chargeSchedule, setChargeSchedule] = useState({ brokerage_per_order: '0', exchange_transaction_percent: '0', stt_percent: '0', gst_percent: '0', sebi_per_crore: '0', stamp_duty_percent: '0' });
   const [greeksSurface, setGreeksSurface] = useState(null);
   const [strategyPresets, setStrategyPresets] = useState([]);
@@ -348,13 +361,24 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
     finally { setMarginEstimateLoading(false); }
   }
 
-  async function estimateLiveBrokerPortfolioMargin() {
+  const estimateLiveBrokerPortfolioMargin = useCallback(async ({ silent = false } = {}) => {
+    if (brokerPortfolioMarginInFlightRef.current) return;
     const token = localStorage.getItem('tradex_token');
-    if (!token) { setError('Sign in to request your account-linked Upstox portfolio margin estimate.'); return; }
-    if (provider !== 'upstox') { setError('Live broker portfolio margin requires Upstox. Yahoo Finance has no account margin API.'); return; }
+    if (!token) {
+      const message = 'Sign in to request your account-linked Upstox portfolio margin estimate.';
+      setBrokerPortfolioMarginRefreshError(message);
+      if (!silent) setError(message);
+      return;
+    }
+    if (provider !== 'upstox') {
+      const message = 'Live broker portfolio margin requires Upstox. Yahoo Finance has no account margin API.';
+      setBrokerPortfolioMarginRefreshError(message);
+      if (!silent) setError(message);
+      return;
+    }
+    brokerPortfolioMarginInFlightRef.current = true;
     setBrokerPortfolioMarginLoading(true);
-    setBrokerPortfolioMargin(null);
-    setError('');
+    if (!silent) { setBrokerPortfolioMargin(null); setError(''); }
     try {
       const response = await fetch(`${API}/api/options/portfolio/broker/margin-estimate/`, {
         headers: { Authorization: `Token ${token}` },
@@ -362,12 +386,18 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
       const data = await response.json();
       if (!response.ok) throw new Error(data.detail || 'Live broker portfolio margin estimate unavailable.');
       setBrokerPortfolioMargin(data);
+      setBrokerPortfolioMarginCheckedAt(new Date());
+      setBrokerPortfolioMarginFreshnessNow(Date.now());
+      setBrokerPortfolioMarginRefreshError('');
     } catch (err) {
-      setError(err.message || 'Live broker portfolio margin estimate unavailable.');
+      const message = err.message || 'Live broker portfolio margin estimate unavailable.';
+      setBrokerPortfolioMarginRefreshError(message);
+      if (!silent) setError(message);
     } finally {
+      brokerPortfolioMarginInFlightRef.current = false;
       setBrokerPortfolioMarginLoading(false);
     }
-  }
+  }, [provider]);
 
   function updateMarginLeg(index, field, value) {
     setMarginLegs(current => current.map((leg, i) => {
@@ -1163,6 +1193,27 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
   }, [scannerUpdatedAt]);
 
   useEffect(() => {
+    try { localStorage.setItem('tradex_options_broker_margin_refresh_seconds', String(brokerPortfolioMarginRefreshSeconds)); }
+    catch { /* Browser storage may be disabled. */ }
+  }, [brokerPortfolioMarginRefreshSeconds]);
+
+  useEffect(() => {
+    if (tab !== 'margin' || provider !== 'upstox' || brokerPortfolioMarginRefreshSeconds === 0) return undefined;
+    estimateLiveBrokerPortfolioMargin({ silent: true });
+    const timer = window.setInterval(
+      () => estimateLiveBrokerPortfolioMargin({ silent: true }),
+      brokerPortfolioMarginRefreshSeconds * 1000,
+    );
+    return () => window.clearInterval(timer);
+  }, [tab, provider, brokerPortfolioMarginRefreshSeconds, estimateLiveBrokerPortfolioMargin]);
+
+  useEffect(() => {
+    if (!brokerPortfolioMarginCheckedAt) return undefined;
+    const timer = window.setInterval(() => setBrokerPortfolioMarginFreshnessNow(Date.now()), 10000);
+    return () => window.clearInterval(timer);
+  }, [brokerPortfolioMarginCheckedAt]);
+
+  useEffect(() => {
     setExpiryRefreshSeconds(current => normalizeMarketWidgetRefreshInterval(current, provider));
   }, [provider]);
 
@@ -1187,6 +1238,12 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
   const chainFreshness = getMarketWidgetFreshness(chainUpdatedAt, chainFreshnessNow, provider, Boolean(chain));
   const expiryFreshness = getMarketWidgetFreshness(expiryUpdatedAt, expiryFreshnessNow, provider, Boolean(expiryData));
   const scannerFreshness = getMarketWidgetFreshness(scannerUpdatedAt, scannerFreshnessNow, provider, Boolean(scannerData));
+  const brokerPortfolioMarginAgeSeconds = brokerPortfolioMarginCheckedAt
+    ? Math.max(0, Math.floor((brokerPortfolioMarginFreshnessNow - brokerPortfolioMarginCheckedAt.getTime()) / 1000))
+    : null;
+  const brokerPortfolioMarginIsStale = brokerPortfolioMarginRefreshSeconds > 0
+    && brokerPortfolioMarginAgeSeconds !== null
+    && brokerPortfolioMarginAgeSeconds > brokerPortfolioMarginRefreshSeconds * 2;
   const historyAgeSeconds = historyCheckedAt ? Math.max(0, Math.floor((historyFreshnessNow - historyCheckedAt.getTime()) / 1000)) : null;
   const historyIsStale = historyAgeSeconds !== null && historyAgeSeconds > (historyRefreshSeconds || 300) * 2;
   const contractsAgeSeconds = contractsUpdatedAt ? Math.max(0, Math.floor((contractsFreshnessNow - contractsUpdatedAt.getTime()) / 1000)) : null;
