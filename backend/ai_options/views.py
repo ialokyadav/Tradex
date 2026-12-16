@@ -1347,6 +1347,20 @@ class OptionMarginEstimateView(APIView):
             'product': product,
             'instrument_count': len(normalized),
             'instruments': normalized,
+            'contract_details': [
+                {
+                    'instrument_key': key,
+                    'trading_symbol': contract_map[key].get('trading_symbol'),
+                    'segment': contract_map[key].get('segment'),
+                    'instrument_type': contract_map[key].get('instrument_type'),
+                    'underlying_type': contract_map[key].get('underlying_type'),
+                    'expiry': contract_map[key].get('expiry'),
+                    'lot_size': contract_map[key].get('lot_size'),
+                    'price_quote_unit': contract_map[key].get('price_quote_unit'),
+                    'qty_multiplier': contract_map[key].get('qty_multiplier'),
+                }
+                for key in requested_keys
+            ],
             'margin': margin,
             'disclaimer': (
                 'Read-only estimate returned by the official Upstox margin API for this hypothetical multi-asset basket. '
