@@ -323,7 +323,11 @@ def run_upstox_market_stream(instrument_keys=None, mode='full'):
                 reconnect_attempt=reconnect_attempt,
                 next_retry_seconds=None,
                 last_tick_at=None,
+                last_message_at=None,
                 last_heartbeat_at=None,
+                last_connection_duration_seconds=None,
+                closed_at=None,
+                close_code=None,
                 last_error=None,
             )
 
@@ -448,4 +452,8 @@ def run_upstox_market_stream(instrument_keys=None, mode='full'):
             last_connection_duration_seconds=round(duration, 2) if duration is not None else None,
             last_error=current_error,
         )
-        time.sleep(delay)
+        try:
+            time.sleep(delay)
+        except KeyboardInterrupt:
+            _set_stream_status(status='STOPPED', stopped_at=datetime.now(timezone.utc).isoformat())
+            raise
