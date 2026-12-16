@@ -4,6 +4,8 @@ from .scanner_views import OptionsScannerView
 from .scanner_config_views import SavedOptionsScanListCreateView, SavedOptionsScanDetailView
 from .views import (
     AIRecommendationView,
+    ModelRegistryView,
+    ModelDriftView,
     ExpiryAnalyticsView,
     GreeksSurfaceView,
     GreeksView,
@@ -68,6 +70,8 @@ urlpatterns = [
     path('strategy/compare/', StrategyCompareView.as_view(), name='options-strategy-compare'),
     path('ai/recommendation/', AIRecommendationView.as_view(), name='options-ai-recommendation'),
     path('ai/train/', ModelTrainView.as_view(), name='options-ai-train'),
+    path('ai/models/', ModelRegistryView.as_view(), name='options-ai-models'),
+    path('ai/models/drift/', ModelDriftView.as_view(), name='options-ai-model-drift'),
     path('ai/premium/train/', PremiumModelTrainView.as_view(), name='options-ai-premium-train'),
     path('ai/premium/forecast/', PremiumForecastView.as_view(), name='options-ai-premium-forecast'),
     path('expiry/', ExpiryAnalyticsView.as_view(), name='options-expiry'),
