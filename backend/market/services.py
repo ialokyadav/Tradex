@@ -55,7 +55,7 @@ class UpstoxMarketDataProvider:
         if not self.access_token:
             raise MarketDataError('UPSTOX_ACCESS_TOKEN is not configured.')
 
-    def _request(self, url, params=None):
+    def _request(self, url, params=None, api_version=None):
         self._require_token()
         try:
             response = self.session.get(
@@ -64,6 +64,7 @@ class UpstoxMarketDataProvider:
                 headers={
                     'Accept': 'application/json',
                     'Authorization': f'Bearer {self.access_token}',
+                    **({'Api-Version': str(api_version)} if api_version else {}),
                 },
                 timeout=self.timeout,
             )
@@ -90,6 +91,13 @@ class UpstoxMarketDataProvider:
         if payload.get('status') != 'success':
             raise MarketDataError('Upstox did not return market data. Check your access token and API permissions.')
         return payload.get('data', {})
+
+    def funds_and_margin(self):
+        """Fetch the read-only V3 account funds and margin breakdown."""
+        return self._request(
+            f'{self.base_url}/v3/user/get-funds-and-margin',
+            api_version='3.0',
+        )
 
     def margin_estimate(self, instruments):
         """Fetch a hypothetical basket margin estimate from the official Upstox API.

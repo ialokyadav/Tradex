@@ -1,6 +1,6 @@
 import unittest
 import os
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from django.core.cache import cache
 from django.test import SimpleTestCase
@@ -210,6 +210,24 @@ class ProviderSelectionTests(SimpleTestCase):
     def test_yahoo_provider_has_no_order_book_endpoint(self):
         provider = get_provider('yahoo')
         self.assertFalse(hasattr(provider, 'order_flow'))
+
+
+class UpstoxFundsMarginTests(unittest.TestCase):
+
+    def test_funds_and_margin_uses_v3_api_version_header(self):
+        provider = UpstoxMarketDataProvider()
+        provider.access_token = 'test-token'
+        response = Mock()
+        response.json.return_value = {'status': 'success', 'data': {'available_to_trade': {'total': 1234.5}}}
+        provider.session.get = Mock(return_value=response)
+
+        result = provider.funds_and_margin()
+
+        self.assertEqual(result['available_to_trade']['total'], 1234.5)
+        kwargs = provider.session.get.call_args.kwargs
+        self.assertEqual(kwargs['headers']['Api-Version'], '3.0')
+        self.assertEqual(kwargs['headers']['Authorization'], 'Bearer test-token')
+        self.assertTrue(kwargs['url'] if 'url' in kwargs else provider.session.get.call_args.args[0].endswith('/v3/user/get-funds-and-margin'))
 
 
 class YahooFinanceProviderTests(SimpleTestCase):
