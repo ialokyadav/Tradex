@@ -9,7 +9,7 @@ from django.http import FileResponse
 from django.utils.text import get_valid_filename
 from rest_framework.parsers import FormParser, MultiPartParser
 
-from django.db import IntegrityError
+from django.db import IntegrityError, transaction
 from django.db.models import Q
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -904,36 +904,59 @@ class SmartAlertCheckView(APIView):
                         else value <= float(alert.threshold)
                     )
 
-                alert.last_value = Decimal(str(value))
-                if triggered:
-                    alert.is_active = False
-                    alert.triggered_at = timezone.now()
-                alert.save(update_fields=['last_value', 'is_active', 'triggered_at'])
-
-                if triggered:
-                    event_payload = {
-                        'operator': alert.operator,
-                        'option_type': alert.option_type,
-                        'strike': str(alert.strike) if alert.strike is not None else None,
-                    }
-                    if smc_event_payload is not None:
-                        event_payload.update({
-                            'smc_event': alert.smc_event,
-                            'smc_bias': alert.smc_bias,
-                            'interval': alert.interval,
-                            'event': smc_event_payload,
-                        })
-                    SmartAlertEvent.objects.create(
-                        user=request.user,
-                        alert=alert,
-                        symbol=alert.symbol,
-                        alert_type=alert.alert_type,
-                        provider=alert.provider,
-                        value=Decimal(str(value)),
-                        threshold=alert.threshold,
-                        payload=event_payload,
-                        email_status='PENDING' if alert.email_on_trigger else 'NOT_REQUESTED',
+                # Market data is fetched before taking the row lock. Re-check the
+                # one-shot state under lock so overlapping browser/worker checks
+                # cannot both trigger and notify for the same alert.
+                with transaction.atomic():
+                    current_alert = (
+                        SmartAlert.objects.select_for_update()
+                        .filter(user=request.user, pk=alert.pk, is_active=True)
+                        .first()
                     )
+                    if current_alert is None:
+                        results.append({
+                            'id': alert.id,
+                            'triggered': False,
+                            'status': 'ALREADY_PROCESSED',
+                            'detail': 'This one-shot alert was already processed by another check.',
+                        })
+                        continue
+
+                    current_alert.last_value = Decimal(str(value))
+                    if triggered:
+                        current_alert.is_active = False
+                        current_alert.triggered_at = timezone.now()
+                    current_alert.save(update_fields=['last_value', 'is_active', 'triggered_at'])
+
+                    if triggered:
+                        event_payload = {
+                            'operator': current_alert.operator,
+                            'option_type': current_alert.option_type,
+                            'strike': str(current_alert.strike) if current_alert.strike is not None else None,
+                        }
+                        if smc_event_payload is not None:
+                            event_payload.update({
+                                'smc_event': current_alert.smc_event,
+                                'smc_bias': current_alert.smc_bias,
+                                'interval': current_alert.interval,
+                                'event': smc_event_payload,
+                            })
+                        # The conditional unique constraint is the final
+                        # cross-process guard; get_or_create handles a winner
+                        # that committed between the initial read and this lock.
+                        SmartAlertEvent.objects.get_or_create(
+                            alert=current_alert,
+                            defaults={
+                                'user': request.user,
+                                'symbol': current_alert.symbol,
+                                'alert_type': current_alert.alert_type,
+                                'provider': current_alert.provider,
+                                'value': Decimal(str(value)),
+                                'threshold': current_alert.threshold,
+                                'payload': event_payload,
+                                'email_status': 'PENDING' if current_alert.email_on_trigger else 'NOT_REQUESTED',
+                            },
+                        )
 
                 results.append({
                     'id': alert.id,

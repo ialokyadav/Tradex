@@ -90,6 +90,13 @@ class SmartAlertEvent(models.Model):
         indexes = [
             models.Index(fields=['user', 'triggered_at'], name='opt_alert_event_idx'),
         ]
+        constraints = [
+            models.UniqueConstraint(
+                fields=['alert'],
+                condition=models.Q(alert__isnull=False),
+                name='uniq_event_per_smart_alert',
+            ),
+        ]
 
 
 class OptionTrade(models.Model):

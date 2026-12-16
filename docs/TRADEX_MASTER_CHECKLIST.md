@@ -137,7 +137,7 @@ Legend:
 
 ## 8. Alerts, journal and portfolio
 - [x] Authenticated user-scoped Smart Alerts for underlying price, option premium, PCR, OI and IV.
-- [x] One-shot trigger events and authenticated alert history.
+- [x] One-shot trigger events and authenticated alert history; database-enforced one-event-per-alert uniqueness and row-locked rechecks prevent duplicate triggers when browser and scheduled checks overlap.
 - [x] In-app alert polling while the Options Terminal is open.
 - [x] Cron-ready `check_option_alerts` Django command with a process lock for scheduled checks while the browser is closed.
 - [x] Add a scheduled `evaluate_paper_signals` Django command for background outcome updates; operator scheduling is still required.
