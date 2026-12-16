@@ -785,7 +785,7 @@ class YahooFinanceProvider:
             raise MarketDataError('Yahoo Finance provider requires yfinance. Install backend requirements.') from exc
         return yf
 
-    def _history(self, ticker_symbol, period='5d', interval='1d', start=None, end=None):
+    def _history(self, ticker_symbol, period='5d', interval='1d', start=None, end=None, allow_empty=False):
         with self._circuit_lock:
             now = time.monotonic()
             remaining = self._circuit_open_until - now
@@ -817,7 +817,13 @@ class YahooFinanceProvider:
                     history_args['period'] = period
                 frame = ticker.history(**history_args)
                 if frame is None or frame.empty:
-                    raise MarketDataError(f'Yahoo Finance returned no data for {ticker_symbol}.')
+                    if not allow_empty:
+                        raise MarketDataError(f'Yahoo Finance returned no data for {ticker_symbol}.')
+                    with self._circuit_lock:
+                        self._failure_count = 0
+                        self._circuit_open_until = 0.0
+                        self._circuit_probe_in_flight = False
+                    return ticker, frame
                 with self._circuit_lock:
                     self._failure_count = 0
                     self._circuit_open_until = 0.0
@@ -991,12 +997,14 @@ class YahooFinanceProvider:
             history_kwargs.update({'start': start_date.isoformat(), 'end': end_date.isoformat()})
         else:
             history_kwargs['period'] = period
-        try:
-            _, frame = self._history(self._ticker_symbol(symbol), **history_kwargs)
-        except MarketDataError as exc:
-            if cursor and 'returned no data' in str(exc).lower():
-                return []
-            raise
+        _, frame = self._history(
+            self._ticker_symbol(symbol),
+            allow_empty=bool(cursor),
+            **history_kwargs,
+        )
+        if frame is None or frame.empty:
+            cache.set(cache_key, [], timeout=60)
+            return []
 
         valid_ohlc = frame.apply(
             lambda row: all(
