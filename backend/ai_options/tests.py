@@ -1,3 +1,4 @@
+from django.db import IntegrityError, transaction
 from django.test import SimpleTestCase
 from .analytics import option_analytics, strategy_payoff
 from .greeks import black_scholes_greeks
@@ -227,6 +228,36 @@ class AlertOperationsTests(TestCase):
         }, format='json')
         self.assertEqual(response.status_code, 201)
         self.assertTrue(SmartAlert.objects.get(user=self.user).email_on_trigger)
+
+    def test_each_one_shot_alert_can_create_only_one_event(self):
+        alert = SmartAlert.objects.create(
+            user=self.user,
+            symbol='NIFTY',
+            alert_type='PRICE',
+            operator='ABOVE',
+            threshold='25000',
+            provider='upstox',
+        )
+        SmartAlertEvent.objects.create(
+            user=self.user,
+            alert=alert,
+            symbol='NIFTY',
+            alert_type='PRICE',
+            provider='upstox',
+            value='25100',
+            threshold='25000',
+        )
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                SmartAlertEvent.objects.create(
+                    user=self.user,
+                    alert=alert,
+                    symbol='NIFTY',
+                    alert_type='PRICE',
+                    provider='upstox',
+                    value='25200',
+                    threshold='25000',
+                )
 
     def test_alert_event_history_is_user_scoped(self):
         SmartAlertEvent.objects.create(
