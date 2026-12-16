@@ -344,16 +344,20 @@ def run_upstox_market_stream(instrument_keys=None, mode='full'):
                     ticks = decode_upstox_feed(message)
                     if not ticks:
                         empty_packet_count += 1
+                    message_error = None
                     for tick in ticks:
                         try:
                             _broadcast_tick(channel_layer, tick)
                             tick_count += 1
                             last_tick_at = datetime.now(timezone.utc).isoformat()
-                            current_error = None
                         except Exception as exc:
                             publish_error_count += 1
-                            current_error = f'Channel publish failed: {type(exc).__name__}'
+                            message_error = f'Channel publish failed: {type(exc).__name__}'
                             logger.exception('Failed to publish Upstox V3 market tick.')
+                    if message_error:
+                        current_error = message_error
+                    elif ticks:
+                        current_error = None
                 except Exception as exc:
                     decode_error_count += 1
                     current_error = f'Feed decode failed: {type(exc).__name__}'
