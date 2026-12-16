@@ -2895,6 +2895,117 @@ class BrokerPortfolioHistoryTests(SimpleTestCase):
                 self.assertGreater(result['historical_var']['confidence_levels']['95']['var_loss_percent'], 0)
                 self.assertEqual(result['historical_var']['confidence_levels']['99']['status'], 'INSUFFICIENT_HISTORY')
 
+    def test_historical_var_includes_currency_and_commodity_futures_with_stable_quote_units(self):
+        with TemporaryDirectory() as temporary_directory:
+            with override_settings(BASE_DIR=Path(temporary_directory)):
+                day_one = datetime(2026, 3, 2, tzinfo=timezone.utc)
+                day_two = day_one + timedelta(days=1)
+                for captured_at, equity_price, gold_price, fx_price in (
+                    (day_one, 100, 6000, 83),
+                    (day_two, 101, 6100, 82.9),
+                ):
+                    recorded = record_broker_equity_snapshot({
+                        'positions': [{
+                            'instrument_key': 'NSE_EQ|INFY',
+                            'trading_symbol': 'INFY',
+                            'quantity_units': 10,
+                            'last_price': equity_price,
+                        }],
+                    }, captured_at=captured_at.isoformat(), derivatives_result={
+                        'positions': [
+                            {
+                                'instrument_key': 'MCX_FO|GOLD27',
+                                'trading_symbol': 'GOLD FUT',
+                                'segment': 'MCX_FO',
+                                'underlying_type': 'COM',
+                                'underlying_symbol': 'GOLD',
+                                'instrument_type': 'FUT',
+                                'quantity_units': 100,
+                                'quantity_multiplier': 100,
+                                'price_quote_unit': 'INR_PER_10_GRAMS',
+                                'last_price': gold_price,
+                            },
+                            {
+                                'instrument_key': 'NCD_FO|USDINR27',
+                                'trading_symbol': 'USDINR FUT',
+                                'segment': 'NCD_FO',
+                                'underlying_type': 'CUR',
+                                'underlying_symbol': 'USDINR',
+                                'instrument_type': 'FUT',
+                                'quantity_units': 3000,
+                                'quantity_multiplier': 1000,
+                                'price_quote_unit': 'INR_PER_USD',
+                                'last_price': fx_price,
+                            },
+                        ],
+                    })
+                    self.assertEqual(recorded['status'], 'RECORDED')
+                result = broker_equity_historical_var()
+                self.assertEqual(result['scope'], 'CASH_EQUITY_ETF_AND_SUPPORTED_FO')
+                self.assertEqual(result['observations'], 1)
+                interval = result['recent_intervals'][0]
+                self.assertEqual(interval['positions_marked'], 3)
+                self.assertAlmostEqual(interval['gross_normalized_return_percent'], 1.1424, places=4)
+                self.assertEqual(interval['asset_class_positions'], {
+                    'CASH_EQUITY_ETF': 1,
+                    'COMMODITY_FUTURE': 1,
+                    'CURRENCY_FUTURE': 1,
+                })
+
+    def test_historical_var_excludes_commodity_contract_when_quote_unit_changes(self):
+        with TemporaryDirectory() as temporary_directory:
+            with override_settings(BASE_DIR=Path(temporary_directory)):
+                day_one = datetime(2026, 3, 2, tzinfo=timezone.utc)
+                day_two = day_one + timedelta(days=1)
+                for captured_at, quote_unit in (
+                    (day_one, 'INR_PER_10_GRAMS'),
+                    (day_two, 'INR_PER_GRAM'),
+                ):
+                    record_broker_equity_snapshot(
+                        {'positions': []},
+                        captured_at=captured_at.isoformat(),
+                        derivatives_result={'positions': [{
+                            'instrument_key': 'MCX_FO|GOLD27',
+                            'trading_symbol': 'GOLD FUT',
+                            'segment': 'MCX_FO',
+                            'underlying_type': 'COM',
+                            'underlying_symbol': 'GOLD',
+                            'instrument_type': 'FUT',
+                            'quantity_units': 100,
+                            'price_quote_unit': quote_unit,
+                            'last_price': 6000,
+                        }]},
+                    )
+                result = broker_equity_historical_var()
+                self.assertEqual(result['observations'], 0)
+                self.assertEqual(result['skipped_intervals'], 1)
+                self.assertIn('quote unit', result['recent_history_exclusions'][0]['reason'])
+
+    def test_historical_var_excludes_commodity_future_without_quote_unit(self):
+        with TemporaryDirectory() as temporary_directory:
+            with override_settings(BASE_DIR=Path(temporary_directory)):
+                day_one = datetime(2026, 3, 2, tzinfo=timezone.utc)
+                day_two = day_one + timedelta(days=1)
+                for captured_at in (day_one, day_two):
+                    record_broker_equity_snapshot(
+                        {'positions': []},
+                        captured_at=captured_at.isoformat(),
+                        derivatives_result={'positions': [{
+                            'instrument_key': 'MCX_FO|GOLD27',
+                            'trading_symbol': 'GOLD FUT',
+                            'segment': 'MCX_FO',
+                            'underlying_type': 'COM',
+                            'underlying_symbol': 'GOLD',
+                            'instrument_type': 'FUT',
+                            'quantity_units': 100,
+                            'last_price': 6000,
+                        }]},
+                    )
+                result = broker_equity_historical_var()
+                self.assertEqual(result['observations'], 0)
+                self.assertEqual(result['skipped_intervals'], 1)
+                self.assertIn('quote unit is missing', result['recent_history_exclusions'][0]['reason'])
+
     def test_incomplete_mark_coverage_skips_interval(self):
         with TemporaryDirectory() as temporary_directory:
             with override_settings(BASE_DIR=Path(temporary_directory)):
