@@ -297,7 +297,7 @@ def run_upstox_market_stream(instrument_keys=None, mode='full'):
         fatal_error = None
 
         def on_open(ws):
-            nonlocal opened_at, connection_count, last_tick_at, last_status_write, current_error
+            nonlocal opened_at, connection_count, last_tick_at, last_message_at, last_status_write, current_error
             opened_at = time.monotonic()
             connection_count += 1
             last_tick_at = None
