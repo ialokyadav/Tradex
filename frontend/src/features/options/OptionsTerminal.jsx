@@ -104,6 +104,8 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
   const [error, setError] = useState('');
   const [tab, setTab] = useState('chain');
   const [expiry, setExpiry] = useState('');
+  const chainQueryRef = useRef({ provider, expiry });
+  chainQueryRef.current = { provider, expiry };
   const historyQueryRef = useRef({ provider, expiry: '', historyFilter: { strike: '', option_type: 'CE' } });
   historyQueryRef.current = { provider, expiry, historyFilter };
   const contractsQueryRef = useRef({ provider, expiry });
@@ -190,7 +192,9 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
       if (expiry) query.set('expiry', expiry);
       const response = await fetch(API + '/api/options/chain/?' + query);
       const data = await response.json();
+      if (chainQueryRef.current.provider !== provider || chainQueryRef.current.expiry !== expiry) return false;
       if (!response.ok) throw new Error(data.detail || 'Option-chain feed unavailable.');
+      if (!Array.isArray(data?.chain) || !Number.isFinite(Number(data?.spot))) throw new Error('Option-chain response failed validation; the last successful snapshot has been retained.');
       setChain(data);
       setChainUpdatedAt(new Date());
       setChainFreshnessNow(Date.now());
