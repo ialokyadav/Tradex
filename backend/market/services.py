@@ -91,6 +91,76 @@ class UpstoxMarketDataProvider:
             raise MarketDataError('Upstox did not return market data. Check your access token and API permissions.')
         return payload.get('data', {})
 
+    def _trade_profit_loss_request(self, endpoint, params, expected_data_type):
+        self._require_token()
+        try:
+            response = self.session.get(
+                f'{self.base_url}{endpoint}',
+                params=params,
+                headers={
+                    'Accept': 'application/json',
+                    'Content-Type': 'application/json',
+                    'Authorization': f'Bearer {self.access_token}',
+                },
+                timeout=self.timeout,
+            )
+            response.raise_for_status()
+            payload = response.json()
+        except requests.HTTPError as exc:
+            status_code = exc.response.status_code if exc.response is not None else None
+            if status_code == 401:
+                raise MarketDataError('Upstox rejected the access token for trade P&L history.') from exc
+            if status_code == 403:
+                raise MarketDataError('Upstox denied trade P&L history access. Check account/API permissions.') from exc
+            if status_code == 429:
+                raise MarketDataError('Upstox trade P&L rate limit reached. Wait before retrying.') from exc
+            raise MarketDataError(f'Upstox trade P&L API request failed ({status_code or "unknown status"}).') from exc
+        except requests.Timeout as exc:
+            raise MarketDataError('Upstox trade P&L request timed out.') from exc
+        except requests.RequestException as exc:
+            raise MarketDataError('Upstox trade P&L network request failed.') from exc
+        except ValueError as exc:
+            raise MarketDataError('Upstox returned an invalid trade P&L response.') from exc
+        data = payload.get('data') if isinstance(payload, dict) else None
+        if not isinstance(payload, dict) or payload.get('status') != 'success' or not isinstance(data, expected_data_type):
+            raise MarketDataError('Upstox did not return a valid trade P&L response.')
+        return data, payload
+
+    def trade_profit_loss_metadata(self, segment, financial_year, from_date=None, to_date=None):
+        params = {'segment': segment, 'financial_year': financial_year}
+        if from_date:
+            params['from_date'] = from_date
+        if to_date:
+            params['to_date'] = to_date
+        data, _ = self._trade_profit_loss_request('/v2/trade/profit-loss/metadata', params, dict)
+        return data
+
+    def trade_profit_loss_data(self, segment, financial_year, page_number=1, page_size=100, from_date=None, to_date=None):
+        params = {
+            'segment': segment,
+            'financial_year': financial_year,
+            'page_number': int(page_number),
+            'page_size': int(page_size),
+        }
+        if from_date:
+            params['from_date'] = from_date
+        if to_date:
+            params['to_date'] = to_date
+        data, payload = self._trade_profit_loss_request('/v2/trade/profit-loss/data', params, list)
+        metadata = payload.get('metadata') or {}
+        if not isinstance(metadata, dict):
+            raise MarketDataError('Upstox returned invalid trade P&L pagination metadata.')
+        return {'trades': data, 'metadata': metadata}
+
+    def trade_profit_loss_charges(self, segment, financial_year, from_date=None, to_date=None):
+        params = {'segment': segment, 'financial_year': financial_year}
+        if from_date:
+            params['from_date'] = from_date
+        if to_date:
+            params['to_date'] = to_date
+        data, _ = self._trade_profit_loss_request('/v2/trade/profit-loss/charges', params, dict)
+        return data
+
     def historical_trades(self, start_date, end_date, segment=None, page_number=1, page_size=100):
         """Fetch one page of executed Upstox trade history (read-only)."""
         self._require_token()
