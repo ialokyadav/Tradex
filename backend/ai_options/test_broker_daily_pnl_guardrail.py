@@ -70,7 +70,7 @@ class BrokerDailyPnLGuardrailTests(TestCase):
     def test_broker_daily_loss_blocks_new_risk(self, get_provider):
         provider = Mock()
         provider.portfolio_snapshot.return_value = {
-            'positions': [{'quantity': 1, 'pnl': -1250}],
+            'positions': [{'quantity': 1, 'pnl': -1250, 'realised': -250, 'unrealised': -1000}],
         }
         get_provider.return_value = provider
         context = _user_risk_context(self.user, self.profile)
