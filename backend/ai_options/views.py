@@ -1638,7 +1638,9 @@ class BrokerPortfolioFundsView(APIView):
             }, status=status.HTTP_400_BAD_REQUEST)
 
         def object_value(parent, key):
-            value = parent.get(key) if isinstance(parent, dict) else None
+            if not isinstance(parent, dict):
+                raise MarketDataError('Upstox V3 funds response contains an invalid parent section for ' + key + '.')
+            value = parent.get(key)
             if value is None:
                 return {}
             if not isinstance(value, dict):
@@ -1688,9 +1690,11 @@ class BrokerPortfolioFundsView(APIView):
             data = get_provider('upstox').funds_and_margin_v3()
             available = object_value(data, 'available_to_trade')
             cash = object_value(available, 'cash_available_to_trade')
+            pledge = object_value(available, 'pledge_available_to_trade')
+            if not cash or not pledge:
+                raise MarketDataError('Upstox V3 funds response is missing cash or pledged available-to-trade details.')
             cash_balance = object_value(cash, 'cash')
             cash_used = margin_used(object_value(cash, 'margin_used'), include_loss=True)
-            pledge = object_value(available, 'pledge_available_to_trade')
             pledge_source = object_value(pledge, 'margin_from_pledge')
             pledge_used = margin_used(object_value(pledge, 'margin_used'))
             unavailable = object_value(data, 'unavailable_to_trade')
