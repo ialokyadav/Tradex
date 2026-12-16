@@ -216,6 +216,33 @@ class ProviderSelectionTests(SimpleTestCase):
 
 
 class UpstoxDerivativeHistoryInstrumentTests(SimpleTestCase):
+    def test_margin_master_normalizes_commodity_and_currency_underlying_types(self):
+        cache.delete('tradex_upstox_margin_instrument_master_v1')
+        provider = UpstoxMarketDataProvider()
+        response = Mock()
+        response.content = gzip.compress(json.dumps([
+            {
+                'segment': 'MCX_FO', 'instrument_type': 'FUT',
+                'instrument_key': 'MCX_FO|GOLDM', 'trading_symbol': 'GOLDM FUT',
+                'underlying_type': 'COM', 'underlying_symbol': 'GOLD',
+                'lot_size': 100, 'expiry': '2027-01-05',
+            },
+            {
+                'segment': 'NCD_FO', 'instrument_type': 'FUT',
+                'instrument_key': 'NCD_FO|USDINR', 'trading_symbol': 'USDINR FUT',
+                'underlying_type': 'CUR', 'underlying_symbol': 'USDINR',
+                'lot_size': 1000, 'expiry': '2027-01-27',
+            },
+        ]).encode('utf-8'))
+        response.raise_for_status = Mock()
+        provider.session.get = Mock(return_value=response)
+        rows = provider._margin_instrument_master()
+        by_key = {item['instrument_key']: item for item in rows}
+        self.assertEqual(by_key['MCX_FO|GOLDM']['underlying_type'], 'COMMODITY')
+        self.assertEqual(by_key['NCD_FO|USDINR']['underlying_type'], 'CURRENCY')
+        self.assertEqual(by_key['MCX_FO|GOLDM']['expiry'], '2027-01-05')
+        cache.delete('tradex_upstox_margin_instrument_master_v1')
+
     def test_instrument_lookup_includes_contract_specific_mcx_and_currency_futures(self):
         cache.delete('tradex_upstox_instrument_keys_v3')
         provider = UpstoxMarketDataProvider()
