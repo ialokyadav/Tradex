@@ -293,7 +293,7 @@ def strategy_risk_profile(legs):
     for leg in legs:
         kind = str(leg.get('type', '')).upper()
         side = str(leg.get('side', '')).upper()
-        strike = _finite_number(leg['strike'], 'strike')
+        strike = _finite_number(leg.get('strike', 0) or 0, 'strike')
         premium = _finite_number(leg['premium'], 'premium')
         raw_quantity = _finite_number(leg['quantity'], 'quantity')
         if not raw_quantity.is_integer():
