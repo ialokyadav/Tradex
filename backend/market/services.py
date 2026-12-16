@@ -140,6 +140,51 @@ class UpstoxMarketDataProvider:
             'metadata': metadata or {},
         }
 
+    def historical_trade_charges(self, from_date, to_date, segment, financial_year):
+        """Fetch Upstox's official aggregate trade-charge breakdown for one segment and FY."""
+        self._require_token()
+        params = {
+            'from_date': str(from_date),
+            'to_date': str(to_date),
+            'segment': str(segment).upper(),
+            'financial_year': str(financial_year),
+        }
+        try:
+            response = self.session.get(
+                f'{self.base_url}/v2/trade/profit-loss/charges',
+                params=params,
+                headers={
+                    'Accept': 'application/json',
+                    'Content-Type': 'application/json',
+                    'Authorization': f'Bearer {self.access_token}',
+                },
+                timeout=self.timeout,
+            )
+            response.raise_for_status()
+            payload = response.json()
+        except requests.HTTPError as exc:
+            status_code = exc.response.status_code if exc.response is not None else None
+            if status_code == 401:
+                raise MarketDataError('Upstox rejected the access token for trade-charge history.') from exc
+            if status_code == 403:
+                raise MarketDataError('Upstox denied trade-charge history access. Check account/API permissions.') from exc
+            if status_code == 429:
+                raise MarketDataError('Upstox trade-charge history rate limit reached. Wait before requesting another report.') from exc
+            raise MarketDataError(f'Upstox trade-charge history request failed ({status_code or "unknown status"}).') from exc
+        except requests.Timeout as exc:
+            raise MarketDataError('Upstox trade-charge history request timed out.') from exc
+        except requests.RequestException as exc:
+            raise MarketDataError('Upstox trade-charge history network request failed.') from exc
+        except ValueError as exc:
+            raise MarketDataError('Upstox returned an invalid trade-charge response.') from exc
+        if not isinstance(payload, dict) or payload.get('status') != 'success':
+            raise MarketDataError('Upstox did not return a valid trade-charge report.')
+        data = payload.get('data')
+        breakdown = data.get('charges_breakdown') if isinstance(data, dict) else None
+        if not isinstance(breakdown, dict):
+            raise MarketDataError('Upstox trade-charge report is missing its charges breakdown.')
+        return breakdown
+
     def funds_and_margin_v3(self):
         """Fetch the official Upstox V3 account funds and margin breakdown (read-only)."""
         self._require_token()

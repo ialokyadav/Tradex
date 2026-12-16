@@ -3751,3 +3751,53 @@ class BrokerFillJournalReconciliationTests(TestCase):
         }, format='json')
         self.assertEqual(response.status_code, 404)
 
+
+
+class BrokerTradeChargesViewTests(TestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(
+            username='broker-charges-owner', password='test-password-123', is_staff=True,
+        )
+        self.client = APIClient()
+        self.client.force_authenticate(user=self.user)
+
+    @patch('ai_options.views.get_provider')
+    def test_returns_validated_official_aggregate_segment_charges(self, get_provider_mock):
+        get_provider_mock.return_value.historical_trade_charges.return_value = {
+            'total': 123.45,
+            'brokerage': 50,
+            'taxes': {'gst': 9, 'stt': 20, 'stamp_duty': 2},
+            'charges': {'transaction': 3, 'clearing': 0, 'ipft': None, 'others': 0, 'sebi_turnover': 0.1, 'demat_transaction': 39.35},
+        }
+        response = self.client.get('/api/options/portfolio/broker/trade-charges/?start_date=2026-04-01&end_date=2026-12-16&segment=FO')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['financial_year'], '2627')
+        self.assertEqual(response.data['charges_breakdown']['total'], 123.45)
+        self.assertEqual(response.data['charges_breakdown']['taxes']['gst'], 9)
+        self.assertEqual(response.data['allocation'], 'AGGREGATE_SEGMENT_PERIOD_ONLY')
+        get_provider_mock.return_value.historical_trade_charges.assert_called_once_with(
+            from_date='01-04-2026',
+            to_date='16-12-2026',
+            segment='FO',
+            financial_year='2627',
+        )
+
+    def test_rejects_date_range_crossing_financial_year(self):
+        response = self.client.get('/api/options/portfolio/broker/trade-charges/?start_date=2026-03-31&end_date=2026-04-01&segment=FO')
+        self.assertEqual(response.status_code, 400)
+
+    def test_rejects_yahoo_for_account_trade_charges(self):
+        response = self.client.get('/api/options/portfolio/broker/trade-charges/?provider=yahoo&start_date=2026-04-01&end_date=2026-12-16&segment=FO')
+        self.assertEqual(response.status_code, 400)
+
+    @patch('ai_options.views.get_provider')
+    def test_invalid_negative_charge_is_reported_unavailable(self, get_provider_mock):
+        get_provider_mock.return_value.historical_trade_charges.return_value = {
+            'total': -1,
+            'brokerage': 0,
+            'taxes': {},
+            'charges': {},
+        }
+        response = self.client.get('/api/options/portfolio/broker/trade-charges/?start_date=2026-04-01&end_date=2026-12-16&segment=FO')
+        self.assertEqual(response.status_code, 503)
+

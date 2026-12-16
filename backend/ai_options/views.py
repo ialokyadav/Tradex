@@ -2058,6 +2058,92 @@ class BrokerTradeFillLinkView(APIView):
             })
 
 
+class BrokerTradeChargesView(APIView):
+    """Read-only aggregate official Upstox charges for one segment within one financial year."""
+    permission_classes = [IsAuthenticated, IsBrokerAccountUser]
+
+    def get(self, request):
+        provider_name = str(request.query_params.get('provider', 'upstox')).lower()
+        if provider_name != 'upstox':
+            return Response({
+                'source': provider_name,
+                'status': 'UNAVAILABLE',
+                'detail': 'Official broker trade charges are available only through Upstox.',
+            }, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            start_date = date.fromisoformat(str(request.query_params.get('start_date') or ''))
+            end_date = date.fromisoformat(str(request.query_params.get('end_date') or ''))
+        except ValueError:
+            return Response({'detail': 'Provide start_date and end_date in YYYY-MM-DD format.'}, status=status.HTTP_400_BAD_REQUEST)
+        segment = str(request.query_params.get('segment') or 'FO').upper().strip()
+        if segment not in ('EQ', 'FO', 'COM', 'CD'):
+            return Response({'detail': 'segment must be EQ, FO, COM or CD for the official charges API.'}, status=status.HTTP_400_BAD_REQUEST)
+        if start_date > end_date or end_date > timezone.localdate():
+            return Response({'detail': 'Charge report dates must be ordered and cannot be future-dated.'}, status=status.HTTP_400_BAD_REQUEST)
+        start_fy = start_date.year if start_date.month >= 4 else start_date.year - 1
+        end_fy = end_date.year if end_date.month >= 4 else end_date.year - 1
+        if start_fy != end_fy:
+            return Response({'detail': 'Upstox trade-charge reports require the full date range to fall within one Indian financial year.'}, status=status.HTTP_400_BAD_REQUEST)
+        financial_year = f'{start_fy % 100:02d}{(start_fy + 1) % 100:02d}'
+
+        def amount(parent, key, required=False):
+            if not isinstance(parent, dict):
+                raise MarketDataError('Upstox trade-charge breakdown contains an invalid ' + key + ' section.')
+            raw = parent.get(key)
+            if raw in (None, ''):
+                if required:
+                    raise MarketDataError('Upstox trade-charge breakdown is missing ' + key + '.')
+                return None
+            try:
+                value = Decimal(str(raw))
+                if not value.is_finite() or value < 0:
+                    raise InvalidOperation
+                return round(float(value), 4)
+            except (InvalidOperation, TypeError, ValueError, OverflowError) as exc:
+                raise MarketDataError('Upstox trade-charge field ' + key + ' is invalid.') from exc
+
+        try:
+            breakdown = get_provider('upstox').historical_trade_charges(
+                from_date=start_date.strftime('%d-%m-%Y'),
+                to_date=end_date.strftime('%d-%m-%Y'),
+                segment=segment,
+                financial_year=financial_year,
+            )
+            taxes = breakdown.get('taxes') or {}
+            charges = breakdown.get('charges') or {}
+            normalized = {
+                'total': amount(breakdown, 'total', required=True),
+                'brokerage': amount(breakdown, 'brokerage'),
+                'taxes': {
+                    'gst': amount(taxes, 'gst'),
+                    'stt': amount(taxes, 'stt'),
+                    'stamp_duty': amount(taxes, 'stamp_duty'),
+                },
+                'charges': {
+                    'transaction': amount(charges, 'transaction'),
+                    'clearing': amount(charges, 'clearing'),
+                    'ipft': amount(charges, 'ipft'),
+                    'others': amount(charges, 'others'),
+                    'sebi_turnover': amount(charges, 'sebi_turnover'),
+                    'demat_transaction': amount(charges, 'demat_transaction'),
+                },
+            }
+            return Response({
+                'source': 'upstox',
+                'status': 'AVAILABLE',
+                'segment': segment,
+                'start_date': start_date.isoformat(),
+                'end_date': end_date.isoformat(),
+                'financial_year': financial_year,
+                'charges_breakdown': normalized,
+                'allocation': 'AGGREGATE_SEGMENT_PERIOD_ONLY',
+                'disclaimer': 'These are official broker charges aggregated for the selected segment and date range, not per-trade allocations. Trade-level net P&L cannot be derived by assigning this total to an individual journal trade. Use the report as an account-level reconciliation total.',
+            })
+        except MarketDataError as exc:
+            return Response({'source': 'upstox', 'status': 'UNAVAILABLE', 'detail': str(exc)},
+                            status=status.HTTP_503_SERVICE_UNAVAILABLE)
+
+
 class BrokerPortfolioFundsView(APIView):
     """Authenticated read-only account funds and margin breakdown from Upstox V3."""
     permission_classes = [IsAuthenticated, IsBrokerAccountUser]
