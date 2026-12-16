@@ -197,3 +197,5 @@ This branch is a substantial enterprise-grade private trading workstation founda
 - [x] Combined portfolio sector and asset-class aggregation across cash holdings and supported equity/index derivatives (sector metadata remains explicitly unclassified when unknown).
 
 - [ ] Upstox cross-asset derivatives risk covers equity/index options and futures plus MCX commodity and NSE/BSE currency futures; commodity/currency futures require a valid broker position multiplier and fresh exchange quote; unsupported option/rate products remain explicitly excluded.
+
+- [ ] Shared live-feed workspace synchronization: browser-received tick freshness is the common source for stream health, watchlist prices/alerts, charts, options quotes and SMC selected-symbol LTP; breadth displays stream health separately while retaining REST aggregate snapshots.
