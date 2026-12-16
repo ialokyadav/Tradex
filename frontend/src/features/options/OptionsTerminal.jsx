@@ -90,6 +90,9 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
   const [historyFilter, setHistoryFilter] = useState({ strike: '', option_type: 'CE' });
   const [chargeResult, setChargeResult] = useState(null);
   const [marginProduct, setMarginProduct] = useState('I');
+  const [marginContracts, setMarginContracts] = useState([]);
+  const [marginContractsLoading, setMarginContractsLoading] = useState(false);
+  const [marginContractSearch, setMarginContractSearch] = useState('');
   const [marginLegs, setMarginLegs] = useState([{ instrument_key: '', quantity: '', transaction_type: 'BUY', price: '' }]);
   const [marginEstimate, setMarginEstimate] = useState(null);
   const [marginEstimateLoading, setMarginEstimateLoading] = useState(false);
@@ -315,22 +318,38 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
     }
   }, [provider, scannerType, scannerMinOi, scannerMinVolume, scannerMaxSpread, scannerMaxAtmDistance, scannerMinIv, scannerMaxIv, scannerMinVolumeOiRatio, scannerMinScore, scannerActivityWeight, scannerOiWeight, scannerIvBonus, expiry, scannerData]);
 
+  async function loadMarginContracts() {
+    if (provider !== 'upstox') {
+      setMarginContracts([]);
+      setError('The official multi-asset contract master is available only through Upstox.');
+      return;
+    }
+    setMarginContractsLoading(true);
+    setError('');
+    try {
+      const response = await fetch(`${API}/api/options/contracts/?provider=upstox&scope=margin`);
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Upstox multi-asset contract master unavailable.');
+      setMarginContracts(data.contracts || []);
+      setMarginContractSearch('');
+    } catch (err) { setError(err.message); }
+    finally { setMarginContractsLoading(false); }
+  }
+
   async function estimateBrokerMargin(event) {
     event.preventDefault();
     const token = localStorage.getItem('tradex_token');
     if (!token) { setError('Sign in to request your account-linked Upstox margin estimate.'); return; }
-    if (provider !== 'upstox') { setError('Official basket margin estimates require Upstox. Yahoo Finance has no margin API.'); return; }
-    const selectedContracts = marginLegs.map(leg => contracts?.contracts?.find(item => item.instrument_key === leg.instrument_key));
-    if (selectedContracts.some(item => !item)) { setError('Select a valid NIFTY option contract for every margin leg.'); return; }
-    const selectedExpiry = selectedContracts[0].expiry;
-    if (selectedContracts.some(item => item.expiry !== selectedExpiry)) { setError('All margin legs must use the same expiry.'); return; }
+    if (provider !== 'upstox') { setError('Official broker margin estimates require Upstox. Yahoo Finance has no margin API.'); return; }
+    const selectedContracts = marginLegs.map(leg => marginContracts.find(item => item.instrument_key === leg.instrument_key));
+    if (selectedContracts.some(item => !item)) { setError('Select a supported equity/index F&O, currency future or commodity future contract for every margin leg.'); return; }
     setMarginEstimateLoading(true); setMarginEstimate(null); setError('');
     try {
       const response = await fetch(`${API}/api/options/risk/margin-estimate/`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Token ${token}` },
         body: JSON.stringify({
-          provider: 'upstox', expiry: selectedExpiry, product: marginProduct,
+          provider: 'upstox', product: marginProduct,
           instruments: marginLegs.map(leg => ({
             instrument_key: leg.instrument_key,
             quantity: Number(leg.quantity),
@@ -351,7 +370,7 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
       if (i !== index) return leg;
       const next = { ...leg, [field]: value };
       if (field === 'instrument_key') {
-        const contract = contracts?.contracts?.find(item => item.instrument_key === value);
+        const contract = marginContracts.find(item => item.instrument_key === value);
         if (contract) next.quantity = String(contract.lot_size);
       }
       return next;
