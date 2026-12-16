@@ -108,6 +108,8 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
   const [riskForm, setRiskForm] = useState({ side: 'BUY', capital: '100000', risk_percent: '1', entry: '100', stop_loss: '75', lot_size: '25' });
   const [riskPolicy, setRiskPolicy] = useState({ risk_percent: '1', default_lot_size: '25', max_daily_loss: '', max_weekly_loss: '', max_trades_per_day: '', cooldown_minutes: '0', max_exposure: '', kill_switch_enabled: false, use_broker_daily_pnl: false });
   const [riskContext, setRiskContext] = useState(null);
+  const [brokerFundsMargin, setBrokerFundsMargin] = useState(null);
+  const [brokerFundsMarginLoading, setBrokerFundsMarginLoading] = useState(false);
   const [riskPolicySaving, setRiskPolicySaving] = useState(false);
   const [riskPresets, setRiskPresets] = useState([]);
   const [riskPresetName, setRiskPresetName] = useState('');
@@ -934,6 +936,22 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
     try { const response = await fetch(`${API}/api/options/alerts/${id}/`, { method: 'DELETE', headers: { Authorization: `Token ${token}` } }); if (!response.ok && response.status !== 204) throw new Error('Unable to delete alert.'); await loadAlerts(); } catch (err) { setError(err.message); }
   }
 
+  async function loadBrokerFundsMargin() {
+    const token = localStorage.getItem('tradex_token');
+    if (!token) { setError('Sign in to view your Upstox account funds and margin.'); return; }
+    if (provider !== 'upstox') { setError('Switch to Upstox to view broker account funds and margin.'); return; }
+    setBrokerFundsMarginLoading(true); setBrokerFundsMargin(null); setError('');
+    try {
+      const response = await fetch(\`\${API}/api/options/portfolio/broker/funds-margin/\`, {
+        headers: { Authorization: \`Token \${token}\` },
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Upstox funds and margin snapshot unavailable.');
+      setBrokerFundsMargin(data);
+    } catch (err) { setError(err.message); }
+    finally { setBrokerFundsMarginLoading(false); }
+  }
+
   async function loadRiskPolicy() {
     const token = localStorage.getItem('tradex_token');
     if (!token) { setError('Sign in to load your personal risk controls.'); return; }
@@ -1568,6 +1586,32 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
     </>}
 
     {tab === 'risk' && <>
+      <section className="options-risk-policy">
+        <div className="options-panel-heading"><div><h3>Upstox funds &amp; margin</h3><p>Live read-only account balance and margin usage from Upstox V3.</p></div><button type="button" onClick={loadBrokerFundsMargin} disabled={brokerFundsMarginLoading}>{brokerFundsMarginLoading ? 'Refreshing…' : 'Refresh funds & margin'}</button></div>
+        {brokerFundsMargin ? brokerFundsMargin.status === 'AVAILABLE' ? <>
+          <div className="options-kpis">
+            <div><small>AVAILABLE TO TRADE</small><b>{money(brokerFundsMargin.available_to_trade.available_to_trade_total)}</b></div>
+            <div><small>CASH AVAILABLE</small><b>{money(brokerFundsMargin.available_to_trade.cash_available_to_trade)}</b></div>
+            <div><small>PLEDGE AVAILABLE</small><b>{money(brokerFundsMargin.available_to_trade.pledge_available_to_trade)}</b></div>
+            <div><small>TOTAL MARGIN USED</small><b>{money(brokerFundsMargin.available_to_trade.total_margin_used)}</b></div>
+            <div><small>CASH MARGIN USED</small><b>{money(brokerFundsMargin.available_to_trade.cash_margin_used)}</b></div>
+            <div><small>PLEDGE MARGIN USED</small><b>{money(brokerFundsMargin.available_to_trade.pledge_margin_used)}</b></div>
+          </div>
+          <h4>Cash margin breakdown</h4>
+          <div className="options-kpis">
+            <div><small>SPAN + EXPOSURE</small><b>{money(brokerFundsMargin.available_to_trade.cash_margin.span_exposure)}</b></div>
+            <div><small>VAR / ELM</small><b>{money(brokerFundsMargin.available_to_trade.cash_margin.var_elm)}</b></div>
+            <div><small>OPTION PREMIUM USED</small><b>{money(brokerFundsMargin.available_to_trade.cash_margin.premium_present)}</b></div>
+            <div><small>DELIVERY MARGIN</small><b>{money(brokerFundsMargin.available_to_trade.cash_margin.delivery_total)}</b></div>
+            <div><small>REALISED LOSS</small><b>{money(brokerFundsMargin.available_to_trade.cash_margin.realised_loss)}</b></div>
+            <div><small>UNREALISED LOSS</small><b>{money(brokerFundsMargin.available_to_trade.cash_margin.unrealised_loss)}</b></div>
+          </div>
+          <p className="options-footnote">Unsettled profit: today {money(brokerFundsMargin.unavailable_to_trade.unsettled_profit_today)} · previous days {money(brokerFundsMargin.unavailable_to_trade.unsettled_profit_previous_days)}. These unavailable-to-trade amounts are kept separate from available funds.</p>
+          <p className="options-footnote">{brokerFundsMargin.method} {brokerFundsMargin.limitations?.join(' ')}</p>
+          <p className="options-footnote">Captured {brokerFundsMargin.captured_at ? new Date(brokerFundsMargin.captured_at).toLocaleTimeString('en-IN') : '—'} · {brokerFundsMargin.source?.toUpperCase()}.</p>
+        </> : <div className="options-empty">{brokerFundsMargin.detail || 'Funds and margin data is incomplete.'}{brokerFundsMargin.missing_fields?.length ? <p>Missing: {brokerFundsMargin.missing_fields.join(', ')}</p> : null}</div> : <div className="options-empty">Refresh to retrieve the actual Upstox funds and margin snapshot. This does not place or modify orders.</div>}
+      </section>
+
       <section className="options-risk-policy">
         <div className="options-panel-heading"><div><h3>Personal risk policy</h3><p>Limits are enforced by the server. Enable the Upstox broker P&amp;L guardrail to include current open and closed position P&amp;L in your daily loss cap.</p></div><button type="button" onClick={loadRiskPolicy}>Refresh policy</button></div>
         <form className="options-toolbar strategy-inputs" onSubmit={saveRiskPolicy}>
