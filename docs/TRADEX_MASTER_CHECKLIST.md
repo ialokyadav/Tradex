@@ -77,6 +77,7 @@ Legend:
 - [x] Successful Upstox chain reads are stored as append-only snapshots with a 15-minute duplicate guard.
 - [x] Chain-history endpoint and UI for archived chain and selected contract history; history starts at the first local capture and does not backfill old exchange data.
 - [x] Upstox option-contract master with CE/PE, expiry, strike, lot size, tick size, freeze quantity and validation.
+- [x] Contract Master has a separate persisted Off/1h/6h/12h/24h refresh policy, active only while its workspace is open; refreshes are Upstox-only, validate required contract fields and duplicate instrument keys, preserve the last valid snapshot on failure, and show data age/stale status. Yahoo explicitly reports unsupported contract data.
 - [x] Broker-returned Greeks where present and Black–Scholes–Merton Greek calculator.
 - [x] Bounded spot/volatility Greeks sensitivity surface.
 - [x] Strategy presets including long call/put, vertical spreads, straddle, strangle, iron condor and butterfly; preset legs use actual loaded chain prices in the UI.
