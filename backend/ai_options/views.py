@@ -1017,7 +1017,9 @@ class SmartAlertEventListView(APIView):
 
 
 def _broker_fill_reconciliation(trade):
-    fills = list(trade.broker_fills.all())
+    fills = getattr(trade, 'broker_fills_cache', None)
+    if fills is None:
+        fills = list(trade.broker_fills.all())
     entry_fills = [item for item in fills if item.journal_role == BrokerTradeFill.ENTRY]
     exit_fills = [item for item in fills if item.journal_role == BrokerTradeFill.EXIT]
     entry_quantity = sum(item.quantity for item in entry_fills)
