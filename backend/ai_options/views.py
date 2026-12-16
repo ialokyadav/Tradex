@@ -66,7 +66,7 @@ class OptionChainHistoryView(APIView):
         provider = request.query_params.get('provider', 'upstox').lower()
         if provider != 'upstox':
             return Response({
-                'source': provider,
+                'source': provider_name,
                 'status': 'UNAVAILABLE',
                 'detail': 'NIFTY option-chain history is archived only from the supported Upstox option-chain feed.',
                 'snapshots': [],
@@ -1287,7 +1287,7 @@ class OptionMarginEstimateView(APIView):
                 freeze_quantity = Decimal(str(freeze_raw)) if freeze_raw not in (None, '') else None
                 if not lot_size.is_finite() or lot_size <= 0:
                     raise InvalidOperation
-                if freeze_quantity is not None and (not freeze_quantity.is_finite() or freeze_quantity < 0):
+                if freeze_quantity is None or not freeze_quantity.is_finite() or freeze_quantity <= 0:
                     raise InvalidOperation
             except (TypeError, ValueError, InvalidOperation, OverflowError):
                 return Response({'detail': f'Instrument {instrument_key} has invalid expiry or lot/freeze metadata in the Upstox master.'},
@@ -1314,7 +1314,7 @@ class OptionMarginEstimateView(APIView):
             if quantity <= 0 or quantity > 2_147_483_647 or Decimal(quantity) % lot_size != 0:
                 return Response({'detail': f'Instrument {instrument_key}: quantity must be a positive multiple of lot size {lot_size}.'},
                                 status=status.HTTP_400_BAD_REQUEST)
-            if freeze_quantity and quantity > freeze_quantity:
+            if quantity > freeze_quantity:
                 return Response({'detail': f'Instrument {instrument_key}: quantity exceeds freeze quantity {freeze_quantity}.'},
                                 status=status.HTTP_400_BAD_REQUEST)
             leg = {
