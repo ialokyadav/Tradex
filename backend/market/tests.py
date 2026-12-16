@@ -226,6 +226,94 @@ class YahooFinanceProviderTests(SimpleTestCase):
         self.assertEqual(provider._ticker_symbol('NIFTY 50'), '^NSEI')
         self.assertEqual(provider._ticker_symbol('BANK NIFTY'), '^NSEBANK')
 
+    def test_number_rejects_missing_malformed_and_non_finite_values(self):
+        provider = YahooFinanceProvider()
+
+        self.assertEqual(provider._number('123.45'), 123.45)
+        self.assertEqual(provider._number(100), 100.0)
+        self.assertIsNone(provider._number(None))
+        self.assertIsNone(provider._number('invalid'))
+        self.assertIsNone(provider._number(float('nan')))
+        self.assertIsNone(provider._number(float('inf')))
+        self.assertIsNone(provider._number(float('-inf')))
+        self.assertEqual(provider._number(float('nan'), 0.0), 0.0)
+
+    def test_volume_label_handles_malformed_and_non_finite_values(self):
+        provider = YahooFinanceProvider()
+
+        self.assertEqual(provider._volume_label(1500), '2K')
+        self.assertEqual(provider._volume_label(None), '0')
+        self.assertEqual(provider._volume_label('invalid'), '0')
+        self.assertEqual(provider._volume_label(float('nan')), '0')
+        self.assertEqual(provider._volume_label(float('inf')), '0')
+
+    def test_quote_ignores_invalid_close_rows_and_fast_info_values(self):
+        provider = YahooFinanceProvider()
+        frame = pd.DataFrame({
+            'Close': [100.0, float('nan'), float('inf'), 105.0],
+            'High': [102.0, 0.0, 0.0, 107.0],
+            'Low': [99.0, 0.0, 0.0, 103.0],
+            'Volume': [1000, 0, 0, 2000],
+        })
+
+        ticker = type('Ticker', (), {
+            'fast_info': {
+                'last_price': float('nan'),
+                'previous_close': float('inf'),
+                'day_high': 'invalid',
+                'day_low': float('-inf'),
+                'last_volume': float('nan'),
+            }
+        })()
+        provider._history = lambda *args, **kwargs: (ticker, frame)
+
+        quote = provider._quote('SBIN')
+
+        self.assertEqual(quote['price'], 105.0)
+        self.assertEqual(quote['change'], 5.0)
+        self.assertEqual(quote['high'], 107.0)
+        self.assertEqual(quote['low'], 103.0)
+        self.assertEqual(quote['volume'], '2K')
+
+    def test_quote_rejects_history_without_any_valid_close(self):
+        provider = YahooFinanceProvider()
+        frame = pd.DataFrame({
+            'Close': [float('nan'), float('inf'), -10.0],
+            'High': [0.0, 0.0, 0.0],
+            'Low': [0.0, 0.0, 0.0],
+            'Volume': [0, 0, 0],
+        })
+        provider._history = lambda *args, **kwargs: (None, frame)
+
+        with self.assertRaisesMessage(MarketDataError, 'invalid price'):
+            provider._quote('SBIN')
+
+    def test_candles_filter_invalid_ohlc_and_normalize_invalid_volume(self):
+        provider = YahooFinanceProvider()
+        index = pd.date_range(
+            '2026-12-14 09:15',
+            periods=3,
+            freq='15min',
+            tz='Asia/Kolkata',
+        )
+        frame = pd.DataFrame(
+            {
+                'Open': [100.0, float('nan'), 102.0],
+                'High': [102.0, 103.0, 104.0],
+                'Low': [99.0, 100.0, 101.0],
+                'Close': [101.0, 102.0, 103.0],
+                'Volume': [1000, 1200, float('nan')],
+            },
+            index=index,
+        )
+        provider._history = lambda *args, **kwargs: (None, frame)
+
+        candles = provider.candles('SBIN', '15min', 10)
+
+        self.assertEqual(len(candles), 2)
+        self.assertEqual(candles[-1]['close'], 103.0)
+        self.assertEqual(candles[-1]['volume'], 0)
+
     def test_candles_are_normalized_from_yahoo_history(self):
         provider = YahooFinanceProvider()
         index = pd.date_range(
