@@ -79,6 +79,8 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
   const [brokerHoldingsRisk, setBrokerHoldingsRisk] = useState(null);
   const [brokerAggregateRisk, setBrokerAggregateRisk] = useState(null);
   const [brokerAggregateRiskLoading, setBrokerAggregateRiskLoading] = useState(false);
+  const [brokerHistoricalRisk, setBrokerHistoricalRisk] = useState(null);
+  const [brokerHistoricalRiskLoading, setBrokerHistoricalRiskLoading] = useState(false);
   const [brokerHoldingsRiskLoading, setBrokerHoldingsRiskLoading] = useState(false);
   const [brokerPortfolioGreeksLoading, setBrokerPortfolioGreeksLoading] = useState(false);
   const [brokerPortfolioStress, setBrokerPortfolioStress] = useState(null);
@@ -450,6 +452,22 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
       setBrokerAggregateRisk(data);
     } catch (err) { setError(err.message); }
     finally { setBrokerAggregateRiskLoading(false); }
+  }
+
+  async function loadBrokerHistoricalRisk() {
+    const token = localStorage.getItem('tradex_token');
+    if (!token) { setError('Sign in to calculate historical risk from your Upstox portfolio.'); return; }
+    if (provider !== 'upstox') { setError('Switch to Upstox to access your broker portfolio and calculate historical risk.'); return; }
+    setBrokerHistoricalRiskLoading(true); setBrokerHistoricalRisk(null); setError('');
+    try {
+      const response = await fetch(`${API}/api/options/portfolio/broker/historical-risk/?market_provider=${encodeURIComponent(provider)}`, {
+        headers: { Authorization: `Token ${token}` },
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Historical portfolio risk unavailable.');
+      setBrokerHistoricalRisk(data);
+    } catch (err) { setError(err.message); }
+    finally { setBrokerHistoricalRiskLoading(false); }
   }
 
   async function loadBrokerHoldingsRisk() {
@@ -1350,6 +1368,24 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
           <div><small>COMBINED GROSS DELTA-ADJUSTED</small><b>{money(brokerAggregateRisk.combined.summary.combined_gross_delta_adjusted_exposure)}</b></div>
           <div><small>COMBINED NET DELTA-ADJUSTED</small><b>{money(brokerAggregateRisk.combined.summary.combined_net_delta_adjusted_exposure)}</b></div>
         </div>
+        <div className="options-toolbar">
+          <button type="button" onClick={loadBrokerHistoricalRisk} disabled={brokerHistoricalRiskLoading || brokerAggregateRiskLoading}>
+            {brokerHistoricalRiskLoading ? 'Calculating historical VaR…' : 'Calculate historical VaR / Expected Shortfall'}
+          </button>
+        </div>
+        {brokerHistoricalRisk && <section className="options-risk-policy">
+          <div className="options-panel-heading"><div><h4>Historical portfolio risk</h4><p>{brokerHistoricalRisk.status} · {brokerHistoricalRisk.source?.toUpperCase()} historical candles · {brokerHistoricalRisk.observations || 0} aligned daily observations · {brokerHistoricalRisk.from_date || '—'} to {brokerHistoricalRisk.to_date || '—'}.</p></div><span className="options-status">READ-ONLY</span></div>
+          {brokerHistoricalRisk.status === 'AVAILABLE' ? <>
+            <div className="options-kpis">
+              <div><small>95% 1-DAY VaR</small><b>{money(brokerHistoricalRisk.risk?.['95']?.var_1d)}</b></div>
+              <div><small>95% EXPECTED SHORTFALL</small><b>{money(brokerHistoricalRisk.risk?.['95']?.expected_shortfall_1d)}</b></div>
+              <div><small>99% 1-DAY VaR</small><b>{money(brokerHistoricalRisk.risk?.['99']?.var_1d)}</b></div>
+              <div><small>99% EXPECTED SHORTFALL</small><b>{money(brokerHistoricalRisk.risk?.['99']?.expected_shortfall_1d)}</b></div>
+            </div>
+            <p className="options-footnote">Gross exposure: {money(brokerHistoricalRisk.gross_exposure)} · Net exposure: {money(brokerHistoricalRisk.net_exposure)} · Worst observed day: {money(brokerHistoricalRisk.worst_historical_day_pnl)} · Best observed day: {money(brokerHistoricalRisk.best_historical_day_pnl)}.</p>
+            <p className="options-footnote">{brokerHistoricalRisk.method} {brokerHistoricalRisk.limitations?.join(' ')}</p>
+          </> : <div className="options-empty">{brokerHistoricalRisk.detail || 'Historical risk could not be calculated.'}{brokerHistoricalRisk.missing_symbols?.length ? <p>Missing history: {brokerHistoricalRisk.missing_symbols.join(', ')}</p> : null}</div>}
+        </section>}
         <h4>Sector concentration</h4>
         {brokerAggregateRisk.equity.sector_breakdown?.length ? <div className="options-table-wrap"><table className="options-table"><thead><tr><th>SECTOR</th><th>INSTRUMENTS</th><th>GROSS VALUE</th><th>NET VALUE</th><th>GROSS WEIGHT</th></tr></thead><tbody>{brokerAggregateRisk.equity.sector_breakdown.map(item=><tr key={item.sector}><td>{item.sector}</td><td>{item.instrument_count}</td><td>{money(item.gross_market_value)}</td><td>{money(item.net_market_value)}</td><td>{item.gross_exposure_weight_percent == null ? '—' : fmt(item.gross_exposure_weight_percent)+'%'}</td></tr>)}</tbody></table></div> : <div className="options-empty">No eligible sector-classified cash equity or ETF holdings were returned.</div>}
         <p className="options-footnote">{brokerAggregateRisk.equity.sector_classification_source}</p>

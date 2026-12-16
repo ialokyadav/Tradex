@@ -618,6 +618,122 @@ def build_broker_derivatives_exposure(snapshot, provider, max_quote_age_seconds=
 
 
 
+def build_historical_portfolio_risk(exposure_by_symbol, return_series, min_observations=60, gross_exposure_total=None):
+    """Calculate empirical one-day VaR/ES from fully covered, aligned provider returns.
+
+    Exposure values are signed currency notionals. Missing symbols or insufficient
+    aligned history cause an explicit abstention; no partial portfolio VaR is emitted.
+    """
+    if not isinstance(exposure_by_symbol, dict) or not exposure_by_symbol:
+        return {
+            'status': 'NO_ELIGIBLE_EXPOSURES',
+            'observations': 0,
+            'missing_symbols': [],
+            'risk': {},
+            'detail': 'No eligible marked broker exposures were available.',
+        }
+
+    symbols = sorted(str(symbol) for symbol in exposure_by_symbol)
+    missing = [
+        symbol for symbol in symbols
+        if not isinstance(return_series.get(symbol), dict) or not return_series.get(symbol)
+    ]
+    if missing:
+        return {
+            'status': 'INCOMPLETE_COVERAGE',
+            'observations': 0,
+            'missing_symbols': missing,
+            'risk': {},
+            'detail': 'Historical risk was withheld because one or more open portfolio exposures have no usable history.',
+        }
+
+    common_dates = set(return_series[symbols[0]])
+    for symbol in symbols[1:]:
+        common_dates.intersection_update(return_series[symbol])
+    dates = sorted(common_dates)
+    if len(dates) < int(min_observations):
+        return {
+            'status': 'INSUFFICIENT_HISTORY',
+            'observations': len(dates),
+            'missing_symbols': [],
+            'risk': {},
+            'detail': f'At least {int(min_observations)} aligned daily return observations are required.',
+        }
+
+    portfolio_pnl = []
+    for day in dates:
+        pnl = 0.0
+        for symbol in symbols:
+            try:
+                exposure = float(exposure_by_symbol[symbol])
+                daily_return = float(return_series[symbol][day])
+            except (TypeError, ValueError, OverflowError, KeyError):
+                return {
+                    'status': 'INVALID_HISTORY',
+                    'observations': 0,
+                    'missing_symbols': [symbol],
+                    'risk': {},
+                    'detail': 'A non-numeric exposure or return was found; historical risk was withheld.',
+                }
+            if not isfinite(exposure) or not isfinite(daily_return):
+                return {
+                    'status': 'INVALID_HISTORY',
+                    'observations': 0,
+                    'missing_symbols': [symbol],
+                    'risk': {},
+                    'detail': 'A non-finite exposure or return was found; historical risk was withheld.',
+                }
+            pnl += exposure * daily_return
+        portfolio_pnl.append(pnl)
+
+    losses = sorted(-value for value in portfolio_pnl)
+
+    def percentile(values, probability):
+        position = (len(values) - 1) * probability
+        lower = int(position)
+        upper = min(lower + 1, len(values) - 1)
+        weight = position - lower
+        return values[lower] * (1 - weight) + values[upper] * weight
+
+    risk = {}
+    for confidence in (0.95, 0.99):
+        var_value = percentile(losses, confidence)
+        tail = [loss for loss in losses if loss >= var_value]
+        risk[str(int(confidence * 100))] = {
+            'confidence_percent': confidence * 100,
+            'var_1d': round(var_value, 2),
+            'expected_shortfall_1d': round(sum(tail) / len(tail), 2),
+            'tail_observations': len(tail),
+        }
+
+    return {
+        'status': 'AVAILABLE',
+        'observations': len(dates),
+        'from_date': dates[0],
+        'to_date': dates[-1],
+        'symbols': symbols,
+        'gross_exposure': round(
+            float(gross_exposure_total)
+            if gross_exposure_total is not None and isfinite(float(gross_exposure_total))
+            else sum(abs(float(value)) for value in exposure_by_symbol.values()),
+            2,
+        ),
+        'net_exposure': round(sum(float(value) for value in exposure_by_symbol.values()), 2),
+        'average_daily_pnl': round(sum(portfolio_pnl) / len(portfolio_pnl), 2),
+        'worst_historical_day_pnl': round(min(portfolio_pnl), 2),
+        'best_historical_day_pnl': round(max(portfolio_pnl), 2),
+        'risk': risk,
+        'missing_symbols': [],
+        'method': 'Empirical historical simulation using aligned provider daily close-to-close returns. Each daily portfolio P&L is the sum of signed current exposure × historical underlying return. VaR is the empirical loss percentile; expected shortfall is the average observed loss at or beyond that percentile.',
+        'limitations': [
+            'This is a one-day historical sensitivity estimate using today’s positions and exposures; it is not a forecast or guarantee.',
+            'Derivative exposures are delta-notional approximations. Historical option repricing, gamma, vega, theta, changing Greeks, basis, margin and liquidation effects are excluded.',
+            'All exposure symbols must have aligned historical data. The endpoint abstains rather than silently dropping an uncovered position.',
+            'Historical relationships can change; the selected lookback may not represent future market regimes or extreme events absent from the sample.',
+        ],
+    }
+
+
 def build_cross_asset_stress_scenarios(equity_result, derivatives_result):
     """Estimate first-order cross-asset P&L under explicit sector/underlying shocks.
 
