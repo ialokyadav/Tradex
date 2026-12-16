@@ -2418,6 +2418,100 @@ class BrokerPortfolioMarginEstimateAPITests(TestCase):
         self.assertEqual(response.status_code, 403)
 
 
+class BrokerRealizedPnLAPITests(TestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(
+            username='broker-realized-pnl', password='test-password-123', is_staff=True,
+        )
+        self.client = APIClient()
+        self.client.force_authenticate(user=self.user)
+        today = date.today()
+        self.end_date = today.isoformat()
+        self.fy_start = date(today.year if today.month >= 4 else today.year - 1, 4, 1)
+        self.start_date = self.fy_start.isoformat()
+
+    @patch('ai_options.views.get_provider')
+    def test_returns_trade_wise_gross_pnl_and_separate_period_charges(self, get_provider_mock):
+        provider = get_provider_mock.return_value
+        provider.trade_profit_loss_metadata.return_value = {'trades_count': 2, 'page_size_limit': 5000}
+        provider.trade_profit_loss_data.return_value = {
+            'trades': [
+                {
+                    'scrip_name': 'NIFTY', 'isin': '', 'trade_type': 'OPT',
+                    'quantity': 25, 'buy_date': '01-04-2026', 'buy_average': 100,
+                    'sell_date': '02-04-2026', 'sell_average': 120,
+                    'buy_amount': 2500, 'sell_amount': 3000,
+                },
+                {
+                    'scrip_name': 'BANKNIFTY', 'isin': '', 'trade_type': 'OPT',
+                    'quantity': 15, 'buy_date': '03-04-2026', 'buy_average': 200,
+                    'sell_date': '04-04-2026', 'sell_average': 180,
+                    'buy_amount': 3000, 'sell_amount': 2700,
+                },
+            ],
+            'metadata': {'page': {'page_number': 1, 'page_size': 100}},
+        }
+        provider.trade_profit_loss_charges.return_value = {
+            'charges_breakdown': {
+                'total': 100, 'brokerage': 50,
+                'taxes': {'gst': 9, 'stt': 20, 'stamp_duty': 2},
+                'charges': {'transaction': 10, 'clearing': 1, 'ipft': None, 'others': 3, 'sebi_turnover': 1, 'demat_transaction': 4},
+            },
+        }
+
+        response = self.client.get(
+            f'/api/options/portfolio/broker/realized-pnl/?segment=FO&start_date={self.start_date}&end_date={self.end_date}'
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['status'], 'AVAILABLE')
+        self.assertEqual(response.data['summary']['trades_count'], 2)
+        self.assertEqual(response.data['summary']['page_gross_realised_pnl'], 200)
+        self.assertEqual(response.data['trades'][0]['gross_realised_pnl'], 500)
+        self.assertEqual(response.data['charges']['total'], 100)
+        self.assertIn('not subtracted', response.data['disclaimer'])
+        provider.trade_profit_loss_metadata.assert_called_once()
+        provider.trade_profit_loss_data.assert_called_once()
+        provider.trade_profit_loss_charges.assert_called_once()
+
+    @patch('ai_options.views.get_provider')
+    def test_rejects_cross_financial_year_ranges(self, get_provider_mock):
+        previous_day = self.fy_start - timedelta(days=1)
+        next_day = self.fy_start + timedelta(days=1)
+        response = self.client.get(
+            f'/api/options/portfolio/broker/realized-pnl/?segment=FO&start_date={previous_day.isoformat()}&end_date={next_day.isoformat()}'
+        )
+        self.assertEqual(response.status_code, 400)
+        get_provider_mock.assert_not_called()
+
+    @patch('ai_options.views.get_provider')
+    def test_rejects_invalid_segment_and_oversized_page(self, get_provider_mock):
+        invalid_segment = self.client.get(
+            f'/api/options/portfolio/broker/realized-pnl/?segment=MF&start_date={self.start_date}&end_date={self.end_date}'
+        )
+        oversized = self.client.get(
+            f'/api/options/portfolio/broker/realized-pnl/?segment=FO&start_date={self.start_date}&end_date={self.end_date}&page_size=501'
+        )
+        self.assertEqual(invalid_segment.status_code, 400)
+        self.assertEqual(oversized.status_code, 400)
+        get_provider_mock.assert_not_called()
+
+    @patch('ai_options.views.get_provider')
+    def test_yahoo_is_not_a_broker_pnl_fallback(self, get_provider_mock):
+        response = self.client.get('/api/options/portfolio/broker/realized-pnl/?provider=yahoo')
+        self.assertEqual(response.status_code, 400)
+        get_provider_mock.assert_not_called()
+
+    def test_requires_authentication_and_broker_account_allowlist(self):
+        self.client.force_authenticate(user=None)
+        response = self.client.get('/api/options/portfolio/broker/realized-pnl/')
+        self.assertEqual(response.status_code, 401)
+        user = get_user_model().objects.create_user(username='untrusted-realized-pnl', password='test-password-123')
+        self.client.force_authenticate(user=user)
+        response = self.client.get('/api/options/portfolio/broker/realized-pnl/')
+        self.assertEqual(response.status_code, 403)
+
+
 class BrokerHistoricalTradesAPITests(TestCase):
     def setUp(self):
         self.user = get_user_model().objects.create_user(
