@@ -266,6 +266,8 @@ export default function PriceChart({ stock, provider, sharedCrosshairTime = null
         return;
       }
       setCandles(current => mergeCandles(current, older));
+      setCrosshair(null);
+      onCrosshairTimeChange?.(null);
       setNextBefore(data.next_before);
       setHasMoreCandles(Boolean(data.has_more));
     } catch (error) {
