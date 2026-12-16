@@ -2098,7 +2098,7 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
           <div><small>PRODUCT</small><b>{marginEstimate.product}</b></div>
           <div><small>EXPIRIES</small><b>{marginEstimate.expiries?.join(', ') || '—'}</b></div>
         </div>
-        <div className="options-table-wrap"><table className="options-table"><thead><tr><th>LEG</th><th>SPAN</th><th>EXPOSURE</th><th>NET BUY PREMIUM</th><th>TOTAL</th></tr></thead><tbody>{(marginEstimate.margin.margins || []).map((item,index)=><tr key={index}><td>{index+1}</td><td>{money(item.span_margin)}</td><td>{money(item.exposure_margin)}</td><td>{money(item.net_buy_premium)}</td><td>{money(item.total_margin)}</td></tr>)}</tbody></table></div>
+        <div className="options-table-wrap"><table className="options-table"><thead><tr><th>CONTRACT</th><th>SPAN</th><th>EXPOSURE</th><th>NET BUY PREMIUM</th><th>TOTAL</th></tr></thead><tbody>{(marginEstimate.margin.margins || []).map((item,index)=><tr key={index}><td><b>{marginEstimate.contract_details?.[index]?.trading_symbol || 'Leg '+(index+1)}</b><small>{marginEstimate.contract_details?.[index]?.segment} · {marginEstimate.contract_details?.[index]?.instrument_type} · {marginEstimate.contract_details?.[index]?.expiry}</small></td><td>{money(item.span_margin)}</td><td>{money(item.exposure_margin)}</td><td>{money(item.net_buy_premium)}</td><td>{money(item.total_margin)}</td></tr>)}</tbody></table></div>
         <p className="options-footnote">{marginEstimate.disclaimer}</p>
       </section>}
     </>}
