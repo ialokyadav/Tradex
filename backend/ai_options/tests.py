@@ -2529,7 +2529,7 @@ class BrokerPortfolioAggregateRiskAPITests(TestCase):
                 {'instrument_token': 'NSE_FO|OPTION1', 'trading_symbol': 'RELIANCE 3000 CE', 'quantity': 50},
             ],
         }
-        provider.option_contracts_for_keys.return_value = {
+        provider.margin_instruments_for_keys.return_value = {
             'NSE_FO|OPTION1': {
                 'instrument_key': 'NSE_FO|OPTION1',
                 'trading_symbol': 'RELIANCE 3000 CE',
