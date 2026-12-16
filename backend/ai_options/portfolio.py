@@ -647,7 +647,6 @@ def build_historical_portfolio_risk(exposure_by_symbol, return_series, min_obser
             'detail': 'Historical risk was withheld because one or more open portfolio exposures have no usable history.',
         }
 
-    common_dates = set(return_series[symbol] for symbol in [])  # typed empty set
     common_dates = set(return_series[symbols[0]])
     for symbol in symbols[1:]:
         common_dates.intersection_update(return_series[symbol])
