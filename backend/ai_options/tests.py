@@ -2700,6 +2700,78 @@ class CrossAssetStressTests(SimpleTestCase):
         self.assertEqual(up['combined_estimated_pnl'], 1700)
         self.assertEqual(result['summary']['gross_exposure_denominator'], 12000)
 
+    def test_currency_and_commodity_futures_are_separately_reported_in_stress(self):
+        derivatives = {
+            'summary': {'gross_delta_notional': 849000},
+            'positions': [
+                {
+                    'trading_symbol': 'GOLD FUT',
+                    'underlying_type': 'COM',
+                    'segment': 'MCX_FO',
+                    'instrument_type': 'FUT',
+                    'underlying_price': 6000,
+                    'exposure': {'delta_units': 100, 'gamma_units': 0},
+                },
+                {
+                    'trading_symbol': 'USDINR FUT',
+                    'underlying_type': 'CUR',
+                    'segment': 'NCD_FO',
+                    'instrument_type': 'FUT',
+                    'underlying_price': 83,
+                    'exposure': {'delta_units': 3000, 'gamma_units': 0},
+                },
+                {
+                    'trading_symbol': 'NIFTY FUT',
+                    'underlying_type': 'INDEX',
+                    'segment': 'NSE_FO',
+                    'instrument_type': 'FUT',
+                    'underlying_price': 25000,
+                    'exposure': {'delta_units': 50, 'gamma_units': 0},
+                },
+            ],
+        }
+        result = build_cross_asset_stress(
+            {'summary': {'gross_market_value': 0}, 'positions': []},
+            derivatives,
+        )
+        down = next(item for item in result['scenarios'] if item['underlying_shock_percent'] == -10)
+        classes = {item['asset_class']: item for item in down['derivative_asset_class_pnl']}
+        self.assertEqual(classes['COMMODITY_DERIVATIVES']['total_pnl'], -60000)
+        self.assertEqual(classes['CURRENCY_DERIVATIVES']['total_pnl'], -24900)
+        self.assertEqual(classes['INDEX_DERIVATIVES']['total_pnl'], -125000)
+        self.assertEqual(down['derivatives_delta_pnl'], -209900)
+        self.assertEqual(result['summary']['derivative_positions_by_asset_class'], {
+            'COMMODITY_DERIVATIVES': 1,
+            'CURRENCY_DERIVATIVES': 1,
+            'INDEX_DERIVATIVES': 1,
+        })
+
+    def test_unsupported_commodity_options_and_interest_rate_derivatives_are_excluded(self):
+        result = build_cross_asset_stress(
+            {'summary': {'gross_market_value': 0}, 'positions': []},
+            {'summary': {'gross_delta_notional': 0}, 'positions': [
+                {
+                    'trading_symbol': 'GOLD CE',
+                    'underlying_type': 'COM',
+                    'segment': 'MCX_FO',
+                    'instrument_type': 'CE',
+                    'underlying_price': 6000,
+                    'exposure': {'delta_units': 10, 'gamma_units': 0},
+                },
+                {
+                    'trading_symbol': 'GSEC FUT',
+                    'underlying_type': 'IRD',
+                    'segment': 'NSE_FO',
+                    'instrument_type': 'FUT',
+                    'underlying_price': 100,
+                    'exposure': {'delta_units': 10, 'gamma_units': 0},
+                },
+            ]},
+        )
+        self.assertEqual(result['status'], 'NO_ELIGIBLE_EXPOSURES')
+        self.assertEqual(result['summary']['skipped_positions'], 2)
+        self.assertEqual(len(result['scenarios'][0]['derivative_asset_class_pnl']), 0)
+
     def test_invalid_derivative_marks_are_reported_as_skipped(self):
         result = build_cross_asset_stress(
             {'status': 'NO_ELIGIBLE_EQUITY_HOLDINGS', 'summary': {'gross_market_value': 0}, 'positions': []},
