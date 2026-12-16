@@ -523,6 +523,15 @@ function App() {
   const [sectors, setSectors] = useState([]);
   const [selected, setSelected] = useState(null);
   const [watchlist, setWatchlist] = useState(() => JSON.parse(localStorage.getItem('tradex_watchlist') || '[]'));
+  const [watchlistSort, setWatchlistSort] = useState(() => localStorage.getItem('tradex_watchlist_sort') || 'saved');
+  const [watchlistColumns, setWatchlistColumns] = useState(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem('tradex_watchlist_columns') || '{}');
+      return { price: true, change: true, side: true, strength: true, sector: true, ...saved };
+    } catch {
+      return { price: true, change: true, side: true, strength: true, sector: true };
+    }
+  });
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState('all');
   const [marketSource, setMarketSource] = useState('loading');
@@ -580,6 +589,8 @@ function App() {
   }, [provider]);
 
   useEffect(() => { localStorage.setItem('tradex_watchlist', JSON.stringify(watchlist)); }, [watchlist]);
+  useEffect(() => { localStorage.setItem('tradex_watchlist_sort', watchlistSort); }, [watchlistSort]);
+  useEffect(() => { localStorage.setItem('tradex_watchlist_columns', JSON.stringify(watchlistColumns)); }, [watchlistColumns]);
   useEffect(() => { localStorage.setItem('tradex_journal', JSON.stringify(journal)); }, [journal]);
 
   // When signed in, hydrate personal data from the Django API; keep the local copy as an offline fallback.
@@ -594,7 +605,29 @@ function App() {
   const bullish = useMemo(() => stocks.filter(s => s.side === 'bullish').sort((a, b) => b.strength - a.strength), [stocks]);
   const bearish = useMemo(() => stocks.filter(s => s.side === 'bearish').sort((a, b) => b.strength - a.strength), [stocks]);
   const filteredStocks = useMemo(() => stocks.filter(s => (filter === 'all' || s.side === filter) && `${s.symbol} ${s.name} ${s.sector}`.toLowerCase().includes(query.toLowerCase())), [stocks, filter, query]);
-  const watchStocks = stocks.filter(s => watchlist.includes(s.symbol));
+  const watchStocks = useMemo(() => {
+    const rows = stocks.filter(stock => watchlist.includes(stock.symbol));
+    const compareText = (left, right) => String(left || '').localeCompare(String(right || ''));
+    const comparators = {
+      symbol: (a, b) => compareText(a.symbol, b.symbol),
+      price_high: (a, b) => Number(b.price) - Number(a.price),
+      price_low: (a, b) => Number(a.price) - Number(b.price),
+      change_high: (a, b) => Number(b.change) - Number(a.change),
+      change_low: (a, b) => Number(a.change) - Number(b.change),
+      strength_high: (a, b) => Number(b.strength) - Number(a.strength),
+      strength_low: (a, b) => Number(a.strength) - Number(b.strength),
+    };
+    if (comparators[watchlistSort]) rows.sort(comparators[watchlistSort]);
+    else rows.sort((a, b) => watchlist.indexOf(a.symbol) - watchlist.indexOf(b.symbol));
+    return rows;
+  }, [stocks, watchlist, watchlistSort]);
+  const filteredWatchStocks = useMemo(
+    () => watchStocks.filter(stock => `${stock.symbol} ${stock.name} ${stock.sector}`.toLowerCase().includes(query.toLowerCase())),
+    [watchStocks, query],
+  );
+  function toggleWatchlistColumn(column) {
+    setWatchlistColumns(current => ({ ...current, [column]: !current[column] }));
+  }
   const positiveCount = stocks.filter(s => s.change > 0).length;
 
   function addWatch(symbol) {
@@ -710,7 +743,62 @@ function App() {
         {page === 'institutional' && <InstitutionalActivityPage/>}
         {page === 'marketcalendar' && <MarketCalendarPage/>}
 
-        {page === 'watchlist' && <><div className="section-row"><div className="section-caption"><span className="section-number">01</span><div><h2>Your shortlist</h2><p>{watchStocks.length} symbols saved on this device</p></div></div><div className="search-box"><Search size={15}/><input value={query} onChange={e => setQuery(e.target.value)} placeholder="Find a symbol…"/></div></div><section className="panel full-table-panel"><div className="table-scroll"><table className="stock-table wide-table"><thead><tr><th>SYMBOL</th><th>LAST PRICE</th><th>CHANGE</th><th>MARKET SIDE</th><th>STRENGTH</th><th>SECTOR</th><th></th></tr></thead><tbody>{watchStocks.filter(s => `${s.symbol} ${s.name}`.toLowerCase().includes(query.toLowerCase())).map(s => <tr key={s.symbol} onClick={() => {setSelected(s);setPage('orderblocks');}}><td><div className="stock-name"><span className="stock-mini-mark">{s.symbol.slice(0,1)}</span><div><b>{s.symbol}</b><small>{s.name}</small></div></div></td><td className="mono">{money(s.price)}</td><td><span className={`change ${s.change >= 0 ? 'up' : 'down'}`}>{signed(s.change)}</span></td><td><span className={`side-pill ${s.side}`}>{s.side}</span></td><td><div className="strength-cell"><div className="strength-track"><i style={{width:`${s.strength}%`}}/></div><small>{s.strength}</small></div></td><td>{s.sector}</td><td><button className="row-save saved" title="Remove" onClick={e => {e.stopPropagation();addWatch(s.symbol);}}><X size={15}/></button></td></tr>)}</tbody></table>{watchStocks.length === 0 && <div className="empty-state">Your watchlist is empty. Add symbols from the market boards.</div>}</div></section><p className="local-note"><ShieldCheck size={14}/> Watchlist is stored locally in this browser. Sign-in sync is not enabled in this starter build.</p></>}
+        {page === 'watchlist' && <>
+          <div className="section-row">
+            <div className="section-caption"><span className="section-number">01</span><div><h2>Your shortlist</h2><p>{watchStocks.length} tracked symbols · {marketSource === 'loading' ? 'refreshing' : marketSource === 'unavailable' ? 'feed unavailable' : marketSource.toUpperCase()}</p></div></div>
+            <div className="search-box"><Search size={15}/><input value={query} onChange={e => setQuery(e.target.value)} placeholder="Find a symbol…"/></div>
+          </div>
+          <section className="panel watchlist-panel">
+            <div className="watchlist-toolbar">
+              <label>Sort by
+                <select aria-label="Sort watchlist" value={watchlistSort} onChange={e => setWatchlistSort(e.target.value)}>
+                  <option value="saved">Saved order</option>
+                  <option value="symbol">Symbol A–Z</option>
+                  <option value="price_high">Price: high to low</option>
+                  <option value="price_low">Price: low to high</option>
+                  <option value="change_high">Change: biggest gain</option>
+                  <option value="change_low">Change: biggest fall</option>
+                  <option value="strength_high">Strength: highest</option>
+                  <option value="strength_low">Strength: lowest</option>
+                </select>
+              </label>
+              <details className="watchlist-columns">
+                <summary><SlidersHorizontal size={14}/> Columns</summary>
+                <div className="watchlist-column-menu">
+                  {[
+                    ['price', 'Last price'],
+                    ['change', 'Change'],
+                    ['side', 'Market side'],
+                    ['strength', 'Strength'],
+                    ['sector', 'Sector'],
+                  ].map(([key, label]) => <label key={key}><input type="checkbox" checked={!!watchlistColumns[key]} onChange={() => toggleWatchlistColumn(key)}/>{label}</label>)}
+                </div>
+              </details>
+              <span className="watchlist-count">{filteredWatchStocks.length} shown</span>
+            </div>
+            <div className="table-scroll"><table className="stock-table wide-table"><thead><tr>
+              <th>SYMBOL</th>
+              {watchlistColumns.price && <th>LAST PRICE</th>}
+              {watchlistColumns.change && <th>CHANGE</th>}
+              {watchlistColumns.side && <th>MARKET SIDE</th>}
+              {watchlistColumns.strength && <th>STRENGTH</th>}
+              {watchlistColumns.sector && <th>SECTOR</th>}
+              <th></th>
+            </tr></thead><tbody>{filteredWatchStocks.map(stock => <tr key={stock.symbol} onClick={() => {setSelected(stock);setPage('orderblocks');}}>
+              <td><div className="stock-name"><span className="stock-mini-mark">{stock.symbol.slice(0,1)}</span><div><b>{stock.symbol}</b><small>{stock.name}</small></div></div></td>
+              {watchlistColumns.price && <td className="mono">{money(stock.price)}</td>}
+              {watchlistColumns.change && <td><span className={`change ${stock.change >= 0 ? 'up' : 'down'}`}>{signed(stock.change)}</span></td>}
+              {watchlistColumns.side && <td><span className={`side-pill ${stock.side}`}>{stock.side}</span></td>}
+              {watchlistColumns.strength && <td><div className="strength-cell"><div className="strength-track"><i style={{width:`${Math.max(0, Math.min(100, Number(stock.strength) || 0))}%`}}/></div><small>{stock.strength}</small></div></td>}
+              {watchlistColumns.sector && <td>{stock.sector}</td>}
+              <td><button className="row-save saved" title="Remove from watchlist" aria-label={`Remove ${stock.symbol} from watchlist`} onClick={event => {event.stopPropagation();addWatch(stock.symbol);}}><X size={15}/></button></td>
+            </tr>)}</tbody></table>
+              {watchStocks.length === 0 && <div className="empty-state">Your watchlist is empty. Add symbols from the market boards.</div>}
+              {watchStocks.length > 0 && filteredWatchStocks.length === 0 && <div className="empty-state">No watchlist symbols match “{query}”.</div>}
+            </div>
+          </section>
+          <p className="local-note"><ShieldCheck size={14}/> Your watchlist syncs to your TradeX account when signed in; local browser storage keeps a convenience copy. Sorting and visible columns are saved in this browser.</p>
+        </>}
 
         {page === 'journal' && <><div className="journal-layout"><section className="panel journal-form-panel"><div className="panel-heading"><div><h3>Log a trade</h3><p>Capture the plan, not just the outcome.</p></div><span className="journal-icon"><BookOpen size={17}/></span></div><form className="journal-form" onSubmit={submitJournal}><label>Symbol<select value={journalForm.symbol} onChange={e => setJournalForm({...journalForm,symbol:e.target.value})}>{stocks.map(s => <option key={s.symbol}>{s.symbol}</option>)}</select></label><label>Direction<select value={journalForm.side} onChange={e => setJournalForm({...journalForm,side:e.target.value})}><option>Long</option><option>Short</option></select></label><div className="form-two"><label>Entry price<input type="number" step="0.01" required value={journalForm.entry} onChange={e => setJournalForm({...journalForm,entry:e.target.value})} placeholder="0.00"/></label><label>Exit price<input type="number" step="0.01" required value={journalForm.exit} onChange={e => setJournalForm({...journalForm,exit:e.target.value})} placeholder="0.00"/></label></div><label>Trade notes<textarea value={journalForm.notes} onChange={e => setJournalForm({...journalForm,notes:e.target.value})} placeholder="What was the setup? What went well? What would you change?" rows="4"/></label><button className="primary-btn full-btn">Save trade <ArrowUpRight size={15}/></button></form></section><section className="panel journal-history"><div className="panel-heading"><div><h3>Trade history</h3><p>Your recent decisions and outcomes</p></div><span className="count-pill">{journal.length} logged</span></div>{journal.length ? <div className="journal-list">{journal.map(j => <div className="journal-entry" key={j.id}><div className="journal-symbol"><b>{j.symbol}</b><small>{j.created} · {j.side}</small></div><div className="journal-detail"><small>ENTRY → EXIT</small><b>{money(j.entry)} → {money(j.exit)}</b></div><div className={`journal-pnl ${j.pnl >= 0 ? 'up' : 'down'}`}>{j.pnl >= 0 ? '+' : ''}{money(j.pnl)}</div><button className="row-save" onClick={() => removeJournalEntry(j)}><X size={15}/></button>{j.notes && <p>{j.notes}</p>}</div>)}</div> : <div className="journal-empty"><div><BookOpen size={24}/></div><b>No trades logged yet</b><p>Your trade history will appear here after you save your first entry.</p></div>}</section></div><p className="local-note"><ShieldCheck size={14}/> Journal entries are saved in your browser's local storage. This is not a broker-connected execution record.</p></>}
 

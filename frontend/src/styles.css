@@ -99,3 +99,79 @@
 .risk-budget-form input,.risk-budget-form select{background:#0b131d;color:#dce5ef;border:1px solid #2a3a4d;border-radius:5px;padding:8px;font-size:9px;min-width:130px}
 .risk-budget-form .risk-kill-toggle{display:flex;align-items:center;gap:8px}
 .risk-budget-form .risk-kill-toggle input{width:auto;min-width:0;accent-color:#67d5ae}
+
+
+/* Personal watchlist controls */
+.watchlist-panel { overflow: visible; }
+.watchlist-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--border, rgba(255,255,255,.08));
+}
+.watchlist-toolbar > label {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  color: var(--muted, #8b93a7);
+  font-size: 12px;
+}
+.watchlist-toolbar select {
+  min-width: 175px;
+  border: 1px solid var(--border, rgba(255,255,255,.12));
+  border-radius: 8px;
+  background: var(--surface, #111827);
+  color: var(--text, #e5e7eb);
+  padding: 8px 10px;
+  font: inherit;
+}
+.watchlist-columns { position: relative; }
+.watchlist-columns summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  border: 1px solid var(--border, rgba(255,255,255,.12));
+  border-radius: 8px;
+  padding: 8px 10px;
+  color: var(--text, #e5e7eb);
+  cursor: pointer;
+  list-style: none;
+  font-size: 12px;
+}
+.watchlist-columns summary::-webkit-details-marker { display: none; }
+.watchlist-column-menu {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + 8px);
+  left: 0;
+  min-width: 170px;
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--border, rgba(255,255,255,.16));
+  border-radius: 10px;
+  background: var(--panel, #111827);
+  box-shadow: 0 12px 32px rgba(0,0,0,.35);
+}
+.watchlist-column-menu label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text, #e5e7eb);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.watchlist-count {
+  margin-left: auto;
+  color: var(--muted, #8b93a7);
+  font-size: 12px;
+}
+.watchlist-panel .stock-table tbody tr { cursor: pointer; }
+@media (max-width: 640px) {
+  .watchlist-toolbar { align-items: stretch; }
+  .watchlist-toolbar > label { width: 100%; justify-content: space-between; }
+  .watchlist-toolbar select { flex: 1; min-width: 0; }
+  .watchlist-count { margin-left: 0; }
+}
