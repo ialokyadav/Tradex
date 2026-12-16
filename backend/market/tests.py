@@ -212,6 +212,24 @@ class ProviderSelectionTests(SimpleTestCase):
         self.assertFalse(hasattr(provider, 'order_flow'))
 
 
+class UpstoxFundsMarginTests(unittest.TestCase):
+
+    def test_funds_and_margin_uses_v3_api_version_header(self):
+        provider = UpstoxMarketDataProvider()
+        provider.access_token = 'test-token'
+        response = Mock()
+        response.json.return_value = {'status': 'success', 'data': {'available_to_trade': {'total': 1234.5}}}
+        provider.session.get = Mock(return_value=response)
+
+        result = provider.funds_and_margin()
+
+        self.assertEqual(result['available_to_trade']['total'], 1234.5)
+        kwargs = provider.session.get.call_args.kwargs
+        self.assertEqual(kwargs['headers']['Api-Version'], '3.0')
+        self.assertEqual(kwargs['headers']['Authorization'], 'Bearer test-token')
+        self.assertTrue(kwargs['url'] if 'url' in kwargs else provider.session.get.call_args.args[0].endswith('/v3/user/get-funds-and-margin'))
+
+
 class YahooFinanceProviderTests(SimpleTestCase):
     def setUp(self):
         cache.clear()
