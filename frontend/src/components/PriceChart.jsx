@@ -149,7 +149,7 @@ export default function PriceChart({ stock, provider, sharedCrosshairTime = null
                 setHasMoreCandles(current => current || Boolean(payload.has_more));
               }
               setChartSource(payload.source || provider);
-            } else {
+            } else if (!historyExpandedRef.current) {
               setCandles([]);
               setNextBefore(null);
               setHasMoreCandles(false);
