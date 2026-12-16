@@ -1088,6 +1088,50 @@ class UpstoxV3FundsAndMarginAdapterTests(SimpleTestCase):
             provider.funds_and_margin_v3()
 
 
+class UpstoxTradeProfitLossAdapterTests(SimpleTestCase):
+    def test_metadata_data_and_charges_use_official_endpoints(self):
+        provider = UpstoxMarketDataProvider()
+        provider.access_token = 'test-token'
+        responses = []
+        for data, extra in (
+            ({'trades_count': 8, 'page_size_limit': 5000}, {}),
+            ([{'quantity': 25, 'buy_amount': 1000, 'sell_amount': 1200}], {'metadata': {'page': {'page_number': 1, 'page_size': 100}}}),
+            ({'charges_breakdown': {'total': 20, 'brokerage': 10, 'taxes': {}, 'charges': {}}}, {}),
+        ):
+            response = Mock()
+            response.json.return_value = {'status': 'success', 'data': data, **extra}
+            responses.append(response)
+        provider.session.get = Mock(side_effect=responses)
+
+        metadata = provider.trade_profit_loss_metadata('FO', '2627', '01-04-2026', '16-12-2026')
+        report = provider.trade_profit_loss_data('FO', '2627', 1, 100, '01-04-2026', '16-12-2026')
+        charges = provider.trade_profit_loss_charges('FO', '2627', '01-04-2026', '16-12-2026')
+
+        self.assertEqual(metadata['trades_count'], 8)
+        self.assertEqual(report['trades'][0]['sell_amount'], 1200)
+        self.assertEqual(report['metadata']['page']['page_number'], 1)
+        self.assertEqual(charges['charges_breakdown']['total'], 20)
+        self.assertEqual(provider.session.get.call_count, 3)
+        self.assertTrue(provider.session.get.call_args_list[0].args[0].endswith('/v2/trade/profit-loss/metadata'))
+        self.assertTrue(provider.session.get.call_args_list[1].args[0].endswith('/v2/trade/profit-loss/data'))
+        self.assertTrue(provider.session.get.call_args_list[2].args[0].endswith('/v2/trade/profit-loss/charges'))
+
+    def test_profit_loss_endpoints_require_token(self):
+        provider = UpstoxMarketDataProvider()
+        provider.access_token = ''
+        with self.assertRaisesMessage(MarketDataError, 'UPSTOX_ACCESS_TOKEN is not configured'):
+            provider.trade_profit_loss_metadata('FO', '2627')
+
+    def test_profit_loss_adapter_rejects_invalid_response_shape(self):
+        provider = UpstoxMarketDataProvider()
+        provider.access_token = 'test-token'
+        response = Mock()
+        response.json.return_value = {'status': 'success', 'data': []}
+        provider.session.get = Mock(return_value=response)
+        with self.assertRaisesMessage(MarketDataError, 'valid trade P&L response'):
+            provider.trade_profit_loss_metadata('FO', '2627')
+
+
 class UpstoxHistoricalTradesAdapterTests(SimpleTestCase):
     def test_historical_trades_uses_documented_paged_endpoint(self):
         provider = UpstoxMarketDataProvider()
