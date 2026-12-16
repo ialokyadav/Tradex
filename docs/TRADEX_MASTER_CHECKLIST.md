@@ -1,6 +1,6 @@
 # TradeX Master Feature Checklist
 
-Status is based on code on `feat/complete-options-terminal`. TradeX is designed as enterprise-grade private software for one owner, running locally. A checked item means an implementation exists; it does not mean live broker credentials, data entitlements or optional external services have been independently verified.
+Status is based on code on `integration/tradex-full-suite-github`. TradeX is designed as enterprise-grade private software for one owner, running locally. A checked item means an implementation exists; it does not mean live broker credentials, data entitlements or optional external services have been independently verified.
 
 Legend:
 - [x] Implemented in the current branch.
@@ -111,10 +111,10 @@ Legend:
 - [x] Risk-budget position sizing, lot rounding and daily-loss / exposure guardrails.
 - [x] Manual portfolio Greeks aggregation for up to 50 positions using user-entered contract multipliers.
 - [x] Read-only Upstox NIFTY CE/PE position-to-Greeks pipeline: matches actual net broker quantities to the current contract master, uses per-expiry option chains and timestamp-validated V3 quotes, and excludes stale/unmatched positions explicitly.
-- [x] Read-only multi-underlying NSE/BSE equity/index derivatives exposure: matches broker positions to the official F&O instrument master, requests Upstox V3 option Greeks in documented batches, uses fresh V3 exchange quotes for derivatives and underlying marks, and includes futures with unit delta.
-- [x] Cash-equity and ETF sector concentration using TradeX's local static stock-universe metadata; unlisted broker symbols remain explicitly UNCLASSIFIED.
-- [x] Combined broker cash-equity market value and supported derivative delta-notional dashboard, with gross/net exposure, position-level rows and explicit partial coverage when either asset class is missing.
-- [x] Broker-synced NIFTY CE/PE stress testing reuses only fresh eligible positions, current broker LTP marks, actual net quantities and option-chain IV; stress calculations remain read-only and never submit orders.
+- [x] Read-only multi-underlying broker derivatives exposure: NSE/BSE equity/index options use Upstox V3 option Greeks; NSE/BSE, MCX and NCD currency futures use fresh V3 quotes and unit delta. MCX/currency options remain excluded until broker Greeks are validated.
+- [x] Cash-equity and ETF sector concentration using built-in stock metadata plus per-user symbol-to-sector overrides; unmapped broker symbols remain explicitly UNCLASSIFIED.
+- [x] Combined broker cash-equity market value and supported equity/index/commodity/currency derivative delta-notional dashboard, with gross/net exposure, position-level rows and explicit partial coverage when either asset class is missing.
+- [x] Cross-asset broker stress scenarios cover broad selloffs/rallies, banking and IT shocks, MCX commodity futures selloff and currency futures up/down shocks; only fresh eligible positions and actual signed broker quantities are included.
 - [x] Option recommendation entry, stop-loss and three targets.
 - [x] Scenario payoff builder, exact strategy max-profit/max-loss analysis, unlimited-call-tail risk detection and breakeven calculations.
 - [x] Net-P&L-after-user-entered-charges estimates; strategy risk profile clearly reports that max-profit/max-loss figures are before charges.
@@ -123,13 +123,19 @@ Legend:
 - [x] Optional signed user-weighted portfolio risk: gross-normalized weights, historical volatility, concentration HHI, effective number of positions and per-symbol variance contribution using complete aligned daily returns.
 - [x] Read-only Upstox positions/long-term holdings API and portfolio UI are implemented behind a staff/username allowlist; NIFTY CE/PE broker quantities feed model-based Greeks and stress scenarios.
 - [x] Add broker-synced NSE/BSE cash-equity and ETF concentration analysis using actual signed quantities and broker-reported marks, combining duplicate instrument keys across holdings and short-term positions. Missing/invalid marks are excluded without Yahoo or synthetic fallback.
-- [~] Live account/static-IP permission validation remains pending. Sector labels are limited to local static STOCK_UNIVERSE metadata; unlisted symbols are unclassified. Commodity/currency/debt derivatives, historical broker holdings volatility/VaR, scenario aggregation across all asset classes and a unified margin/liquidation model remain out of scope for this first cross-asset delta exposure view.
-- [x] Per-user risk policy supports max daily/weekly realized loss, max journal entries/day, cooldown, max exposure and manual kill switch; risk sizing is blocked when guards trip.
-- [~] Guardrails use the manual options journal and do not see unjournaled trades or open/unrealized P&L.
+- [x] Historical broker portfolio risk calculates empirical one-day 95%/99% VaR and Expected Shortfall from aligned daily returns for actual cash and supported derivative exposures; it abstains if any symbol lacks complete history. Upstox futures use contract-specific history where available.
+- [x] Stress-loss coverage compares each cross-asset scenario loss with actual Upstox V3 available-to-trade funds and reports indicative remaining buffer and exceedance status.
+- [x] Upstox V3 funds/margin snapshot displays actual available funds, cash/pledge balances, margin used and margin components; multi-asset margin estimates support 1–20 validated instruments across NSE/BSE cash/F&O, MCX and NCD currency segments.
+- [x] Optional daily-loss guardrail can use Upstox realised + unrealised day P&L for short-term positions and fails closed if enabled but broker P&L is incomplete/unavailable; weekly loss, trade-count and cooldown rules remain journal-based.
+- [~] The stress-to-funds view is a coverage indicator, not a broker margin recalculation, margin-call prediction or liquidation model. MCX/currency options and debt derivatives remain excluded until broker Greeks and valuation conventions are validated. Live account/static-IP entitlement validation remains pending.
+- [x] Per-user risk policy supports max daily/weekly loss, max journal entries/day, cooldown, max exposure and manual kill switch; optional Upstox day-P&L guardrail uses broker realised + unrealised position P&L and blocks new risk when enabled but unavailable/incomplete.
+- [~] Weekly loss, trade-count and cooldown guards still use the manual options journal. The broker daily-P&L guardrail covers Upstox short-term positions, not long-term holdings.
 - [x] Add authenticated, user-scoped named risk presets with validation, duplicate-name protection, edit/delete and explicit apply to the active risk policy.
 - [x] Add authenticated named per-strategy risk budgets (risk percentage cap, max daily realized loss, max open journal trades, enable/disable, edit/delete) and enforce them in the risk calculator.
 - [x] Link each manual options journal trade to a validated strategy preset ID separately from free-text setup notes so per-strategy budgets can match entries; legacy exact setup-ID labels remain supported.
-- [~] Official Upstox NIFTY basket margin estimate API and UI are implemented using the broker's read-only `/v2/charges/margin` endpoint with contract-master validation, lot/freeze checks and no order placement; live account permission and response validation remain pending.
+- [x] Official Upstox margin estimate supports the existing NIFTY basket workflow and a generic 1–20 instrument basket across NSE/BSE cash/F&O, MCX and NCD currency instruments, with live instrument search, lot/freeze checks and no order placement.
+- [x] Read-only Upstox V3 funds/margin account snapshot is integrated into the risk workspace.
+- [~] Live account permission, static-IP requirements and broker response behavior still require validation with the owner's connected Upstox account.
 
 ## 8. Alerts, journal and portfolio
 - [x] Authenticated user-scoped Smart Alerts for underlying price, option premium, PCR, OI and IV.
@@ -145,8 +151,8 @@ Legend:
 - [x] NIFTY options journal supports user-scoped tags, review status/notes, linking trades to owned paper signals, and an attribution summary grouping manual closed-trade P&L with underlying outcomes and premium-mark statuses.
 - [x] Add private owner-scoped options trade screenshot evidence: PNG/JPEG/WebP validation, 5 MB and 32 MP limits, up to five attachments per trade, authenticated preview/download/delete endpoints, safe response headers and file cleanup when evidence or parent trade is deleted.
 - [~] Deeper statistical attribution remains pending. Local private media storage is implemented; optional retention controls and documented encrypted backups are personal-data safeguards.
-- [x] Live read-only Upstox holdings/positions snapshot, NIFTY CE/PE Greeks and stress, NSE/BSE cash-equity/ETF sector concentration, multi-underlying equity/index F&O Greeks and combined cash/derivative delta-notional exposure are integrated with the portfolio workspace.
-- [~] Account entitlement/static-IP verification, unclassified sector coverage, commodity/currency/debt derivatives, historical broker portfolio VaR and unified margin/liquidation risk remain pending.
+- [x] Live read-only Upstox holdings/positions snapshot, equity/index options and NSE/BSE/MCX/currency futures exposure, user-owned sector mappings, historical VaR/ES, cross-asset stress, available-funds coverage and V3 account margin data are integrated with the portfolio workspace.
+- [~] Account entitlement/static-IP verification, debt derivatives, MCX/currency option Greeks, complete commodity/currency historical coverage and a true broker margin/liquidation model remain pending.
 
 ## 9. Security, compliance and reliability
 - [x] Token-authenticated personal endpoints and per-user ownership filters for alerts, journal records and saved SMC/options scans.
@@ -162,7 +168,7 @@ Legend:
 - [ ] Complete accessibility, keyboard navigation, responsive behavior and browser compatibility review.
 
 ## 10. Testing and release readiness
-- [x] Backend Django tests and frontend Vite build passed on earlier commits in this branch; current chart-overlay/crosshair changes are awaiting CI.
+- [x] Latest integration PR CI passed backend Django tests, frontend Vite build, dependency audits, Bandit and Gitleaks; live broker smoke tests and browser E2E remain pending.
 - [x] Streaming tests cover WebSocket auth, allowlists, subscribe/unsubscribe, tick fanout, headers and decoding real Upstox V3 Protobuf packet structures.
 - [x] Add portfolio-correlation tests for return calculation, pairwise timestamp alignment, minimum observation count, unavailable symbols and authentication.
 - [x] Add weighted portfolio tests for HHI, effective positions, volatility, variance contribution and missing-date abstention.
@@ -180,11 +186,11 @@ Legend:
 
 1. Run live Upstox + Redis smoke tests, then add browser E2E, load/backpressure and reconnect tests for the streaming gateway.
 2. Extend calendar support when new official NSE circulars are published; add full-universe market breadth using an entitled source.
-3. Extend the broker risk view with sector metadata coverage, non-equity derivatives where supported, historical broker portfolio VaR and cross-asset stress scenarios; validate all live endpoints with the owner's Upstox entitlements.
+3. Validate MCX/currency futures quotes and historical candles with the owner's Upstox entitlements; add debt derivatives only when supported broker metadata/Greeks are available; extend option stress with validated gamma/vega repricing and investigate a true broker margin/liquidation feed.
 4. SMC screenshot evidence, chart annotations and automated post-event review outcomes; extend execution realism only when historical quote data is available.
 5. Expand paper-signal review into option-premium outcome attribution; add model registry and drift monitoring.
 6. Local notifications, local backup/restore, security review and focused end-to-end workflows.
 
 ## Current release boundary
 
-This branch is a substantial enterprise-grade private trading workstation foundation, not a broker-certified execution system. Data completeness depends on provider entitlements and tracked symbols. Options history is collected prospectively from successful Upstox chain reads; Yahoo Finance is not used as an options-chain substitute. Premium forecasts use the next retained snapshot horizon. Paper-signal outcomes score subsequent NIFTY underlying direction only and are not option-premium returns or realized P&L. The AI is recommendation-only and no order is sent to a broker.
+This branch is a substantial enterprise-grade private trading workstation foundation, not a broker-certified execution system. Data completeness depends on provider entitlements, instrument support and historical coverage. Options history is collected prospectively from successful Upstox chain reads; Yahoo Finance is not used as an options-chain substitute. Premium forecasts use the next retained snapshot horizon. Historical VaR/ES abstains on incomplete symbol history; commodity/currency options and debt derivatives are not assigned guessed Greeks. Stress-to-funds coverage is not a liquidation prediction. Paper-signal outcomes score subsequent NIFTY underlying direction only and are not option-premium returns or realized P&L. The AI is recommendation-only and no order is sent to a broker.
