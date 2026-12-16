@@ -1311,6 +1311,152 @@ class OptionMarginEstimateView(APIView):
         })
 
 
+class BrokerPortfolioMarginEstimateView(APIView):
+    """Read-only official Upstox margin estimate for current supported open F&O positions."""
+    permission_classes = [IsAuthenticated, IsBrokerAccountUser]
+
+    def get(self, request):
+        provider_name = str(request.query_params.get('provider', 'upstox')).lower()
+        if provider_name != 'upstox':
+            return Response({
+                'status': 'UNAVAILABLE',
+                'source': provider_name,
+                'detail': 'Broker portfolio margin is available only through Upstox. Yahoo Finance has no account margin API.',
+            }, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            provider = get_provider('upstox')
+            snapshot = provider.portfolio_snapshot()
+            raw_positions = snapshot.get('positions') or []
+            if not isinstance(raw_positions, list):
+                raise MarketDataError('Upstox returned an invalid positions section.')
+            candidates = []
+            skipped = []
+            for row in raw_positions:
+                if not isinstance(row, dict):
+                    skipped.append({'instrument': 'Unknown', 'reason': 'Malformed broker position row.'})
+                    continue
+                key = str(row.get('instrument_token') or row.get('instrument_key') or '').strip()
+                symbol = str(row.get('trading_symbol') or row.get('tradingsymbol') or key or 'Unknown')
+                try:
+                    quantity = Decimal(str(row.get('quantity') or 0))
+                    if not quantity.is_finite() or quantity != quantity.to_integral_value():
+                        raise InvalidOperation
+                    quantity = int(quantity)
+                except (InvalidOperation, TypeError, ValueError, OverflowError):
+                    skipped.append({'instrument': symbol, 'reason': 'Broker net quantity is not a finite whole number.'})
+                    continue
+                if quantity == 0:
+                    continue
+                if not key:
+                    skipped.append({'instrument': symbol, 'reason': 'Broker instrument key is missing.'})
+                    continue
+                product = str(row.get('product') or '').upper()
+                if product not in ('I', 'D'):
+                    skipped.append({'instrument': symbol, 'reason': 'Broker product is not a supported Upstox intraday (I) or delivery (D) value.'})
+                    continue
+                candidates.append({
+                    'instrument_key': key,
+                    'trading_symbol': symbol,
+                    'quantity': quantity,
+                    'product': product,
+                })
+            if not candidates:
+                return Response({
+                    'source': 'upstox',
+                    'status': 'NO_ELIGIBLE_POSITIONS',
+                    'captured_at': snapshot.get('captured_at'),
+                    'instrument_count': 0,
+                    'instruments': [],
+                    'skipped_positions': skipped,
+                    'detail': 'No supported non-zero open F&O positions were available for an official margin estimate.',
+                })
+            contract_map = provider.option_contracts_for_keys(sorted({item['instrument_key'] for item in candidates}))
+            grouped = {}
+            for item in candidates:
+                contract = contract_map.get(item['instrument_key'])
+                if not isinstance(contract, dict):
+                    skipped.append({'instrument': item['trading_symbol'], 'reason': 'Contract is missing from the current Upstox F&O instrument master.'})
+                    continue
+                segment = str(contract.get('segment') or '').upper()
+                kind = str(contract.get('instrument_type') or '').upper()
+                underlying_type = str(contract.get('underlying_type') or '').upper()
+                if segment not in ('NSE_FO', 'BSE_FO', 'NCD_FO', 'BCD_FO', 'MCX_FO'):
+                    skipped.append({'instrument': item['trading_symbol'], 'reason': 'Contract segment is not supported for portfolio margin.'})
+                    continue
+                supported = (
+                    kind == 'FUT' and underlying_type in ('EQUITY', 'INDEX', 'COM', 'CUR')
+                ) or (
+                    kind in ('CE', 'PE') and segment in ('NSE_FO', 'BSE_FO') and underlying_type in ('EQUITY', 'INDEX')
+                )
+                if not supported:
+                    skipped.append({'instrument': item['trading_symbol'], 'reason': 'Only equity/index options and equity/index/currency/commodity futures are supported; currency/commodity options and interest-rate derivatives are excluded.'})
+                    continue
+                try:
+                    lot_size = int(contract.get('lot_size'))
+                    if lot_size <= 0 or abs(item['quantity']) % lot_size:
+                        raise ValueError
+                except (TypeError, ValueError, OverflowError):
+                    skipped.append({'instrument': item['trading_symbol'], 'reason': 'Broker net quantity is not a valid multiple of the current contract lot size.'})
+                    continue
+                group_key = (item['instrument_key'], item['product'])
+                group = grouped.setdefault(group_key, {
+                    'instrument_key': item['instrument_key'],
+                    'quantity': 0,
+                    'transaction_type': 'BUY',
+                    'product': item['product'],
+                    'trading_symbol': item['trading_symbol'],
+                })
+                group['quantity'] += item['quantity']
+            normalized = []
+            for item in grouped.values():
+                if item['quantity'] == 0:
+                    continue
+                item['transaction_type'] = 'BUY' if item['quantity'] > 0 else 'SELL'
+                item['quantity'] = abs(item['quantity'])
+                normalized.append({key: item[key] for key in ('instrument_key', 'quantity', 'transaction_type', 'product')})
+            normalized.sort(key=lambda item: (item['instrument_key'], item['product']))
+            if not normalized:
+                return Response({
+                    'source': 'upstox',
+                    'status': 'NO_ELIGIBLE_POSITIONS',
+                    'captured_at': snapshot.get('captured_at'),
+                    'instrument_count': 0,
+                    'instruments': [],
+                    'skipped_positions': skipped,
+                    'detail': 'No positions passed current instrument-master and lot-size validation.',
+                })
+            if len(normalized) > 20:
+                omitted = normalized[20:]
+                for item in omitted:
+                    skipped.append({'instrument': item['instrument_key'], 'reason': 'Excluded because this TradeX margin request is capped at 20 legs.'})
+                normalized = normalized[:20]
+            margin = provider.margin_estimate(normalized)
+            if not isinstance(margin, dict):
+                raise MarketDataError('Upstox returned an invalid portfolio margin estimate.')
+            for field in ('required_margin', 'final_margin'):
+                try:
+                    value = float(margin.get(field))
+                    if not math.isfinite(value) or value < 0:
+                        raise ValueError
+                except (TypeError, ValueError, OverflowError):
+                    raise MarketDataError('Upstox portfolio margin response is missing a valid ' + field + '.')
+            return Response({
+                'source': 'upstox',
+                'status': 'BROKER_ESTIMATE' if not skipped else 'PARTIAL_BROKER_ESTIMATE',
+                'captured_at': snapshot.get('captured_at'),
+                'instrument_count': len(normalized),
+                'instruments': normalized,
+                'margin': margin,
+                'skipped_positions': skipped,
+                'disclaimer': 'Read-only official Upstox estimate for current supported open F&O positions. This is not a reservation, guarantee, available-funds check, liquidation estimate or order. Unsupported or omitted positions are listed separately; margin can change with market conditions and broker rules.',
+            })
+        except MarketDataError as exc:
+            return Response({'status': 'UNAVAILABLE', 'source': 'upstox', 'detail': str(exc)},
+                            status=status.HTTP_503_SERVICE_UNAVAILABLE)
+
+
+
+
 
 
 MAX_OPTION_TRADE_EVIDENCE_BYTES = 5 * 1024 * 1024
