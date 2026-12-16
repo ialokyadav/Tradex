@@ -1234,8 +1234,10 @@ class OptionTradeJournalView(APIView):
             return Response({'detail': 'Choose a supported strategy preset or leave strategy_id blank.'}, status=status.HTTP_400_BAD_REQUEST)
         if expiry < date.today() or strike <= 0 or entry <= 0 or charges < 0 or quantity <= 0:
             return Response({'detail': 'Expiry must not be past; strike, premium and quantity must be positive; charges cannot be negative.'}, status=status.HTTP_400_BAD_REQUEST)
-        if option_type not in ('CE', 'PE') or side not in ('BUY', 'SELL') or underlying != 'NIFTY':
-            return Response({'detail': 'This options journal currently supports NIFTY CE/PE BUY/SELL records.'}, status=status.HTTP_400_BAD_REQUEST)
+        if option_type not in ('CE', 'PE') or side not in ('BUY', 'SELL') or not re.fullmatch(r'[A-Z0-9&._ -]{1,24}', underlying):
+            return Response({'detail': 'Provide a valid equity/index underlying and CE/PE BUY/SELL option details.'}, status=status.HTTP_400_BAD_REQUEST)
+        if paper_signal and str(paper_signal.underlying or '').upper() != underlying:
+            return Response({'detail': 'The linked paper signal must use the same underlying as this journal trade.'}, status=status.HTTP_400_BAD_REQUEST)
         trade = OptionTrade.objects.create(
             user=request.user,
             underlying=underlying,
