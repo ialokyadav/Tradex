@@ -306,6 +306,30 @@ def _extract_and_verify(archive_path, stage_root):
     return manifest
 
 
+def verify_backup_file(backup_path):
+    key = _backup_key()
+    backup_path = Path(backup_path).expanduser().resolve()
+    if not backup_path.is_file() or backup_path.suffix.lower() != '.trdx':
+        raise ValueError('Provide an existing encrypted .trdx backup file.')
+    with tempfile.TemporaryDirectory(prefix='tradex-backup-verify-') as temporary:
+        stage = Path(temporary)
+        archive_path = stage / 'decrypted.tar.gz'
+        _decrypt_file(backup_path, archive_path, key)
+        extracted = stage / 'contents'
+        extracted.mkdir()
+        manifest = _extract_and_verify(archive_path, extracted)
+        return {
+            'status': 'VERIFIED',
+            'path': str(backup_path),
+            'created_at': manifest.get('created_at'),
+            'file_count': len(manifest.get('files', {})),
+            'media_file_count': manifest.get('media_file_count', 0),
+            'model_artifact_file_count': manifest.get('model_artifact_file_count', 0),
+            'database_engine': manifest.get('database_engine'),
+            'sha256': _sha256(backup_path),
+        }
+
+
 def restore_backup(backup_path):
     key = _backup_key()
     backup_path = Path(backup_path).expanduser().resolve()
