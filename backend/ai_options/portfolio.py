@@ -969,11 +969,12 @@ def build_cross_asset_volatility_time_stress(
 
 
 def build_cross_asset_stress(equity_result, derivatives_result, shock_percentages=(-10, -5, -2, 2, 5, 10)):
-    """Estimate parallel underlying-shock P&L across supported cash equity and NSE/BSE F&O.
+    """Estimate parallel percentage-shock P&L across supported cash and derivative assets.
 
-    Options use first- and second-order delta/gamma approximation. Volatility, time,
-    dividends, financing, margin, liquidation and execution costs are deliberately
-    excluded; this is a scenario sensitivity, not a forecast or VaR.
+    Equity/index options use first- and second-order delta/gamma approximation.
+    Equity/index, currency and commodity futures use unit delta. Unsupported
+    interest-rate and commodity/currency option products are excluded. Volatility,
+    time, financing, margin, liquidation and execution costs are not modeled.
     """
     equity_positions = (equity_result or {}).get('positions') or []
     derivative_positions = (derivatives_result or {}).get('positions') or []
@@ -1002,10 +1003,36 @@ def build_cross_asset_stress(equity_result, derivatives_result, shock_percentage
         except (TypeError, ValueError, OverflowError):
             skipped.append({'instrument': item.get('trading_symbol') or 'Unknown', 'reason': 'Derivative underlying mark or delta/gamma exposure is missing or invalid.'})
             continue
-        valid_derivatives.append((item, underlying_price, delta_units, gamma_units))
+        underlying_type = str(item.get('underlying_type') or '').upper()
+        segment = str(item.get('segment') or '').upper()
+        instrument_type = str(item.get('instrument_type') or '').upper()
+        if underlying_type == 'COM' or segment == 'MCX_FO':
+            asset_class = 'COMMODITY_DERIVATIVES'
+            if instrument_type != 'FUT':
+                skipped.append({'instrument': item.get('trading_symbol') or 'Unknown', 'reason': 'Only supported commodity futures have validated parallel-shock semantics.'})
+                continue
+        elif underlying_type == 'CUR' or segment in ('NCD_FO', 'BCD_FO'):
+            asset_class = 'CURRENCY_DERIVATIVES'
+            if instrument_type != 'FUT':
+                skipped.append({'instrument': item.get('trading_symbol') or 'Unknown', 'reason': 'Only supported currency futures have validated parallel-shock semantics.'})
+                continue
+        elif underlying_type == 'IRD':
+            skipped.append({'instrument': item.get('trading_symbol') or 'Unknown', 'reason': 'Interest-rate derivatives are not included in portfolio stress.'})
+            continue
+        elif 'INDEX' in underlying_type or _normalized_sector_symbol(item.get('underlying_symbol')) in (
+            'NIFTY', 'NIFTY50', 'NIFTYBANK', 'BANKNIFTY', 'NIFTYIT',
+            'NIFTYFINANCIALSERVICES', 'FINNIFTY', 'SENSEX',
+        ):
+            asset_class = 'INDEX_DERIVATIVES'
+        else:
+            asset_class = 'EQUITY_DERIVATIVES'
+        valid_derivatives.append((item, underlying_price, delta_units, gamma_units, asset_class))
 
     equity_gross = float(((equity_result or {}).get('summary') or {}).get('gross_market_value') or 0)
     derivative_gross = float(((derivatives_result or {}).get('summary') or {}).get('gross_delta_notional') or 0)
+    derivative_class_counts = {}
+    for item, _, _, _, asset_class in valid_derivatives:
+        derivative_class_counts[asset_class] = derivative_class_counts.get(asset_class, 0) + 1
     gross_exposure = equity_gross + derivative_gross
     scenarios = []
 
@@ -1019,16 +1046,27 @@ def build_cross_asset_stress(equity_result, derivatives_result, shock_percentage
         equity_pnl = sum(value * shock / 100 for _, value in valid_equity)
         delta_pnl = 0.0
         gamma_pnl = 0.0
-        for _, underlying_price, delta_units, gamma_units in valid_derivatives:
+        class_pnl = {}
+        for _, underlying_price, delta_units, gamma_units, asset_class in valid_derivatives:
             move = underlying_price * shock / 100
-            delta_pnl += delta_units * move
-            gamma_pnl += 0.5 * gamma_units * move * move
+            position_delta_pnl = delta_units * move
+            position_gamma_pnl = 0.5 * gamma_units * move * move
+            delta_pnl += position_delta_pnl
+            gamma_pnl += position_gamma_pnl
+            bucket = class_pnl.setdefault(asset_class, {'asset_class': asset_class, 'delta_pnl': 0.0, 'gamma_pnl': 0.0, 'total_pnl': 0.0})
+            bucket['delta_pnl'] += position_delta_pnl
+            bucket['gamma_pnl'] += position_gamma_pnl
+            bucket['total_pnl'] += position_delta_pnl + position_gamma_pnl
         combined_pnl = equity_pnl + delta_pnl + gamma_pnl
         scenarios.append({
             'underlying_shock_percent': round(shock, 4),
             'cash_equity_pnl': round(equity_pnl, 2),
             'derivatives_delta_pnl': round(delta_pnl, 2),
             'derivatives_gamma_pnl': round(gamma_pnl, 2),
+            'derivative_asset_class_pnl': [
+                {**row, 'delta_pnl': round(row['delta_pnl'], 2), 'gamma_pnl': round(row['gamma_pnl'], 2), 'total_pnl': round(row['total_pnl'], 2)}
+                for row in sorted(class_pnl.values(), key=lambda value: value['asset_class'])
+            ],
             'combined_estimated_pnl': round(combined_pnl, 2),
             'gross_exposure_return_percent': round(combined_pnl / gross_exposure * 100, 4) if gross_exposure > 0 else None,
         })
@@ -1038,10 +1076,11 @@ def build_cross_asset_stress(equity_result, derivatives_result, shock_percentage
     return {
         'status': 'AVAILABLE' if available else 'NO_ELIGIBLE_EXPOSURES',
         'source': 'upstox',
-        'method': 'Parallel underlying price shock. Cash-equity P&L uses signed broker market value × shock. Derivatives use signed delta × underlying move plus 0.5 × signed gamma × move squared.',
+        'method': 'Parallel percentage shock applied independently to each supported underlying. Cash-equity P&L uses signed broker market value × shock. Derivatives use signed delta × underlying move plus 0.5 × signed gamma × move squared; currency and commodity futures use unit delta.',
         'summary': {
             'cash_equity_positions': len(valid_equity),
             'derivative_positions': len(valid_derivatives),
+            'derivative_positions_by_asset_class': derivative_class_counts,
             'skipped_positions': len(skipped),
             'gross_exposure_denominator': round(gross_exposure, 2),
             'worst_tested_scenario': min(scenarios, key=lambda item: item['combined_estimated_pnl']) if scenarios else None,
@@ -1050,9 +1089,9 @@ def build_cross_asset_stress(equity_result, derivatives_result, shock_percentage
         'scenarios': scenarios,
         'skipped_positions': skipped,
         'limitations': [
-            'This is a parallel underlying-shock sensitivity for supported NSE/BSE cash equities, ETFs and matched equity/index F&O only; it is not historical VaR, expected shortfall, a forecast or a maximum-loss guarantee.',
+            'This is a parallel percentage-shock sensitivity for supported NSE/BSE cash equities/ETFs, equity/index F&O and matched currency/commodity futures; it is not historical VaR, expected shortfall, a forecast or a maximum-loss guarantee.',
             'Options use a local delta/gamma approximation. Implied-volatility/skew shifts, theta/time decay, dividends, financing, basis, liquidity, spreads, taxes, transaction costs, broker margin and liquidation are excluded.',
-            'Commodity, currency and debt instruments are not included. A partial or stale broker snapshot must not be interpreted as complete portfolio risk.',
+            'Commodity and currency futures are shocked independently by the same percentage, not by a historically calibrated joint scenario. Currency/commodity options, interest-rate derivatives and debt are excluded. A partial or stale broker snapshot must not be interpreted as complete portfolio risk.',
             'Gross exposure return uses cash-equity gross market value plus derivative gross delta-notional as a comparison denominator, not account NAV or available capital.',
         ],
         'disclaimer': 'Read-only scenario analysis. No broker orders are placed, modified or cancelled.',
