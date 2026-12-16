@@ -12,7 +12,7 @@ import pandas as pd
 
 from .analytics import analyze_market_structure
 from .institutional import _participant_positions
-from .services import MarketDataError, UpstoxMarketDataProvider, YahooFinanceProvider, get_provider
+from .services import MarketDataError, UpstoxMarketDataProvider, YahooFinanceProvider, _parse_candle_cursor, get_provider
 
 
 class UpstoxMarketDataTests(SimpleTestCase):
