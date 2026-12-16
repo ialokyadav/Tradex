@@ -1149,6 +1149,9 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
     const atmIndex = rows.findIndex(row => row.strike === chain?.atm_strike);
     if (atmIndex < 0) { setError('Load the Upstox option chain before applying a preset.'); return; }
     const prepared = preset.legs.map(leg => {
+      if (leg.type === 'EQ') {
+        return { type: 'EQ', side: leg.side, strike: '', premium: '', quantity: String(leg.ratio || 1) };
+      }
       const row = rows[atmIndex + leg.strike_offset];
       const quote = row?.[leg.type === 'CE' ? 'call' : 'put'];
       return {
@@ -1159,7 +1162,7 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
         quantity: String(leg.ratio || 1),
       };
     });
-    if (prepared.some(leg => !leg.strike)) {
+    if (prepared.some(leg => leg.type !== 'EQ' && !leg.strike)) {
       setError('The selected preset needs strikes outside the returned option-chain range.');
       return;
     }
@@ -1177,15 +1180,16 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
       const currentLegs = legs.map(item => ({
         type: item.type,
         side: item.side,
-        strike: Number(item.strike),
+        strike: Number(item.strike || 0),
         premium: Number(item.premium),
         quantity: Number(item.quantity),
       }));
-      if (currentLegs.some(item => !Number.isFinite(item.strike) || item.strike <= 0 || !Number.isFinite(item.premium) || item.premium < 0 || !Number.isFinite(item.quantity) || item.quantity <= 0)) {
+      if (currentLegs.some(item => (item.type !== 'EQ' && (!Number.isFinite(item.strike) || item.strike <= 0)) || !Number.isFinite(item.premium) || item.premium < 0 || (item.type === 'EQ' && item.premium <= 0) || !Number.isFinite(item.quantity) || item.quantity <= 0)) {
         throw new Error('Complete every current strategy leg using actual strikes, premiums and quantities.');
       }
       const preset = strategyPresets.find(item => item.id === comparisonPreset);
       if (!preset) throw new Error('Choose a comparison preset.');
+      if (preset.legs.some(leg => leg.type === 'EQ')) throw new Error('Covered-call and protective-put presets need a manually supplied stock entry price; use the strategy editor instead of auto-comparing them.');
       const rows = chain.chain;
       const atmIndex = rows.findIndex(row => row.strike === chain.atm_strike);
       const presetLegs = preset.legs.map(leg => {
@@ -1223,6 +1227,7 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
   }
 
   async function calculateCharges() {
+    if (legs.some(item => item.type === 'EQ')) { setError('The options charge estimator does not model stock-leg brokerage or statutory charges. Enter a complete manual total charge in the strategy analysis instead.'); return; }
     setChargeResult(null); setError('');
     try {
       const center = Number(scenario || chain?.spot || 0);
@@ -2092,14 +2097,14 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
     {tab === 'strategy' && <>
       <div className="options-toolbar"><label>Strategy preset <select value={selectedPreset} onChange={e=>setSelectedPreset(e.target.value)}><option value="">Choose a preset</option>{strategyPresets.map(item=><option key={item.id} value={item.id}>{item.name} · {item.bias}</option>)}</select></label><button onClick={applyStrategyPreset} disabled={!selectedPreset || !chain}>Load preset using current chain prices</button></div>
       <div className="options-toolbar">
-        <label>Compare current strategy with <select value={comparisonPreset} onChange={e=>setComparisonPreset(e.target.value)}>{strategyPresets.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+        <label>Compare current strategy with <select value={comparisonPreset} onChange={e=>setComparisonPreset(e.target.value)}>{strategyPresets.map(item=><option key={item.id} value={item.id} disabled={item.legs.some(leg=>leg.type==='EQ')}>{item.name}{item.legs.some(leg=>leg.type==='EQ') ? ' · enter stock price manually' : ''}</option>)}</select></label>
         <button onClick={compareStrategies} disabled={!chain || !strategyPresets.length}>Compare expiry payoff and risk</button>
       </div>
       {legs.map((leg,index) => <div className="options-toolbar strategy-inputs" key={index}>
-        <label>Leg {index+1} <select value={leg.type} onChange={e => setLegs(legs.map((item,i)=>i===index?{...item,type:e.target.value}:item))}><option>CE</option><option>PE</option></select></label>
+        <label>Leg {index+1} <select value={leg.type} onChange={e => setLegs(legs.map((item,i)=>i===index?{...item,type:e.target.value,strike:e.target.value==='EQ'?'':item.strike,premium:e.target.value==='EQ'?'':item.premium}:item))}><option>CE</option><option>PE</option><option value="EQ">Stock / ETF</option></select></label>
         <label>Side <select value={leg.side} onChange={e => setLegs(legs.map((item,i)=>i===index?{...item,side:e.target.value}:item))}><option>BUY</option><option>SELL</option></select></label>
-        <label>Strike <input type="number" value={leg.strike} onChange={e => setLegs(legs.map((item,i)=>i===index?{...item,strike:e.target.value}:item))}/></label>
-        <label>Premium <input type="number" value={leg.premium} onChange={e => setLegs(legs.map((item,i)=>i===index?{...item,premium:e.target.value}:item))}/></label>
+        {leg.type !== 'EQ' && <label>Strike <input type="number" value={leg.strike} onChange={e => setLegs(legs.map((item,i)=>i===index?{...item,strike:e.target.value}:item))}/></label>}
+        <label>{leg.type === 'EQ' ? 'Stock / ETF entry price' : 'Option premium'} <input type="number" min="0.01" step="any" value={leg.premium} onChange={e => setLegs(legs.map((item,i)=>i===index?{...item,premium:e.target.value}:item))}/></label>
         <label>Qty <input type="number" min="1" value={leg.quantity} onChange={e => setLegs(legs.map((item,i)=>i===index?{...item,quantity:e.target.value}:item))}/></label>
         {legs.length>1 && <button onClick={()=>setLegs(legs.filter((_,i)=>i!==index))}>Remove leg</button>}
       </div>)}
