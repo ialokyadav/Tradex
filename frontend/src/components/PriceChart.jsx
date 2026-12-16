@@ -1,5 +1,58 @@
 import React, { useEffect, useState } from 'react';
 
+function emaSeries(candles, period) {
+  const alpha = 2 / (period + 1);
+  let previous = null;
+  return candles.map((candle, index) => {
+    const close = Number(candle.close);
+    if (!Number.isFinite(close)) return null;
+    previous = previous == null ? close : alpha * close + (1 - alpha) * previous;
+    return index >= period - 1 ? previous : null;
+  });
+}
+
+function bollingerSeries(candles, period = 20, deviations = 2) {
+  return candles.map((_, index) => {
+    if (index < period - 1) return null;
+    const window = candles.slice(index - period + 1, index + 1).map(item => Number(item.close));
+    if (window.some(value => !Number.isFinite(value))) return null;
+    const mean = window.reduce((sum, value) => sum + value, 0) / period;
+    const variance = window.reduce((sum, value) => sum + (value - mean) ** 2, 0) / period;
+    const deviation = Math.sqrt(variance);
+    return { middle: mean, upper: mean + deviations * deviation, lower: mean - deviations * deviation };
+  });
+}
+
+function sessionVwapSeries(candles) {
+  let currentSession = null;
+  let cumulativePV = 0;
+  let cumulativeVolume = 0;
+  return candles.map(candle => {
+    const timeValue = candle.time ?? candle.timestamp ?? candle.ts;
+    const numericTime = typeof timeValue === 'number' || /^\\d+(?:\\.\\d+)?$/.test(String(timeValue || '').trim())
+      ? Number(timeValue)
+      : null;
+    const parsed = numericTime != null
+      ? new Date(numericTime < 1e12 ? numericTime * 1000 : numericTime)
+      : new Date(timeValue);
+    const volume = Number(candle.volume ?? candle.vol);
+    const high = Number(candle.high);
+    const low = Number(candle.low);
+    const close = Number(candle.close);
+    if (!Number.isFinite(parsed.getTime()) || ![volume, high, low, close].every(Number.isFinite) || volume <= 0) return null;
+    const sessionKey = parsed.toISOString().slice(0, 10);
+    if (sessionKey !== currentSession) {
+      currentSession = sessionKey;
+      cumulativePV = 0;
+      cumulativeVolume = 0;
+    }
+    const typical = (high + low + close) / 3;
+    cumulativePV += typical * volume;
+    cumulativeVolume += volume;
+    return cumulativeVolume > 0 ? cumulativePV / cumulativeVolume : null;
+  });
+}
+
 export default function PriceChart({ stock, provider }) {
   const [range, setRange] = useState('15m');
   const [showZones, setShowZones] = useState(true);
@@ -7,6 +60,21 @@ export default function PriceChart({ stock, provider }) {
   const [chartSource, setChartSource] = useState('loading');
   const [orderBlocks, setOrderBlocks] = useState([]);
   const [structure, setStructure] = useState(null);
+  const [indicators, setIndicators] = useState(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem('tradex_chart_indicators') || '{}');
+      return { ema20: false, ema50: false, vwap: false, bollinger: false, ...saved };
+    } catch {
+      return { ema20: false, ema50: false, vwap: false, bollinger: false };
+    }
+  });
+  const [manualLevels, setManualLevels] = useState(() => {
+    try { return JSON.parse(localStorage.getItem('tradex_chart_levels_' + stock.symbol) || '[]'); }
+    catch { return []; }
+  });
+  const [drawingMode, setDrawingMode] = useState(false);
+  const [reviewAnnotations, setReviewAnnotations] = useState([]);
+  const [crosshair, setCrosshair] = useState(null);
   const API = import.meta.env.VITE_API_BASE || '';
 
   useEffect(() => {
@@ -17,7 +85,18 @@ export default function PriceChart({ stock, provider }) {
     setStructure(null);
     setOrderBlocks([]);
 
-    const refresh = () => Promise.allSettled([
+    setReviewAnnotations([]);
+    const refresh = () => {
+      const token = localStorage.getItem('tradex_token');
+      const reviewRequest = token
+        ? fetch(API + '/api/smc/review-journal/?symbol=' + encodeURIComponent(stock.symbol) + '&limit=100', {
+            headers: { Authorization: 'Token ' + token },
+          }).then(response => {
+            if (!response.ok) throw new Error('Saved review annotations unavailable.');
+            return response.json();
+          })
+        : Promise.resolve({ results: [] });
+      return Promise.allSettled([
       fetch(API + '/api/market/candles/' + encodeURIComponent(stock.symbol) + '/?interval=' + interval + '&outputsize=180&provider=' + encodeURIComponent(provider)).then(response => {
         if (!response.ok) throw new Error('No candle feed');
         return response.json();
@@ -30,11 +109,29 @@ export default function PriceChart({ stock, provider }) {
         if (!response.ok) throw new Error('No structure feed');
         return response.json();
       }),
+      reviewRequest,
     ]).then(results => {
       if (!alive) return;
       const candleResult = results[0];
       const zoneResult = results[1];
       const structureResult = results[2];
+      const reviewResult = results[3];
+
+      if (reviewResult.status === 'fulfilled') {
+        const rows = reviewResult.value.results || [];
+        const annotations = rows
+          .filter(item => item.status !== 'ARCHIVED' && item.symbol === stock.symbol)
+          .flatMap(item => (item.annotations || []).map((annotation, index) => ({
+            ...annotation,
+            review_id: item.id,
+            key: String(item.id) + '-' + index,
+          })))
+          .filter(item => Number.isFinite(Number(item.price)) && Number(item.price) > 0)
+          .slice(0, 30);
+        setReviewAnnotations(annotations);
+      } else {
+        setReviewAnnotations([]);
+      }
 
       if (structureResult.status === 'fulfilled') {
         setStructure(structureResult.value);
@@ -51,7 +148,8 @@ export default function PriceChart({ stock, provider }) {
         setCandles([]);
         setChartSource('unavailable');
       }
-    });
+      });
+    };
 
     refresh();
     const timer = setInterval(refresh, 60000);
@@ -60,13 +158,43 @@ export default function PriceChart({ stock, provider }) {
       clearInterval(timer);
     };
   }, [stock.symbol, range, provider, API]);
+  
+  useEffect(() => {
+    try { localStorage.setItem('tradex_chart_indicators', JSON.stringify(indicators)); } catch { /* Browser storage may be disabled. */ }
+  }, [indicators]);
+  
+  useEffect(() => {
+    try {
+      setManualLevels(JSON.parse(localStorage.getItem('tradex_chart_levels_' + stock.symbol) || '[]'));
+    } catch {
+      setManualLevels([]);
+    }
+    setCrosshair(null);
+    setDrawingMode(false);
+  }, [stock.symbol]);
+
+  useEffect(() => {
+    try { localStorage.setItem('tradex_chart_levels_' + stock.symbol, JSON.stringify(manualLevels)); }
+    catch { /* Browser storage may be disabled. */ }
+  }, [manualLevels, stock.symbol]);
+
+  const indicatorButtons = [
+    ['ema20', 'EMA 20'],
+    ['ema50', 'EMA 50'],
+    ['vwap', 'VWAP'],
+    ['bollinger', 'BB 20,2'],
+  ].map(([key, label]) => (
+    <button key={key} className={'icon-tool ' + (indicators[key] ? 'active' : '')}
+      onClick={() => setIndicators(current => ({ ...current, [key]: !current[key] }))}
+      title={'Toggle ' + label}>{label}</button>
+  ));
 
   if (!candles.length) {
     return <div className="chart-wrap">
       <div className="chart-toolbar">
         <div className="symbol-meta"><span className="symbol-mark">{stock.symbol.slice(0, 1)}</span><div><strong>{stock.symbol}</strong><small>{stock.name}</small></div></div>
         <div className="chart-tools">
-          {['5m', '15m', '1H', '4H', '1D'].map(value => <button key={value} onClick={() => setRange(value)} className={'time-btn ' + (range === value ? 'active' : '')}>{value}</button>)}
+          {['5m', '15m', '1H', '4H', '1D'].map(value => <button key={value} onClick={() => setRange(value)} className={'time-btn ' + (range === value ? 'active' : '')}>{value}</button>)}{indicatorButtons}
         </div>
       </div>
       <div className="empty-state">{chartSource === 'loading' ? 'Loading ' + (provider === 'yahoo' ? 'Yahoo Finance' : 'Upstox') + ' candles…' : 'No candle data returned by ' + (provider === 'yahoo' ? 'Yahoo Finance' : 'Upstox') + '. Switch providers or choose another interval. No sample candles are displayed.'}</div>
@@ -79,9 +207,21 @@ export default function PriceChart({ stock, provider }) {
     ...(structure?.fair_value_gaps || []).flatMap(zone => [Number(zone.low), Number(zone.high)]),
     ...(structure?.structure_breaks || []).map(event => Number(event.level)),
     ...(structure?.liquidity_sweeps || []).map(event => Number(event.level)),
+    ...manualLevels.map(level => Number(level.price)),
+    ...reviewAnnotations.map(annotation => Number(annotation.price)),
   ].filter(Number.isFinite);
-  const min = Math.min(...candles.map(candle => candle.low), Number(stock.low), ...levelValues) * 0.998;
-  const max = Math.max(...candles.map(candle => candle.high), Number(stock.high), ...levelValues) * 1.002;
+  const ema20 = emaSeries(candles, 20);
+  const ema50 = emaSeries(candles, 50);
+  const vwap = range === '1D' ? candles.map(() => null) : sessionVwapSeries(candles);
+  const bollinger = bollingerSeries(candles);
+  const visibleIndicatorValues = [
+    ...(indicators.ema20 ? ema20 : []),
+    ...(indicators.ema50 ? ema50 : []),
+    ...(indicators.vwap ? vwap : []),
+    ...(indicators.bollinger ? bollinger.flatMap(value => value ? [value.upper, value.lower] : []) : []),
+  ].filter(value => Number.isFinite(value));
+  const min = Math.min(...candles.map(candle => candle.low), Number(stock.low), ...levelValues, ...visibleIndicatorValues) * 0.998;
+  const max = Math.max(...candles.map(candle => candle.high), Number(stock.high), ...levelValues, ...visibleIndicatorValues) * 1.002;
   const y = value => top + (max - value) / (max - min) * (h - top - bottom);
   const x = index => left + index * ((w - left - right) / candles.length) + 3;
   const candleW = Math.max(4, (w - left - right) / candles.length * 0.48);
@@ -89,16 +229,53 @@ export default function PriceChart({ stock, provider }) {
   const priceLineY = y(last);
   const labels = Array.from({ length: 5 }, (_, index) => max - (max - min) * index / 4);
 
+  function updateCrosshair(event) {
+    const rect = event.currentTarget.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const localX = (event.clientX - rect.left) / rect.width * w;
+    const localY = (event.clientY - rect.top) / rect.height * h;
+    if (localX < left || localX > w - right || localY < top || localY > h - bottom) {
+      setCrosshair(null);
+      return;
+    }
+    const step = (w - left - right) / candles.length;
+    const index = Math.max(0, Math.min(candles.length - 1, Math.round((localX - left - 3) / step)));
+    const price = max - (localY - top) / (h - top - bottom) * (max - min);
+    setCrosshair({ x: localX, y: localY, index, price });
+  }
+
+  function addHorizontalLevel(event) {
+    if (!drawingMode) return;
+    const rect = event.currentTarget.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const localY = (event.clientY - rect.top) / rect.height * h;
+    if (localY < top || localY > h - bottom) return;
+    const price = max - (localY - top) / (h - top - bottom) * (max - min);
+    setManualLevels(current => [
+      ...current,
+      { id: Date.now(), price: Number(price.toFixed(2)) },
+    ].slice(-20));
+    setDrawingMode(false);
+  }
+
+  const crosshairCandle = crosshair ? candles[crosshair.index] : null;
+
+
   return <div className="chart-wrap">
     <div className="chart-toolbar">
       <div className="symbol-meta"><span className="symbol-mark">{stock.symbol.slice(0, 1)}</span><div><strong>{stock.symbol}</strong><small>{stock.name}</small></div></div>
       <div className="chart-tools">
-        {['5m', '15m', '1H', '4H', '1D'].map(value => <button key={value} onClick={() => setRange(value)} className={'time-btn ' + (range === value ? 'active' : '')}>{value}</button>)}
+        {['5m', '15m', '1H', '4H', '1D'].map(value => <button key={value} onClick={() => setRange(value)} className={'time-btn ' + (range === value ? 'active' : '')}>{value}</button>)}{indicatorButtons}
         <button className={'icon-tool ' + (showZones ? 'active' : '')} onClick={() => setShowZones(value => !value)} title="Toggle smart money overlays">OB</button>
+        <button className={'icon-tool ' + (drawingMode ? 'active' : '')} onClick={() => setDrawingMode(value => !value)} title="Click the chart to add a horizontal price level">+ Level</button>
+        <button className="icon-tool" onClick={() => setManualLevels([])} disabled={!manualLevels.length} title="Clear saved horizontal levels">Clear</button>
       </div>
     </div>
-    <div className="chart-legend"><span><i className="dot green"/> Bullish candle</span><span><i className="dot red"/> Bearish candle</span><span><i className="legend-zone"/> Order block</span><span><i className="legend-fvg"/> FVG</span><span><i className="legend-break"/> BOS / CHoCH</span></div>
-    <svg className="price-svg" viewBox={'0 0 ' + w + ' ' + h} role="img" aria-label={stock.symbol + ' candlestick chart'}>
+    <div className="chart-legend"><span><i className="dot green"/> Bullish candle</span><span><i className="dot red"/> Bearish candle</span><span><i className="legend-zone"/> Order block</span><span><i className="legend-fvg"/> FVG</span><span><i className="legend-break"/> BOS / CHoCH</span>{reviewAnnotations.length > 0 && <span>Saved SMC review levels</span>}{indicators.ema20 && <span>EMA 20</span>}{indicators.ema50 && <span>EMA 50</span>}{indicators.vwap && <span>Session VWAP</span>}{indicators.bollinger && <span>BB (20,2)</span>}</div>
+    {drawingMode && <div className="chart-foot"><span>DRAWING MODE · Click inside the price area to add a horizontal level.</span></div>}
+    {crosshairCandle && <div className="chart-foot"><span>{crosshairCandle.time || 'Selected candle'} · O {Number(crosshairCandle.open).toFixed(2)} H {Number(crosshairCandle.high).toFixed(2)} L {Number(crosshairCandle.low).toFixed(2)} C {Number(crosshairCandle.close).toFixed(2)} · Cursor ₹{crosshair.price.toFixed(2)}</span></div>}
+    <svg className="price-svg" viewBox={'0 0 ' + w + ' ' + h} role="img" aria-label={stock.symbol + ' candlestick chart'}
+      onMouseMove={updateCrosshair} onMouseLeave={() => setCrosshair(null)} onClick={addHorizontalLevel}>
       {labels.map((value, index) => <g key={index}><line x1={left} x2={w - right + 4} y1={y(value)} y2={y(value)} stroke="#243040" strokeDasharray="3 5"/><text x={w - right + 9} y={y(value) + 4} fill="#718096" fontSize="10" fontFamily="DM Mono">{value.toFixed(2)}</text></g>)}
       {showZones && <>
         <line x1={left} x2={w - right} y1={y(stock.high)} y2={y(stock.high)} stroke="#d8a44e" strokeDasharray="5 4" opacity=".7"/>
@@ -126,6 +303,14 @@ export default function PriceChart({ stock, provider }) {
           <text x={left + 8} y={topY + 10} fill={color} fontSize="9">{gap.side.toUpperCase()} FVG</text>
         </g>;
       })}
+      {indicators.bollinger && <>
+        <polyline points={bollinger.map((item, index) => item ? x(index) + ',' + y(item.upper) : null).filter(Boolean).join(' ')} fill="none" stroke="#b79bda" strokeWidth="1.2" strokeDasharray="3 3"/>
+        <polyline points={bollinger.map((item, index) => item ? x(index) + ',' + y(item.lower) : null).filter(Boolean).join(' ')} fill="none" stroke="#b79bda" strokeWidth="1.2" strokeDasharray="3 3"/>
+        <polyline points={bollinger.map((item, index) => item ? x(index) + ',' + y(item.middle) : null).filter(Boolean).join(' ')} fill="none" stroke="#b79bda" strokeWidth="1" opacity=".6"/>
+      </>}
+      {indicators.ema20 && <polyline points={ema20.map((value, index) => value == null ? null : x(index) + ',' + y(value)).filter(Boolean).join(' ')} fill="none" stroke="#f0c36d" strokeWidth="1.6"/>}
+      {indicators.ema50 && <polyline points={ema50.map((value, index) => value == null ? null : x(index) + ',' + y(value)).filter(Boolean).join(' ')} fill="none" stroke="#76a9fa" strokeWidth="1.6"/>}
+      {indicators.vwap && <polyline points={vwap.map((value, index) => value == null ? null : x(index) + ',' + y(value)).filter(Boolean).join(' ')} fill="none" stroke="#d28cf0" strokeWidth="1.6"/>}
       {candles.map((candle, index) => {
         const bullish = candle.close >= candle.open;
         const color = bullish ? '#25c991' : '#f16b75';
@@ -154,6 +339,29 @@ export default function PriceChart({ stock, provider }) {
       <rect x={w - right + 4} y={priceLineY - 10} width="53" height="20" rx="4" fill="#537ee7"/>
       <text x={w - right + 30} y={priceLineY + 4} textAnchor="middle" fill="white" fontSize="10" fontFamily="DM Mono">{last.toFixed(2)}</text>
       {['09:15', '10:00', '11:00', '12:00', '13:00', '14:00', '15:30'].map((time, index) => <text key={time} x={left + index * ((w - left - right) / 6)} y={h - 5} fill="#64748b" fontSize="10" fontFamily="DM Mono">{time}</text>)}
+      {reviewAnnotations.map(annotation => {
+        const color = {
+          ENTRY: '#61d6a5',
+          INVALIDATION: '#ed7381',
+          SUPPORT: '#7caeff',
+          RESISTANCE: '#e4b35f',
+          TARGET: '#b497e6',
+          NOTE: '#9aa9bb',
+        }[annotation.kind] || '#9aa9bb';
+        return <g key={annotation.key}>
+          <line x1={left} x2={w - right} y1={y(Number(annotation.price))} y2={y(Number(annotation.price))} stroke={color} strokeWidth="1.4" strokeDasharray="7 4" opacity=".95"/>
+          <text x={left + 8} y={y(Number(annotation.price)) - 6} fill={color} fontSize="9">{'REVIEW ' + annotation.kind + ' · ' + Number(annotation.price).toFixed(2) + (annotation.label ? ' · ' + annotation.label : '')}</text>
+        </g>;
+      })}
+      {manualLevels.map(level => <g key={level.id}>
+        <line x1={left} x2={w - right} y1={y(level.price)} y2={y(level.price)} stroke="#e5a85f" strokeWidth="1.2" strokeDasharray="5 4"/>
+        <text x={left + 8} y={y(level.price) - 5} fill="#e5a85f" fontSize="9">USER LEVEL {Number(level.price).toFixed(2)}</text>
+      </g>)}
+      {crosshair && <>
+        <line x1={crosshair.x} x2={crosshair.x} y1={top} y2={h - bottom} stroke="#d5deeb" strokeDasharray="3 4" opacity=".65"/>
+        <line x1={left} x2={w - right} y1={crosshair.y} y2={crosshair.y} stroke="#d5deeb" strokeDasharray="3 4" opacity=".65"/>
+        <circle cx={x(crosshair.index) + candleW / 2} cy={y(crosshairCandle.close)} r="3" fill="#d5deeb" stroke="#172033" strokeWidth="1"/>
+      </>}
     </svg>
     <div className="chart-foot"><span>{chartSource.toUpperCase()} OHLC DATA · {range} view · {structure?.summary?.trend || 'structure pending'}</span><span>Last close <b>₹{Number(last).toLocaleString('en-IN', { maximumFractionDigits: 2 })}</b></span></div>
   </div>;
