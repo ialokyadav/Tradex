@@ -720,7 +720,7 @@ function App() {
       const data = await response.json();
       if (!response.ok) throw new Error(data.detail || 'Unable to check saved alerts.');
       await loadWatchlistAlerts();
-      setNotice('Saved price alerts checked. See alert events in the Options Terminal.');
+      setNotice('All active account alerts checked. See alert events in the Options Terminal.');
     } catch (error) {
       setNotice(error.message || 'Unable to check saved alerts.');
     } finally {
@@ -887,7 +887,7 @@ function App() {
                 setShowWatchAlertForm(value => !value);
               }}><Bell size={14}/> New price alert</button>
               <button type="button" className="secondary-btn" onClick={checkWatchlistAlerts} disabled={!user || watchAlertsChecking || !watchAlerts.length}>
-                {watchAlertsChecking ? 'Checking alerts…' : 'Check saved alerts'}
+                {watchAlertsChecking ? 'Checking alerts…' : 'Check all saved alerts'}
               </button>
             </div>
             {showWatchAlertForm && <form className="watchlist-alert-form" onSubmit={saveWatchlistAlert}>
@@ -938,7 +938,7 @@ function App() {
               {watchlistColumns.strength && <td><div className="strength-cell"><div className="strength-track"><i style={{width:`${Math.max(0, Math.min(100, Number(stock.strength) || 0))}%`}}/></div><small>{stock.strength}</small></div></td>}
               {watchlistColumns.sector && <td>{stock.sector}</td>}
               <td className="watchlist-row-actions">
-                <button className="row-save" title={`Create price alert for ${stock.symbol}`} aria-label={`Create price alert for ${stock.symbol}`} onClick={event => {event.stopPropagation();setWatchAlertSymbol(stock.symbol);setShowWatchAlertForm(true);}}><Bell size={14}/></button>
+                <button className="row-save" title={`Create price alert for ${stock.symbol}`} aria-label={`Create price alert for ${stock.symbol}`} onClick={event => {event.stopPropagation();if (!user) {setShowLogin(true);return;}setWatchAlertSymbol(stock.symbol);setShowWatchAlertForm(true);}}><Bell size={14}/></button>
                 <button className="row-save saved" title="Remove from watchlist" aria-label={`Remove ${stock.symbol} from watchlist`} onClick={event => {event.stopPropagation();addWatch(stock.symbol);}}><X size={15}/></button>
               </td>
             </tr>)}</tbody></table>
