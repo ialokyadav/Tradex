@@ -1249,3 +1249,68 @@ class CandlePaginationAPITests(SimpleTestCase):
         response = APIClient().get('/api/market/candles/SBIN/?provider=upstox&outputsize=not-a-number')
         self.assertEqual(response.status_code, 400)
         get_provider_mock.assert_not_called()
+
+
+class MarketStreamReliabilityTests(SimpleTestCase):
+    def test_reconnect_backoff_grows_and_is_capped_with_jitter(self):
+        from unittest.mock import patch
+        from .streaming import reconnect_delay
+
+        with patch('market.streaming.random.uniform', return_value=1.0) as jitter:
+            self.assertEqual(reconnect_delay(1), 1.0)
+            jitter.assert_called_with(0.8, 1.2)
+        with patch('market.streaming.random.uniform', return_value=27.0) as jitter:
+            self.assertEqual(reconnect_delay(8), 27.0)
+            jitter.assert_called_with(24.0, 30.0)
+
+    def test_short_connection_does_not_reset_backoff(self):
+        from .streaming import connection_was_stable
+
+        self.assertFalse(connection_was_stable(100.0, 125.0, 60))
+        self.assertTrue(connection_was_stable(100.0, 160.0, 60))
+        self.assertFalse(connection_was_stable(None, 160.0, 60))
+
+    @override_settings(TRADEX_STREAM_INSTRUMENT_KEYS=['NSE_INDEX|Nifty 50'])
+    def test_stream_status_reports_stale_worker_heartbeat(self):
+        from datetime import datetime, timedelta, timezone
+        from django.core.cache import cache
+        from .streaming import STREAM_STATUS_CACHE_KEY
+
+        cache.set(STREAM_STATUS_CACHE_KEY, {
+            'status': 'CONNECTED',
+            'connected_at': (datetime.now(timezone.utc) - timedelta(seconds=90)).isoformat(),
+            'last_tick_at': None,
+            'last_heartbeat_at': None,
+            'tick_count': 12,
+            'message_count': 15,
+            'reconnect_attempt': 3,
+        }, timeout=60)
+
+        response = APIClient().get('/api/market/stream/status/')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['status'], 'STALE')
+        self.assertGreater(response.data['worker_age_seconds'], 60)
+        self.assertEqual(response.data['tick_count'], 12)
+        cache.delete(STREAM_STATUS_CACHE_KEY)
+
+    @override_settings(TRADEX_STREAM_INSTRUMENT_KEYS=['NSE_INDEX|Nifty 50'])
+    def test_recent_heartbeat_keeps_worker_connected_when_market_is_quiet(self):
+        from datetime import datetime, timedelta, timezone
+        from django.core.cache import cache
+        from .streaming import STREAM_STATUS_CACHE_KEY
+
+        cache.set(STREAM_STATUS_CACHE_KEY, {
+            'status': 'CONNECTED',
+            'connected_at': (datetime.now(timezone.utc) - timedelta(minutes=5)).isoformat(),
+            'last_tick_at': (datetime.now(timezone.utc) - timedelta(minutes=3)).isoformat(),
+            'last_heartbeat_at': datetime.now(timezone.utc).isoformat(),
+            'tick_count': 12,
+        }, timeout=60)
+
+        response = APIClient().get('/api/market/stream/status/')
+
+        self.assertEqual(response.data['status'], 'CONNECTED')
+        self.assertGreater(response.data['last_tick_age_seconds'], 60)
+        self.assertLess(response.data['last_heartbeat_age_seconds'], 60)
+        cache.delete(STREAM_STATUS_CACHE_KEY)
