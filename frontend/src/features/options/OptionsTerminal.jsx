@@ -44,6 +44,13 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
   const [marginLegs, setMarginLegs] = useState([{ instrument_key: '', quantity: '', transaction_type: 'BUY', price: '' }]);
   const [marginEstimate, setMarginEstimate] = useState(null);
   const [marginEstimateLoading, setMarginEstimateLoading] = useState(false);
+  const [marginSearchQuery, setMarginSearchQuery] = useState('');
+  const [marginSearchResults, setMarginSearchResults] = useState([]);
+  const [marginSearchLoading, setMarginSearchLoading] = useState(false);
+  const [multiAssetMarginProduct, setMultiAssetMarginProduct] = useState('D');
+  const [multiAssetMarginLegs, setMultiAssetMarginLegs] = useState([]);
+  const [multiAssetMarginEstimate, setMultiAssetMarginEstimate] = useState(null);
+  const [multiAssetMarginLoading, setMultiAssetMarginLoading] = useState(false);
   const [chargeSchedule, setChargeSchedule] = useState({ brokerage_per_order: '0', exchange_transaction_percent: '0', stt_percent: '0', gst_percent: '0', sebi_per_crore: '0', stamp_duty_percent: '0' });
   const [greeksSurface, setGreeksSurface] = useState(null);
   const [strategyPresets, setStrategyPresets] = useState([]);
@@ -936,6 +943,76 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
     try { const response = await fetch(`${API}/api/options/alerts/${id}/`, { method: 'DELETE', headers: { Authorization: `Token ${token}` } }); if (!response.ok && response.status !== 204) throw new Error('Unable to delete alert.'); await loadAlerts(); } catch (err) { setError(err.message); }
   }
 
+  async function searchMarginInstruments() {
+    const token = localStorage.getItem('tradex_token');
+    if (!token) { setError('Sign in to search Upstox margin instruments.'); return; }
+    if (provider !== 'upstox') { setError('Switch to Upstox for official broker margin instrument search.'); return; }
+    if (marginSearchQuery.trim().length < 2) { setError('Enter at least two characters to search instruments.'); return; }
+    setMarginSearchLoading(true); setError('');
+    try {
+      const query = new URLSearchParams({ q: marginSearchQuery.trim(), limit: '30' });
+      const response = await fetch(`${API}/api/options/margin/instruments/?${query}`, {
+        headers: { Authorization: `Token ${token}` },
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Upstox margin instrument search failed.');
+      setMarginSearchResults(data.results || []);
+    } catch (err) { setError(err.message); }
+    finally { setMarginSearchLoading(false); }
+  }
+
+  function addMultiAssetMarginLeg(item) {
+    if (multiAssetMarginLegs.some(leg => leg.instrument_key === item.instrument_key)) {
+      setError('This instrument is already in the margin basket.');
+      return;
+    }
+    if (multiAssetMarginLegs.length >= 20) { setError('The Upstox margin API accepts at most 20 instruments per basket.'); return; }
+    setMultiAssetMarginLegs(current => [...current, {
+      instrument_key: item.instrument_key,
+      trading_symbol: item.trading_symbol || item.name,
+      segment: item.segment,
+      instrument_type: item.instrument_type,
+      lot_size: item.lot_size || 1,
+      quantity: String(item.lot_size || 1),
+      transaction_type: 'BUY',
+      price: '',
+    }]);
+    setMultiAssetMarginEstimate(null);
+  }
+
+  function updateMultiAssetMarginLeg(index, field, value) {
+    setMultiAssetMarginLegs(current => current.map((leg, i) => i === index ? { ...leg, [field]: value } : leg));
+    setMultiAssetMarginEstimate(null);
+  }
+
+  async function estimateMultiAssetMargin(event) {
+    event.preventDefault();
+    const token = localStorage.getItem('tradex_token');
+    if (!token) { setError('Sign in to request an Upstox multi-asset margin estimate.'); return; }
+    if (provider !== 'upstox') { setError('Official multi-asset margin estimates require Upstox.'); return; }
+    if (!multiAssetMarginLegs.length) { setError('Add at least one instrument to the margin basket.'); return; }
+    setMultiAssetMarginLoading(true); setMultiAssetMarginEstimate(null); setError('');
+    try {
+      const response = await fetch(`${API}/api/options/margin/basket/`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Token ${token}` },
+        body: JSON.stringify({
+          product: multiAssetMarginProduct,
+          instruments: multiAssetMarginLegs.map(leg => ({
+            instrument_key: leg.instrument_key,
+            quantity: Number(leg.quantity),
+            transaction_type: leg.transaction_type,
+            ...(leg.price ? { price: Number(leg.price) } : {}),
+          })),
+        }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Upstox multi-asset margin estimate unavailable.');
+      setMultiAssetMarginEstimate(data);
+    } catch (err) { setError(err.message); }
+    finally { setMultiAssetMarginLoading(false); }
+  }
+
   async function loadBrokerFundsMargin() {
     const token = localStorage.getItem('tradex_token');
     if (!token) { setError('Sign in to view your Upstox account funds and margin.'); return; }
@@ -1710,6 +1787,40 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
         <p className="options-footnote">{marginEstimate.disclaimer}</p>
       </section>}
     </>}
+
+      <section className="options-risk-policy">
+        <div className="options-panel-heading"><div><h3>Multi-asset broker margin calculator</h3><p>Search the live Upstox instrument master for cash equities, equity/index F&amp;O, MCX and currency contracts. Basket estimates are read-only and limited to 20 instruments.</p></div><span className="options-status">UPSTOX ONLY</span></div>
+        <div className="options-toolbar">
+          <label>Search symbol / instrument <input value={marginSearchQuery} onChange={e=>setMarginSearchQuery(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();searchMarginInstruments();}}} placeholder="e.g. RELIANCE, BANKNIFTY, GOLD, USDINR"/></label>
+          <button type="button" onClick={searchMarginInstruments} disabled={marginSearchLoading || provider !== 'upstox'}>{marginSearchLoading ? 'Searching…' : 'Search instruments'}</button>
+        </div>
+        {marginSearchResults.length > 0 && <div className="options-table-wrap"><table className="options-table"><thead><tr><th>INSTRUMENT</th><th>SEGMENT</th><th>TYPE</th><th>EXPIRY</th><th>LOT SIZE</th><th>ACTION</th></tr></thead><tbody>
+          {marginSearchResults.map(item=><tr key={item.instrument_key}><td>{item.trading_symbol || item.name}<small>{item.instrument_key}</small></td><td>{item.segment}</td><td>{item.instrument_type}</td><td>{item.expiry || '—'}</td><td>{item.lot_size}</td><td><button type="button" onClick={()=>addMultiAssetMarginLeg(item)} disabled={multiAssetMarginLegs.some(leg=>leg.instrument_key===item.instrument_key) || multiAssetMarginLegs.length>=20}>Add</button></td></tr>)}
+        </tbody></table></div>}
+        <form className="options-toolbar strategy-inputs" onSubmit={estimateMultiAssetMargin}>
+          <label>Product <select value={multiAssetMarginProduct} onChange={e=>setMultiAssetMarginProduct(e.target.value)}><option value="I">Intraday (I)</option><option value="D">Carry-forward (D)</option><option value="CO">Cover order (CO)</option><option value="MTF">Margin trading (MTF)</option></select></label>
+          {multiAssetMarginLegs.map((leg,index)=><div className="options-toolbar strategy-inputs" key={leg.instrument_key}>
+            <label>Instrument <input value={leg.trading_symbol + ' · ' + leg.segment + ' · ' + leg.instrument_type} readOnly /></label>
+            <label>Quantity (lot multiple {leg.lot_size}) <input type="number" min={leg.lot_size} step={leg.lot_size} value={leg.quantity} onChange={e=>updateMultiAssetMarginLeg(index,'quantity',e.target.value)}/></label>
+            <label>Transaction <select value={leg.transaction_type} onChange={e=>updateMultiAssetMarginLeg(index,'transaction_type',e.target.value)}><option value="BUY">BUY</option><option value="SELL">SELL</option></select></label>
+            <label>Price (optional) <input type="number" min="0.01" step="any" value={leg.price} onChange={e=>updateMultiAssetMarginLeg(index,'price',e.target.value)} placeholder="Broker default"/></label>
+            <button type="button" onClick={()=>{setMultiAssetMarginLegs(current=>current.filter((_,i)=>i!==index));setMultiAssetMarginEstimate(null);}}>Remove</button>
+          </div>)}
+          <button type="submit" disabled={multiAssetMarginLoading || provider !== 'upstox' || !multiAssetMarginLegs.length}>{multiAssetMarginLoading ? 'Requesting broker estimate…' : 'Calculate multi-asset margin'}</button>
+        </form>
+        {multiAssetMarginEstimate && <section className="options-risk-policy">
+          <div className="options-kpis">
+            <div><small>REQUIRED MARGIN</small><b>{money(multiAssetMarginEstimate.margin.required_margin)}</b></div>
+            <div><small>FINAL MARGIN</small><b>{money(multiAssetMarginEstimate.margin.final_margin)}</b></div>
+            <div><small>INSTRUMENTS</small><b>{multiAssetMarginEstimate.instrument_count}</b></div>
+            <div><small>PRODUCT</small><b>{multiAssetMarginEstimate.product}</b></div>
+          </div>
+          <div className="options-table-wrap"><table className="options-table"><thead><tr><th>INSTRUMENT</th><th>SEGMENT</th><th>SPAN</th><th>EXPOSURE</th><th>BUY PREMIUM</th><th>TOTAL</th></tr></thead><tbody>
+            {(multiAssetMarginEstimate.margin.margins || []).map((item,index)=><tr key={index}><td>{multiAssetMarginEstimate.instruments[index]?.trading_symbol || index+1}</td><td>{multiAssetMarginEstimate.instruments[index]?.segment || '—'}</td><td>{money(item.span_margin)}</td><td>{money(item.exposure_margin)}</td><td>{money(item.net_buy_premium)}</td><td>{money(item.total_margin)}</td></tr>)}
+          </tbody></table></div>
+          <p className="options-footnote">{multiAssetMarginEstimate.disclaimer}</p>
+        </section>}
+      </section>
 
     {tab === 'journal' && <>
       <form className="options-toolbar strategy-inputs" onSubmit={createOptionTrade}>
