@@ -193,6 +193,7 @@ class UserRiskProfile(models.Model):
     cooldown_minutes = models.PositiveSmallIntegerField(default=0)
     max_exposure = models.DecimalField(max_digits=16, decimal_places=2, null=True, blank=True)
     kill_switch_enabled = models.BooleanField(default=False)
+    use_broker_daily_pnl = models.BooleanField(default=False)
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
