@@ -2417,6 +2417,276 @@ class MultiAssetMarginContractMasterAPITests(TestCase):
         self.assertEqual(response.status_code, 400)
 
 
+class BrokerPortfolioMarginEstimateAPITests(TestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(
+            username='broker-margin-portfolio', password='test-password-123', is_staff=True,
+        )
+        self.client = APIClient()
+        self.client.force_authenticate(user=self.user)
+
+    @patch('ai_options.views.get_provider')
+    def test_estimates_current_supported_equity_index_and_commodity_positions(self, get_provider_mock):
+        provider = Mock()
+        provider.portfolio_snapshot.return_value = {
+            'captured_at': '2026-12-16T10:00:00+05:30',
+            'positions': [
+                {'instrument_token': 'NSE_FO|NIFTYCE', 'trading_symbol': 'NIFTY CE', 'quantity': 50, 'product': 'D'},
+                {'instrument_token': 'MCX_FO|GOLD27', 'trading_symbol': 'GOLD FUT', 'quantity': -1, 'product': 'D'},
+                {'instrument_token': 'NSE_EQ|SBIN', 'trading_symbol': 'SBIN', 'quantity': 10, 'product': 'D'},
+            ],
+        }
+        provider.option_contracts_for_keys.return_value = {
+            'NSE_FO|NIFTYCE': {
+                'instrument_key': 'NSE_FO|NIFTYCE', 'segment': 'NSE_FO',
+                'instrument_type': 'CE', 'underlying_type': 'INDEX', 'lot_size': 25,
+            },
+            'MCX_FO|GOLD27': {
+                'instrument_key': 'MCX_FO|GOLD27', 'segment': 'MCX_FO',
+                'instrument_type': 'FUT', 'underlying_type': 'COM', 'lot_size': 1,
+            },
+        }
+        provider.margin_estimate.return_value = {
+            'required_margin': 50000,
+            'final_margin': 45000,
+            'margins': [],
+        }
+        get_provider_mock.return_value = provider
+
+        response = self.client.get('/api/options/portfolio/broker/margin-estimate/')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['status'], 'PARTIAL_BROKER_ESTIMATE')
+        self.assertEqual(response.data['instrument_count'], 2)
+        self.assertEqual(response.data['margin']['required_margin'], 50000)
+        self.assertEqual(response.data['instruments'], [
+            {'instrument_key': 'MCX_FO|GOLD27', 'quantity': 1, 'transaction_type': 'SELL', 'product': 'D'},
+            {'instrument_key': 'NSE_FO|NIFTYCE', 'quantity': 50, 'transaction_type': 'BUY', 'product': 'D'},
+        ])
+        self.assertTrue(any('instrument master' in item['reason'] for item in response.data['skipped_positions']))
+        provider.margin_estimate.assert_called_once_with(response.data['instruments'])
+
+    @patch('ai_options.views.get_provider')
+    def test_rejects_invalid_lot_quantity_and_unsupported_contracts(self, get_provider_mock):
+        provider = Mock()
+        provider.portfolio_snapshot.return_value = {
+            'positions': [
+                {'instrument_token': 'NSE_FO|NIFTYCE', 'trading_symbol': 'NIFTY CE', 'quantity': 30, 'product': 'D'},
+                {'instrument_token': 'MCX_FO|GOLDCE', 'trading_symbol': 'GOLD CE', 'quantity': 1, 'product': 'D'},
+            ],
+        }
+        provider.option_contracts_for_keys.return_value = {
+            'NSE_FO|NIFTYCE': {
+                'segment': 'NSE_FO', 'instrument_type': 'CE', 'underlying_type': 'INDEX', 'lot_size': 25,
+            },
+            'MCX_FO|GOLDCE': {
+                'segment': 'MCX_FO', 'instrument_type': 'CE', 'underlying_type': 'COM', 'lot_size': 1,
+            },
+        }
+        get_provider_mock.return_value = provider
+
+        response = self.client.get('/api/options/portfolio/broker/margin-estimate/')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['status'], 'NO_ELIGIBLE_POSITIONS')
+        self.assertEqual(response.data['instrument_count'], 0)
+        self.assertEqual(len(response.data['skipped_positions']), 2)
+        provider.margin_estimate.assert_not_called()
+
+    @patch('ai_options.views.get_provider')
+    def test_yahoo_mode_never_falls_back_to_estimated_or_demo_margin(self, get_provider_mock):
+        response = self.client.get('/api/options/portfolio/broker/margin-estimate/?provider=yahoo')
+        self.assertEqual(response.status_code, 400)
+        get_provider_mock.assert_not_called()
+
+    def test_requires_authentication_and_broker_account_allowlist(self):
+        self.client.force_authenticate(user=None)
+        response = self.client.get('/api/options/portfolio/broker/margin-estimate/')
+        self.assertEqual(response.status_code, 401)
+        user = get_user_model().objects.create_user(username='untrusted-margin-user', password='test-password-123')
+        self.client.force_authenticate(user=user)
+        response = self.client.get('/api/options/portfolio/broker/margin-estimate/')
+        self.assertEqual(response.status_code, 403)
+
+
+class BrokerHistoricalTradesAPITests(TestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(
+            username='broker-trade-history', password='test-password-123', is_staff=True,
+        )
+        self.client = APIClient()
+        self.client.force_authenticate(user=self.user)
+        today = date.today()
+        self.end_date = today.isoformat()
+        fy_start = date(today.year if today.month >= 4 else today.year - 1, 4, 1)
+        self.start_date = fy_start.isoformat()
+
+    @patch('ai_options.views.get_provider')
+    def test_returns_validated_executed_fills_and_pagination(self, get_provider_mock):
+        get_provider_mock.return_value.historical_trades.return_value = {
+            'trades': [
+                {
+                    'trade_id': 'FILL-1', 'trade_date': self.end_date,
+                    'exchange': 'NFO', 'segment': 'FO', 'transaction_type': 'SELL',
+                    'quantity': 25, 'price': 120.5, 'amount': 3012.5,
+                    'scrip_name': 'NIFTY', 'symbol': 'NIFTY', 'option_type': 'CE',
+                    'strike_price': '25000', 'expiry': self.end_date,
+                    'isin': '', 'instrument_token': '',
+                },
+                {
+                    'trade_id': 'BROKEN', 'trade_date': self.end_date,
+                    'transaction_type': 'BUY', 'quantity': 0, 'price': 100,
+                },
+            ],
+            'metadata': {'page': {'page_number': 2, 'page_size': 100, 'total_records': 150, 'total_pages': 2}},
+        }
+
+        response = self.client.get(
+            f'/api/options/portfolio/broker/trades/?start_date={self.start_date}&end_date={self.end_date}&segment=FO&page_number=2&page_size=100'
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['status'], 'PARTIAL')
+        self.assertEqual(response.data['trade_count'], 1)
+        self.assertEqual(response.data['trades'][0]['trade_id'], 'FILL-1')
+        self.assertEqual(response.data['trades'][0]['transaction_type'], 'SELL')
+        self.assertEqual(response.data['pagination']['total_pages'], 2)
+        self.assertEqual(len(response.data['skipped_rows']), 1)
+        get_provider_mock.return_value.historical_trades.assert_called_once_with(
+            start_date=self.start_date,
+            end_date=self.end_date,
+            segment='FO',
+            page_number=2,
+            page_size=100,
+        )
+
+    @patch('ai_options.views.get_provider')
+    def test_rejects_date_ranges_outside_last_three_financial_years(self, get_provider_mock):
+        today = date.today()
+        fy_start = date(today.year if today.month >= 4 else today.year - 1, 4, 1)
+        too_old = date(fy_start.year - 3, 3, 31).isoformat()
+        response = self.client.get(
+            f'/api/options/portfolio/broker/trades/?start_date={too_old}&end_date={self.end_date}'
+        )
+        self.assertEqual(response.status_code, 400)
+        get_provider_mock.assert_not_called()
+
+    @patch('ai_options.views.get_provider')
+    def test_rejects_invalid_segment_and_oversized_page(self, get_provider_mock):
+        invalid_segment = self.client.get(
+            f'/api/options/portfolio/broker/trades/?start_date={self.start_date}&end_date={self.end_date}&segment=BAD'
+        )
+        oversized_page = self.client.get(
+            f'/api/options/portfolio/broker/trades/?start_date={self.start_date}&end_date={self.end_date}&page_size=501'
+        )
+        self.assertEqual(invalid_segment.status_code, 400)
+        self.assertEqual(oversized_page.status_code, 400)
+        get_provider_mock.assert_not_called()
+
+    @patch('ai_options.views.get_provider')
+    def test_yahoo_is_not_used_as_a_broker_fills_fallback(self, get_provider_mock):
+        response = self.client.get('/api/options/portfolio/broker/trades/?provider=yahoo')
+        self.assertEqual(response.status_code, 400)
+        get_provider_mock.assert_not_called()
+
+    def test_requires_authentication_and_broker_account_allowlist(self):
+        self.client.force_authenticate(user=None)
+        response = self.client.get('/api/options/portfolio/broker/trades/')
+        self.assertEqual(response.status_code, 401)
+        user = get_user_model().objects.create_user(username='untrusted-trade-history', password='test-password-123')
+        self.client.force_authenticate(user=user)
+        response = self.client.get('/api/options/portfolio/broker/trades/')
+        self.assertEqual(response.status_code, 403)
+
+
+class BrokerPortfolioFundsAPITests(TestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(
+            username='broker-funds-user', password='test-password-123', is_staff=True,
+        )
+        self.client = APIClient()
+        self.client.force_authenticate(user=self.user)
+
+    @patch('ai_options.views.get_provider')
+    def test_returns_normalized_upstox_v3_cash_pledge_and_unavailable_funds(self, get_provider_mock):
+        get_provider_mock.return_value.funds_and_margin_v3.return_value = {
+            'available_to_trade': {
+                'total': 5379.03,
+                'cash_available_to_trade': {
+                    'total': 5117.34,
+                    'cash': {
+                        'opening_balance': 5137.34, 'added_today': 110,
+                        'withdrawn_today': -130, 'amount_from_stock_sale': 0,
+                        'unpaid_charges': 0,
+                    },
+                    'margin_used': {
+                        'total': 100, 'mtf': 5,
+                        'loss': {'total': 20, 'realised': 8, 'unrealised': 12},
+                        'span_exposure': 50, 'cash_margin_var_elm': 25,
+                        'premium_present': 10,
+                        'delivery_margin': {'total': 10, 'equity': 8, 'fo_settlement': 2},
+                    },
+                },
+                'pledge_available_to_trade': {
+                    'total': 261.69,
+                    'margin_from_pledge': {'total': 263.49, 'equity': 263.49, 'mutual_funds': 0},
+                    'margin_used': {
+                        'total': 1.8, 'mtf': 0, 'span_exposure': 0,
+                        'cash_margin_var_elm': 1.8, 'premium_present': 0,
+                        'delivery_margin': {'total': 0, 'equity': 0, 'fo_settlement': 0},
+                    },
+                },
+            },
+            'unavailable_to_trade': {
+                'cash_unavailable_to_trade': {
+                    'unsettled_profit': {'todays_profit': 3, 'previous_days': 4},
+                },
+                'pledge_unavailable_to_trade': {'equity': 12, 'mutual_funds': 6},
+            },
+        }
+
+        response = self.client.get('/api/options/portfolio/broker/funds/')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['source'], 'upstox')
+        self.assertEqual(response.data['status'], 'AVAILABLE')
+        funds = response.data['funds']
+        self.assertEqual(funds['available_to_trade']['total'], 5379.03)
+        self.assertEqual(funds['available_to_trade']['cash_available_to_trade']['margin_used']['loss']['unrealised'], 12)
+        self.assertEqual(funds['available_to_trade']['pledge_available_to_trade']['margin_from_pledge']['equity'], 263.49)
+        self.assertEqual(funds['unavailable_to_trade']['cash_unavailable_to_trade']['unsettled_profit']['previous_days'], 4)
+        get_provider_mock.return_value.funds_and_margin_v3.assert_called_once()
+
+    @patch('ai_options.views.get_provider')
+    def test_invalid_fund_numeric_value_is_not_replaced_with_zero(self, get_provider_mock):
+        get_provider_mock.return_value.funds_and_margin_v3.return_value = {
+            'available_to_trade': {
+                'total': 'not-a-number',
+                'cash_available_to_trade': {},
+                'pledge_available_to_trade': {},
+            },
+            'unavailable_to_trade': {},
+        }
+        response = self.client.get('/api/options/portfolio/broker/funds/')
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.data['status'], 'UNAVAILABLE')
+
+    @patch('ai_options.views.get_provider')
+    def test_yahoo_is_not_used_as_a_broker_funds_fallback(self, get_provider_mock):
+        response = self.client.get('/api/options/portfolio/broker/funds/?provider=yahoo')
+        self.assertEqual(response.status_code, 400)
+        get_provider_mock.assert_not_called()
+
+    def test_requires_authentication_and_broker_account_allowlist(self):
+        self.client.force_authenticate(user=None)
+        response = self.client.get('/api/options/portfolio/broker/funds/')
+        self.assertEqual(response.status_code, 401)
+        user = get_user_model().objects.create_user(username='untrusted-funds-user', password='test-password-123')
+        self.client.force_authenticate(user=user)
+        response = self.client.get('/api/options/portfolio/broker/funds/')
+        self.assertEqual(response.status_code, 403)
+
+
 class BrokerPortfolioSnapshotAPITests(TestCase):
     def setUp(self):
         self.user = get_user_model().objects.create_user(username='broker-portfolio-user', password='test-password-123', is_staff=True)
