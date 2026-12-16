@@ -2934,3 +2934,48 @@ class LocalBackupRestoreTests(SimpleTestCase):
                 archive.addfile(info, io.BytesIO(b'x'))
             with self.assertRaisesMessage(ValueError, 'Environment secret files'):
                 restore_local_backup(archive_path, confirm=True)
+
+from .portfolio import _sector_for_underlying, build_cross_asset_exposure
+
+
+class CrossAssetSectorAggregationTests(SimpleTestCase):
+    def test_equity_symbols_normalize_broker_suffixes(self):
+        self.assertEqual(_sector_for_underlying('RELIANCE-EQ'), 'Energy')
+        self.assertEqual(_sector_for_underlying('HDFCBANK-EQ'), 'Private Banks')
+        self.assertEqual(_sector_for_underlying('TCS-EQ'), 'IT')
+        self.assertEqual(_sector_for_underlying('M&M-EQ'), 'Auto')
+
+    def test_index_underlyings_receive_explicit_index_buckets(self):
+        self.assertEqual(_sector_for_underlying('BANKNIFTY', 'INDEX'), 'Index - Banking')
+        self.assertEqual(_sector_for_underlying('NIFTY 50', 'INDEX'), 'Index - Broad Market')
+
+    def test_unknown_underlying_is_never_guessed(self):
+        self.assertEqual(_sector_for_underlying('UNKNOWNXYZ'), 'UNCLASSIFIED')
+
+    def test_combined_exposure_groups_cash_equity_and_derivatives_by_sector_and_asset_class(self):
+        equity = {
+            'status': 'AVAILABLE',
+            'summary': {'gross_market_value': 1000, 'net_market_value': 1000},
+            'positions': [{'trading_symbol': 'RELIANCE-EQ', 'market_value': 1000, 'sector': 'Energy'}],
+        }
+        derivatives = {
+            'status': 'AVAILABLE',
+            'summary': {'gross_delta_notional': 700, 'delta_notional': 300},
+            'positions': [{
+                'trading_symbol': 'RELIANCE FUT', 'underlying_symbol': 'RELIANCE',
+                'underlying_type': 'EQUITY', 'exposure': {'delta_notional': 500},
+            }, {
+                'trading_symbol': 'BANKNIFTY FUT', 'underlying_symbol': 'BANKNIFTY',
+                'underlying_type': 'INDEX', 'exposure': {'delta_notional': -200},
+            }],
+        }
+        result = build_cross_asset_exposure(equity, derivatives)
+        sectors = {item['sector']: item for item in result['sector_breakdown']}
+        assets = {item['asset_class']: item for item in result['asset_class_breakdown']}
+        self.assertEqual(sectors['Energy']['gross_exposure'], 1500)
+        self.assertEqual(sectors['Energy']['net_exposure'], 1500)
+        self.assertEqual(sectors['Index - Banking']['net_exposure'], -200)
+        self.assertEqual(assets['CASH_EQUITY_ETF']['gross_exposure'], 1000)
+        self.assertEqual(assets['EQUITY_DERIVATIVES']['gross_exposure'], 500)
+        self.assertEqual(assets['INDEX_DERIVATIVES']['net_exposure'], -200)
+        self.assertAlmostEqual(result['summary']['classified_gross_exposure_percent'], 100)
