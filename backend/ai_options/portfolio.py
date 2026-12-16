@@ -281,6 +281,40 @@ def weighted_portfolio_metrics(return_series, raw_weights, min_observations=20):
 
 
 
+def _normalized_sector_symbol(value):
+    """Normalize broker trading symbols without guessing unknown instruments."""
+    symbol = str(value or '').strip().upper()
+    for suffix in ('-EQ', '-BE', '-BL', '-BZ'):
+        if symbol.endswith(suffix):
+            symbol = symbol[:-len(suffix)]
+            break
+    return symbol.replace(' ', '').replace('&', 'AND')
+
+
+def _sector_for_underlying(value, underlying_type=None):
+    """Resolve known equity sectors and index buckets; preserve unknowns explicitly."""
+    symbol = _normalized_sector_symbol(value)
+    index_sectors = {
+        'NIFTY': 'Index - Broad Market',
+        'NIFTY50': 'Index - Broad Market',
+        'NIFTYBANK': 'Index - Banking',
+        'BANKNIFTY': 'Index - Banking',
+        'NIFTYIT': 'Index - IT',
+        'NIFTYFINANCIALSERVICES': 'Index - Financial Services',
+        'FINNIFTY': 'Index - Financial Services',
+        'SENSEX': 'Index - Broad Market',
+    }
+    if symbol in index_sectors:
+        return index_sectors[symbol]
+    from market.data import STOCK_UNIVERSE
+    sector_by_symbol = {
+        _normalized_sector_symbol(item.get('symbol')): item.get('sector')
+        for item in STOCK_UNIVERSE
+        if item.get('symbol') and item.get('sector')
+    }
+    return sector_by_symbol.get(symbol, 'UNCLASSIFIED')
+
+
 def build_broker_equity_exposure(snapshot):
     """Summarize broker-reported NSE/BSE cash-equity and ETF exposure.
 
@@ -364,12 +398,9 @@ def build_broker_equity_exposure(snapshot):
         for item in positions:
             item['gross_exposure_weight_percent'] = round(item['absolute_market_value'] / gross_value * 100, 4)
 
-    from market.data import STOCK_UNIVERSE
-    sector_by_symbol = {str(item.get('symbol') or '').upper(): item.get('sector') for item in STOCK_UNIVERSE}
     sector_totals = {}
     for item in positions:
-        symbol = str(item.get('trading_symbol') or '').upper()
-        sector = sector_by_symbol.get(symbol) or 'UNCLASSIFIED'
+        sector = _sector_for_underlying(item.get('trading_symbol'))
         item['sector'] = sector
         bucket = sector_totals.setdefault(sector, {'sector': sector, 'instrument_count': 0, 'gross_market_value': 0.0, 'net_market_value': 0.0})
         bucket['instrument_count'] += 1
@@ -682,25 +713,59 @@ def build_cross_asset_exposure(equity_result, derivatives_result):
     derivative_positions = (derivatives_result or {}).get('positions') or []
     buckets = []
     for item in equity_positions:
+        value = float(item.get('market_value') or 0)
         buckets.append({
             'asset_class': 'CASH_EQUITY_ETF',
             'instrument': item.get('trading_symbol'),
-            'exposure': float(item.get('market_value') or 0),
-            'gross_exposure': abs(float(item.get('market_value') or 0)),
-            'sector': item.get('sector') or 'UNCLASSIFIED',
+            'exposure': value,
+            'gross_exposure': abs(value),
+            'sector': item.get('sector') or _sector_for_underlying(item.get('trading_symbol')),
+            'underlying_symbol': item.get('trading_symbol'),
         })
     for item in derivative_positions:
         value = float((item.get('exposure') or {}).get('delta_notional') or 0)
+        underlying_type = str(item.get('underlying_type') or '').upper()
+        is_index = 'INDEX' in underlying_type or _normalized_sector_symbol(item.get('underlying_symbol')) in (
+            'NIFTY', 'NIFTY50', 'NIFTYBANK', 'BANKNIFTY', 'NIFTYIT',
+            'NIFTYFINANCIALSERVICES', 'FINNIFTY', 'SENSEX',
+        )
+        asset_class = 'INDEX_DERIVATIVES' if is_index else 'EQUITY_DERIVATIVES'
         buckets.append({
-            'asset_class': 'FUTURES_OPTIONS_DELTA',
+            'asset_class': asset_class,
             'instrument': item.get('trading_symbol'),
             'exposure': value,
             'gross_exposure': abs(value),
-            'sector': 'DERIVATIVES',
+            'sector': _sector_for_underlying(item.get('underlying_symbol'), underlying_type),
             'underlying_symbol': item.get('underlying_symbol'),
         })
     combined_gross = equity_gross + derivative_gross
     combined_net = equity_net + derivative_net
+    sector_totals = {}
+    asset_totals = {}
+    for item in buckets:
+        sector = item['sector'] or 'UNCLASSIFIED'
+        sector_bucket = sector_totals.setdefault(sector, {
+            'sector': sector, 'instrument_count': 0,
+            'gross_exposure': 0.0, 'net_exposure': 0.0,
+        })
+        sector_bucket['instrument_count'] += 1
+        sector_bucket['gross_exposure'] += item['gross_exposure']
+        sector_bucket['net_exposure'] += item['exposure']
+        asset = item['asset_class']
+        asset_bucket = asset_totals.setdefault(asset, {
+            'asset_class': asset, 'instrument_count': 0,
+            'gross_exposure': 0.0, 'net_exposure': 0.0,
+        })
+        asset_bucket['instrument_count'] += 1
+        asset_bucket['gross_exposure'] += item['gross_exposure']
+        asset_bucket['net_exposure'] += item['exposure']
+    sector_breakdown = sorted(sector_totals.values(), key=lambda item: item['gross_exposure'], reverse=True)
+    asset_class_breakdown = sorted(asset_totals.values(), key=lambda item: item['gross_exposure'], reverse=True)
+    for group in sector_breakdown + asset_class_breakdown:
+        group['gross_exposure'] = round(group['gross_exposure'], 2)
+        group['net_exposure'] = round(group['net_exposure'], 2)
+        group['gross_weight_percent'] = round(group['gross_exposure'] / combined_gross * 100, 4) if combined_gross else None
+    classified_gross = sum(item['gross_exposure'] for item in buckets if item['sector'] != 'UNCLASSIFIED')
     hhi = sum((item['gross_exposure'] / combined_gross) ** 2 for item in buckets) if combined_gross > 0 else None
     equity_available = (equity_result or {}).get('status') == 'AVAILABLE'
     derivatives_available = (derivatives_result or {}).get('status') in ('AVAILABLE', 'PARTIAL')
@@ -720,12 +785,18 @@ def build_cross_asset_exposure(equity_result, derivatives_result):
             'derivatives_status': (derivatives_result or {}).get('status', 'UNAVAILABLE'),
             'equity_coverage_available': equity_available,
             'derivatives_coverage_available': derivatives_available,
+            'sector_count': len(sector_breakdown),
+            'classified_gross_exposure_percent': round(classified_gross / combined_gross * 100, 4) if combined_gross else None,
         },
         'buckets': buckets,
+        'sector_breakdown': sector_breakdown,
+        'asset_class_breakdown': asset_class_breakdown,
+        'sector_classification_source': 'TradeX local STOCK_UNIVERSE metadata for known equities plus explicit index buckets; unknown symbols remain UNCLASSIFIED.',
         'limitations': [
             'This is a marked exposure dashboard, not a unified VaR, expected shortfall, margin or liquidation engine.',
             'Cash equity market value and derivative delta notional are different exposure measures; combining them is a directional comparison, not an accounting balance.',
             'Derivative gamma, theta and vega remain separate sensitivities and are not added to cash-equity market value.',
+            'Sector aggregation combines cash market value and derivative delta-notional as directional exposure; it is not an accounting balance. Unknown underlyings remain unclassified rather than being guessed.',
         ],
     }
 
