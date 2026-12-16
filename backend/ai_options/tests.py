@@ -2669,7 +2669,7 @@ class LocalModelRegistryTests(SimpleTestCase):
         self.assertEqual(registry['active_versions']['nifty_direction:upstox:15min'], 'v2')
         statuses = {item['version']: item['status'] for item in registry['models']}
         self.assertEqual(statuses, {'v1': 'SUPERSEDED', 'v2': 'ACTIVE'})
-        self.assertEqual(registry['activation_history'][-1]['previous_version'], 'v1')
+        self.assertEqual(registry['activation_history'][0]['previous_version'], 'v1')
 
     def test_missing_artifact_cannot_be_activated(self):
         with self.assertRaisesMessage(ValueError, 'artifact must exist'):
