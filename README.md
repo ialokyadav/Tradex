@@ -365,3 +365,10 @@ The Options Terminal **Correlation** workspace lets a signed-in user compare two
 ### Strategy-specific risk budgets
 
 Strategy-specific budgets apply a saved maximum risk percentage, daily realized-loss cap and maximum open journal-entry count to a selected preset. A matching journal entry must select that preset ID; arbitrary free-text setup notes do not count as a match. Legacy rows whose setup text exactly equals the preset ID remain compatible. These controls affect new position sizing only and use journaled trades, not broker-synced orders or positions.
+
+
+### Historical candle pagination and corporate-action handling
+
+The chart API supports cursor-based historical OHLC pagination. The initial request uses `GET /api/market/candles/<symbol>/?interval=15min&outputsize=180&provider=upstox`; the response includes `has_more` and `next_before`. Pass the exact ISO-8601 `next_before` value as the `before` query parameter to fetch the next older page. Page sizes are bounded to 10–500 candles. Upstox and Yahoo use separate interval-specific lookback windows and provider retention limits; Yahoo intraday history is particularly limited at finer intervals. The chart merges pages by timestamp, preserves loaded history during its periodic latest-candle refresh, and stops when the provider returns an empty page.
+
+TradeX applies no additional corporate-action adjustment. Yahoo OHLC is requested with `auto_adjust=False` and `actions=False`; Upstox provider-native candles are passed through. Splits, bonuses, dividends and other corporate actions may therefore create discontinuities or provider-specific differences. Verify corporate-action effects before comparing long historical windows or evaluating strategy/backtest returns across event dates. No missing candles or prices are synthesized.
