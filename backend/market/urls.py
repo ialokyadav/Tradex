@@ -1,12 +1,23 @@
 from django.urls import path
 from .views import (
-    CandleView, HealthView, InstitutionalActivityView, JournalDetailView, JournalView,
+    CandleView, HealthView, ReadinessView, InstitutionalActivityView, JournalDetailView, JournalView,
+    MarketCalendarView, MarketSessionStatusView,
+    MarketStreamStatusView,
+    MarketBreadthView, MarketInternalsView, ProviderHealthView, SectorHeatmapView,
     LoginView, LogoutView, MarketOrderFlowView, MarketStructureView, OrderBlockView, OverviewView, RegisterView, StockListView,
     WatchlistView,
 )
 
 urlpatterns = [
     path('health/', HealthView.as_view(), name='health'),
+    path('health/ready/', ReadinessView.as_view(), name='health-readiness'),
+    path('market/provider-health/', ProviderHealthView.as_view(), name='market-provider-health'),
+    path('market/calendar/', MarketCalendarView.as_view(), name='market-calendar'),
+    path('market/session-status/', MarketSessionStatusView.as_view(), name='market-session-status'),
+    path('market/stream/status/', MarketStreamStatusView.as_view(), name='market-stream-status'),
+    path('market/breadth/', MarketBreadthView.as_view(), name='market-breadth'),
+    path('market/market-internals/', MarketInternalsView.as_view(), name='market-internals'),
+    path('market/sector-heatmap/', SectorHeatmapView.as_view(), name='market-sector-heatmap'),
     path('market/overview/', OverviewView.as_view(), name='market-overview'),
     path('market/institutional/', InstitutionalActivityView.as_view(), name='market-institutional'),
     path('market/stocks/', StockListView.as_view(), name='market-stocks'),

@@ -1,0 +1,2045 @@
+import React, { useEffect, useMemo, useState } from 'react';
+
+const API = import.meta.env.VITE_API_BASE || '';
+const fmt = value => value == null ? '—' : Number(value).toLocaleString('en-IN', { maximumFractionDigits: 2 });
+const money = value => value == null ? '—' : '₹' + fmt(value);
+const premiumAttributionLabel = item => {
+  const explanation = item && item.explainability;
+  if (!explanation || !explanation.available) return explanation?.reason || 'Not available';
+  return (explanation.feature_attributions || [])
+    .slice(0, 3)
+    .map(feature => {
+      const sign = feature.contribution >= 0 ? '+' : '';
+      return feature.feature + ' ' + sign + fmt(feature.contribution);
+    })
+    .join(' · ');
+};
+
+export default function OptionsTerminal({ provider = 'upstox' }) {
+  const [chain, setChain] = useState(null);
+  const [scannerData, setScannerData] = useState(null);
+  const [scannerLoading, setScannerLoading] = useState(false);
+  const [scannerType, setScannerType] = useState('all');
+  const [scannerMinOi, setScannerMinOi] = useState('0');
+  const [scannerMinVolume, setScannerMinVolume] = useState('0');
+  const [scannerMaxSpread, setScannerMaxSpread] = useState('5');
+  const [scannerMaxAtmDistance, setScannerMaxAtmDistance] = useState('1.5');
+  const [scannerMinIv, setScannerMinIv] = useState('20');
+  const [scannerMaxIv, setScannerMaxIv] = useState('15');
+  const [scannerMinVolumeOiRatio, setScannerMinVolumeOiRatio] = useState('0.5');
+  const [scannerMinScore, setScannerMinScore] = useState('0');
+  const [scannerActivityWeight, setScannerActivityWeight] = useState('12');
+  const [scannerOiWeight, setScannerOiWeight] = useState('0.5');
+  const [scannerIvBonus, setScannerIvBonus] = useState('10');
+  const [savedScans, setSavedScans] = useState([]);
+  const [savedScanName, setSavedScanName] = useState('');
+  const [savedScanLoading, setSavedScanLoading] = useState(false);
+  const [contracts, setContracts] = useState(null);
+  const [contractsLoading, setContractsLoading] = useState(false);
+  const [chainWindow, setChainWindow] = useState('all');
+  const [historyData, setHistoryData] = useState(null);
+  const [historyFilter, setHistoryFilter] = useState({ strike: '', option_type: 'CE' });
+  const [chargeResult, setChargeResult] = useState(null);
+  const [marginProduct, setMarginProduct] = useState('I');
+  const [marginLegs, setMarginLegs] = useState([{ instrument_key: '', quantity: '', transaction_type: 'BUY', price: '' }]);
+  const [marginEstimate, setMarginEstimate] = useState(null);
+  const [marginEstimateLoading, setMarginEstimateLoading] = useState(false);
+  const [marginSearchQuery, setMarginSearchQuery] = useState('');
+  const [marginSearchResults, setMarginSearchResults] = useState([]);
+  const [marginSearchLoading, setMarginSearchLoading] = useState(false);
+  const [multiAssetMarginProduct, setMultiAssetMarginProduct] = useState('D');
+  const [multiAssetMarginLegs, setMultiAssetMarginLegs] = useState([]);
+  const [multiAssetMarginEstimate, setMultiAssetMarginEstimate] = useState(null);
+  const [multiAssetMarginLoading, setMultiAssetMarginLoading] = useState(false);
+  const [chargeSchedule, setChargeSchedule] = useState({ brokerage_per_order: '0', exchange_transaction_percent: '0', stt_percent: '0', gst_percent: '0', sebi_per_crore: '0', stamp_duty_percent: '0' });
+  const [greeksSurface, setGreeksSurface] = useState(null);
+  const [strategyPresets, setStrategyPresets] = useState([]);
+  const [selectedPreset, setSelectedPreset] = useState('');
+  const [comparisonPreset, setComparisonPreset] = useState('bull_call_spread');
+  const [strategyComparison, setStrategyComparison] = useState(null);
+  const [recommendation, setRecommendation] = useState(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  const [tab, setTab] = useState('chain');
+  const [expiry, setExpiry] = useState('');
+  const [training, setTraining] = useState(false);
+  const [trainingResult, setTrainingResult] = useState(null);
+  const [premiumTraining, setPremiumTraining] = useState(false);
+  const [premiumTrainingResult, setPremiumTrainingResult] = useState(null);
+  const [premiumForecast, setPremiumForecast] = useState(null);
+  const [premiumForecastLoading, setPremiumForecastLoading] = useState(false);
+  const [payoff, setPayoff] = useState(null);
+  const [payoffRisk, setPayoffRisk] = useState(null);
+  const [expiryData, setExpiryData] = useState(null);
+  const [riskResult, setRiskResult] = useState(null);
+  const [alerts, setAlerts] = useState([]);
+  const [alertEvents, setAlertEvents] = useState([]);
+  const [journalData, setJournalData] = useState(null);
+  const [journalForm, setJournalForm] = useState({ expiry: '', strike: '', option_type: 'CE', side: 'BUY', quantity: '1', entry_premium: '', charges: '0', strategy_id: '', setup: '', entry_notes: '', tags: '', paper_signal_id: '' });
+  const [journalReviewDrafts, setJournalReviewDrafts] = useState({});
+  const [journalEvidenceFiles, setJournalEvidenceFiles] = useState({});
+  const [journalEvidenceBusy, setJournalEvidenceBusy] = useState({});
+  const [exitPremiums, setExitPremiums] = useState({});
+  const [brokerPortfolio, setBrokerPortfolio] = useState(null);
+  const [brokerPortfolioLoading, setBrokerPortfolioLoading] = useState(false);
+  const [brokerPortfolioGreeks, setBrokerPortfolioGreeks] = useState(null);
+  const [brokerHoldingsRisk, setBrokerHoldingsRisk] = useState(null);
+  const [brokerAggregateRisk, setBrokerAggregateRisk] = useState(null);
+  const [brokerAggregateRiskLoading, setBrokerAggregateRiskLoading] = useState(false);
+  const [brokerHistoricalRisk, setBrokerHistoricalRisk] = useState(null);
+  const [brokerHistoricalRiskLoading, setBrokerHistoricalRiskLoading] = useState(false);
+  const [brokerSectorMappings, setBrokerSectorMappings] = useState([]);
+  const [brokerSectorMappingSymbol, setBrokerSectorMappingSymbol] = useState('');
+  const [brokerSectorMappingSector, setBrokerSectorMappingSector] = useState('');
+  const [brokerSectorMappingLoading, setBrokerSectorMappingLoading] = useState(false);
+  const [brokerHoldingsRiskLoading, setBrokerHoldingsRiskLoading] = useState(false);
+  const [brokerPortfolioGreeksLoading, setBrokerPortfolioGreeksLoading] = useState(false);
+  const [brokerPortfolioStress, setBrokerPortfolioStress] = useState(null);
+  const [brokerPortfolioStressLoading, setBrokerPortfolioStressLoading] = useState(false);
+  const [portfolioPositions, setPortfolioPositions] = useState([{ spot: '', strike: '', days: '', iv: '', mark_premium: '', type: 'CE', side: 'BUY', quantity: '1', contract_multiplier: '1' }]);
+  const [portfolioResult, setPortfolioResult] = useState(null);
+  const [portfolioStress, setPortfolioStress] = useState(null);
+  const [correlationSymbols, setCorrelationSymbols] = useState('NIFTY 50, RELIANCE, TCS, HDFCBANK, ICICIBANK');
+  const [correlationWeights, setCorrelationWeights] = useState('40, 25, 15, 10, 10');
+  const [portfolioCorrelation, setPortfolioCorrelation] = useState(null);
+  const [correlationLoading, setCorrelationLoading] = useState(false);
+  const [alertResults, setAlertResults] = useState([]);
+  const [paperSignals, setPaperSignals] = useState([]);
+  const [paperStats, setPaperStats] = useState({});
+  const [paperPremiumStats, setPaperPremiumStats] = useState({});
+  const [paperHorizon, setPaperHorizon] = useState('8');
+  const [paperSaving, setPaperSaving] = useState(false);
+  const [paperEvaluating, setPaperEvaluating] = useState(false);
+  const [paperEvaluationResults, setPaperEvaluationResults] = useState([]);
+  const [alertForm, setAlertForm] = useState({ alert_type: 'PRICE', operator: 'ABOVE', threshold: '', symbol: 'NIFTY', option_type: 'CE', strike: '', email_on_trigger: false, smc_event: 'BOS', smc_bias: 'ANY', interval: '15min' });
+  const [riskForm, setRiskForm] = useState({ side: 'BUY', capital: '100000', risk_percent: '1', entry: '100', stop_loss: '75', lot_size: '25' });
+  const [riskPolicy, setRiskPolicy] = useState({ risk_percent: '1', default_lot_size: '25', max_daily_loss: '', max_weekly_loss: '', max_trades_per_day: '', cooldown_minutes: '0', max_exposure: '', kill_switch_enabled: false, use_broker_daily_pnl: false });
+  const [riskContext, setRiskContext] = useState(null);
+  const [brokerFundsMargin, setBrokerFundsMargin] = useState(null);
+  const [brokerFundsMarginLoading, setBrokerFundsMarginLoading] = useState(false);
+  const [brokerStressCoverage, setBrokerStressCoverage] = useState(null);
+  const [brokerStressCoverageLoading, setBrokerStressCoverageLoading] = useState(false);
+  const [riskPolicySaving, setRiskPolicySaving] = useState(false);
+  const [riskPresets, setRiskPresets] = useState([]);
+  const [riskPresetName, setRiskPresetName] = useState('');
+  const [editingRiskPreset, setEditingRiskPreset] = useState(null);
+  const [riskPresetsLoading, setRiskPresetsLoading] = useState(false);
+  const [riskPresetSaving, setRiskPresetSaving] = useState(false);
+  const [strategyRiskBudgets, setStrategyRiskBudgets] = useState([]);
+  const [strategyBudgetForm, setStrategyBudgetForm] = useState({ strategy_id: 'long_call', risk_percent: '1', max_daily_loss: '', max_open_trades: '', enabled: true });
+  const [editingStrategyBudget, setEditingStrategyBudget] = useState(null);
+  const [strategyBudgetSaving, setStrategyBudgetSaving] = useState(false);
+  const [riskStrategyId, setRiskStrategyId] = useState('');
+  const [legs, setLegs] = useState([{ type: 'CE', side: 'BUY', strike: '', premium: '', quantity: '1' }]);
+  const [scenario, setScenario] = useState('');
+
+  async function loadChain() {
+    setLoading(true); setError(''); setChain(null); setRecommendation(null);
+    try {
+      const query = new URLSearchParams({ provider });
+      if (expiry) query.set('expiry', expiry);
+      const response = await fetch(`${API}/api/options/chain/?${query}`);
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Option-chain feed unavailable.');
+      setChain(data);
+    } catch (err) { setError(err.message); }
+    finally { setLoading(false); }
+  }
+
+  async function loadSavedScans() {
+    const token = localStorage.getItem('tradex_token');
+    if (!token) { setSavedScans([]); return; }
+    try {
+      const response = await fetch(`${API}/api/options/scanner/saved/`, { headers: { Authorization: `Token ${token}` } });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Unable to load saved scanner configurations.');
+      setSavedScans(data);
+    } catch (err) { setError(err.message); }
+  }
+
+  async function saveScannerConfig() {
+    const token = localStorage.getItem('tradex_token');
+    if (!token) { setError('Sign in to save personal scanner configurations.'); return; }
+    if (!savedScanName.trim()) { setError('Enter a name for this scanner configuration.'); return; }
+    setSavedScanLoading(true);
+    try {
+      const response = await fetch(`${API}/api/options/scanner/saved/`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Token ${token}` },
+        body: JSON.stringify({ name: savedScanName.trim(), provider, expiry, filters: { scan_type: scannerType, min_oi: scannerMinOi, min_volume: scannerMinVolume, max_spread_percent: scannerMaxSpread, max_quote_age_seconds: 60, limit: 50, max_atm_distance_percent: scannerMaxAtmDistance, min_iv: scannerMinIv, max_iv: scannerMaxIv, min_volume_oi_ratio: scannerMinVolumeOiRatio, min_score: scannerMinScore, activity_weight: scannerActivityWeight, oi_change_weight: scannerOiWeight, iv_bonus: scannerIvBonus } }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Unable to save scanner configuration.');
+      setSavedScanName('');
+      await loadSavedScans();
+    } catch (err) { setError(err.message); }
+    finally { setSavedScanLoading(false); }
+  }
+
+  function applySavedScanner(scanId) {
+    const scan = savedScans.find(item => String(item.id) === String(scanId));
+    if (!scan) return;
+    setScannerType(scan.filters.scan_type || 'all');
+    setScannerMinOi(String(scan.filters.min_oi ?? 0));
+    setScannerMinVolume(String(scan.filters.min_volume ?? 0));
+    setScannerMaxSpread(String(scan.filters.max_spread_percent ?? 5));
+    setScannerMaxAtmDistance(String(scan.filters.max_atm_distance_percent ?? 1.5));
+    setScannerMinIv(String(scan.filters.min_iv ?? 20));
+    setScannerMaxIv(String(scan.filters.max_iv ?? 15));
+    setScannerMinVolumeOiRatio(String(scan.filters.min_volume_oi_ratio ?? 0.5));
+    setScannerMinScore(String(scan.filters.min_score ?? 0));
+    setScannerActivityWeight(String(scan.filters.activity_weight ?? 12));
+    setScannerOiWeight(String(scan.filters.oi_change_weight ?? 0.5));
+    setScannerIvBonus(String(scan.filters.iv_bonus ?? 10));
+    setExpiry(scan.expiry || '');
+  }
+
+  async function deleteSavedScanner(scanId) {
+    const token = localStorage.getItem('tradex_token');
+    if (!token) { setError('Sign in to manage saved scanner configurations.'); return; }
+    try {
+      const response = await fetch(`${API}/api/options/scanner/saved/${scanId}/`, { method: 'DELETE', headers: { Authorization: `Token ${token}` } });
+      if (!response.ok && response.status !== 204) { const data = await response.json(); throw new Error(data.detail || 'Unable to delete saved scanner configuration.'); }
+      await loadSavedScans();
+    } catch (err) { setError(err.message); }
+  }
+  async function loadScanner() {
+    setScannerLoading(true); setScannerData(null); setError('');
+    try {
+      const query = new URLSearchParams({
+        provider, scan_type: scannerType, min_oi: scannerMinOi,
+        min_volume: scannerMinVolume, max_spread_percent: scannerMaxSpread,
+        max_quote_age_seconds: '60', limit: '50',
+        max_atm_distance_percent: scannerMaxAtmDistance, min_iv: scannerMinIv,
+        max_iv: scannerMaxIv, min_volume_oi_ratio: scannerMinVolumeOiRatio,
+        min_score: scannerMinScore, activity_weight: scannerActivityWeight,
+        oi_change_weight: scannerOiWeight, iv_bonus: scannerIvBonus,
+      });
+      if (expiry) query.set('expiry', expiry);
+      const response = await fetch(`${API}/api/options/scanner/?${query}`);
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Live options scanner unavailable.');
+      setScannerData(data);
+    } catch (err) { setError(err.message); }
+    finally { setScannerLoading(false); }
+  }
+
+  async function estimateBrokerMargin(event) {
+    event.preventDefault();
+    const token = localStorage.getItem('tradex_token');
+    if (!token) { setError('Sign in to request your account-linked Upstox margin estimate.'); return; }
+    if (provider !== 'upstox') { setError('Official basket margin estimates require Upstox. Yahoo Finance has no margin API.'); return; }
+    const selectedContracts = marginLegs.map(leg => contracts?.contracts?.find(item => item.instrument_key === leg.instrument_key));
+    if (selectedContracts.some(item => !item)) { setError('Select a valid NIFTY option contract for every margin leg.'); return; }
+    const selectedExpiry = selectedContracts[0].expiry;
+    if (selectedContracts.some(item => item.expiry !== selectedExpiry)) { setError('All margin legs must use the same expiry.'); return; }
+    setMarginEstimateLoading(true); setMarginEstimate(null); setError('');
+    try {
+      const response = await fetch(`${API}/api/options/risk/margin-estimate/`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Token ${token}` },
+        body: JSON.stringify({
+          provider: 'upstox', expiry: selectedExpiry, product: marginProduct,
+          instruments: marginLegs.map(leg => ({
+            instrument_key: leg.instrument_key,
+            quantity: Number(leg.quantity),
+            transaction_type: leg.transaction_type,
+            ...(leg.price ? { price: Number(leg.price) } : {}),
+          })),
+        }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Upstox margin estimate unavailable.');
+      setMarginEstimate(data);
+    } catch (err) { setError(err.message); }
+    finally { setMarginEstimateLoading(false); }
+  }
+
+  function updateMarginLeg(index, field, value) {
+    setMarginLegs(current => current.map((leg, i) => {
+      if (i !== index) return leg;
+      const next = { ...leg, [field]: value };
+      if (field === 'instrument_key') {
+        const contract = contracts?.contracts?.find(item => item.instrument_key === value);
+        if (contract) next.quantity = String(contract.lot_size);
+      }
+      return next;
+    }));
+  }
+
+  async function loadContracts() {
+    setContractsLoading(true); setError(''); setContracts(null);
+    try {
+      const query = new URLSearchParams({ provider });
+      if (expiry) query.set('expiry', expiry);
+      const response = await fetch(`${API}/api/options/contracts/?${query}`);
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Contract master unavailable.');
+      setContracts(data);
+    } catch (err) { setError(err.message); }
+    finally { setContractsLoading(false); }
+  }
+
+  function exportChainCsv() {
+    if (!chain?.chain?.length) return;
+    const header = [
+      'expiry','spot','strike',
+      'call_instrument_key','call_ltp','call_bid','call_ask','call_volume','call_oi','call_iv','call_delta','call_gamma','call_theta','call_vega',
+      'put_instrument_key','put_ltp','put_bid','put_ask','put_volume','put_oi','put_iv','put_delta','put_gamma','put_theta','put_vega',
+    ];
+    const rows = chain.chain.map(row => [
+      chain.expiry, chain.spot, row.strike,
+      row.call?.instrument_key,row.call?.ltp,row.call?.bid,row.call?.ask,row.call?.volume,row.call?.oi,row.call?.iv,row.call?.delta,row.call?.gamma,row.call?.theta,row.call?.vega,
+      row.put?.instrument_key,row.put?.ltp,row.put?.bid,row.put?.ask,row.put?.volume,row.put?.oi,row.put?.iv,row.put?.delta,row.put?.gamma,row.put?.theta,row.put?.vega,
+    ]);
+    const encode = value => {
+      const text = value == null ? '' : String(value);
+      return /[",\r\n]/.test(text) ? `"${text.replaceAll('"','""')}"` : text;
+    };
+    const csv = [header, ...rows].map(row => row.map(encode).join(',')).join('\r\n');
+    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = `tradex-nifty-options-${chain.expiry}.csv`;
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  async function loadOptionJournal() {
+    const token = localStorage.getItem('tradex_token');
+    if (!token) { setJournalData(null); setError('Sign in to use your personal options journal.'); return; }
+    try {
+      const response = await fetch(`${API}/api/options/journal/`, { headers: { Authorization: `Token ${token}` } });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Unable to load options journal.');
+      setJournalData(data);
+    } catch (err) { setError(err.message); }
+  }
+
+  async function createOptionTrade(event) {
+    event.preventDefault();
+    const token = localStorage.getItem('tradex_token');
+    if (!token) { setError('Sign in to save an options journal trade.'); return; }
+    try {
+      const response = await fetch(`${API}/api/options/journal/`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Token ${token}` },
+        body: JSON.stringify({ ...journalForm, tags: journalForm.tags.split(',').map(tag => tag.trim()).filter(Boolean), paper_signal_id: journalForm.paper_signal_id || null, quantity: Number(journalForm.quantity), strike: Number(journalForm.strike), entry_premium: Number(journalForm.entry_premium), charges: Number(journalForm.charges) }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Unable to save journal trade.');
+      setJournalForm({ expiry: '', strike: '', option_type: 'CE', side: 'BUY', quantity: '1', entry_premium: '', charges: '0', strategy_id: '', setup: '', entry_notes: '', tags: '', paper_signal_id: '' });
+      await loadOptionJournal();
+    } catch (err) { setError(err.message); }
+  }
+
+  async function closeOptionTrade(id, currentCharges) {
+    const token = localStorage.getItem('tradex_token');
+    const exitPremium = exitPremiums[id];
+    if (!token || !exitPremium) { setError('Enter an actual exit premium and sign in before closing this record.'); return; }
+    try {
+      const response = await fetch(`${API}/api/options/journal/${id}/close/`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Token ${token}` },
+        body: JSON.stringify({ exit_premium: Number(exitPremium), charges: Number(currentCharges) }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Unable to close journal trade.');
+      setExitPremiums({...exitPremiums,[id]:''});
+      await loadOptionJournal();
+    } catch (err) { setError(err.message); }
+  }
+
+
+  async function saveOptionTradeReview(id) {
+    const token = localStorage.getItem('tradex_token');
+    const draft = journalReviewDrafts[id] || {};
+    if (!token) { setError('Sign in to save your journal review.'); return; }
+    try {
+      const response = await fetch(`${API}/api/options/journal/${id}/review/`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', Authorization: `Token ${token}` },
+        body: JSON.stringify({
+          tags: String(draft.tags || '').split(',').map(tag => tag.trim()).filter(Boolean),
+          review_status: draft.review_status || 'PENDING',
+          review_notes: draft.review_notes || '',
+        }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Unable to save journal review.');
+      await loadOptionJournal();
+    } catch (err) { setError(err.message); }
+  }
+
+  async function uploadOptionTradeEvidence(id) {
+    const token = localStorage.getItem('tradex_token');
+    const file = journalEvidenceFiles[id];
+    if (!token || !file) { setError('Choose a screenshot and sign in before uploading.'); return; }
+    const form = new FormData();
+    form.append('file', file);
+    setJournalEvidenceBusy({...journalEvidenceBusy, [id]: true});
+    try {
+      const response = await fetch(`${API}/api/options/journal/${id}/evidence/`, {
+        method: 'POST', headers: { Authorization: `Token ${token}` }, body: form,
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Unable to upload trade screenshot.');
+      setJournalEvidenceFiles({...journalEvidenceFiles, [id]: null});
+      await loadOptionJournal();
+    } catch (err) { setError(err.message); }
+    finally { setJournalEvidenceBusy({...journalEvidenceBusy, [id]: false}); }
+  }
+
+  async function openOptionTradeEvidence(evidenceId) {
+    const token = localStorage.getItem('tradex_token');
+    if (!token) { setError('Sign in to view private trade evidence.'); return; }
+    try {
+      const response = await fetch(`${API}/api/options/journal/evidence/${evidenceId}/`, {
+        headers: { Authorization: `Token ${token}` },
+      });
+      if (!response.ok) {
+        const data = await response.json().catch(() => ({}));
+        throw new Error(data.detail || 'Unable to open private screenshot.');
+      }
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const opened = window.open(url, '_blank', 'noopener,noreferrer');
+      if (!opened) {
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = 'tradex-trade-evidence';
+        link.click();
+      }
+      window.setTimeout(() => URL.revokeObjectURL(url), 60000);
+    } catch (err) { setError(err.message); }
+  }
+
+  async function deleteOptionTradeEvidence(evidenceId) {
+    const token = localStorage.getItem('tradex_token');
+    if (!token) { setError('Sign in to delete private trade evidence.'); return; }
+    try {
+      const response = await fetch(`${API}/api/options/journal/evidence/${evidenceId}/`, {
+        method: 'DELETE', headers: { Authorization: `Token ${token}` },
+      });
+      if (!response.ok && response.status !== 204) throw new Error('Unable to delete trade screenshot.');
+      await loadOptionJournal();
+    } catch (err) { setError(err.message); }
+  }
+
+  async function deleteOptionTrade(id) {
+    const token = localStorage.getItem('tradex_token');
+    try {
+      const response = await fetch(`${API}/api/options/journal/${id}/`, { method: 'DELETE', headers: { Authorization: `Token ${token}` } });
+      if (!response.ok && response.status !== 204) throw new Error('Unable to delete journal trade.');
+      await loadOptionJournal();
+    } catch (err) { setError(err.message); }
+  }
+
+  async function loadBrokerPortfolio() {
+    const token = localStorage.getItem('tradex_token');
+    if (!token) { setError('Sign in to sync your Upstox portfolio.'); return; }
+    if (provider !== 'upstox') { setError('Broker portfolio sync is available only through Upstox.'); return; }
+    setBrokerPortfolioLoading(true); setBrokerPortfolio(null); setError('');
+    try {
+      const response = await fetch(`${API}/api/options/portfolio/broker/?provider=upstox`, {
+        headers: { Authorization: `Token ${token}` },
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Upstox portfolio snapshot unavailable.');
+      setBrokerPortfolio(data);
+    } catch (err) { setError(err.message); }
+    finally { setBrokerPortfolioLoading(false); }
+  }
+
+  async function loadBrokerAggregateRisk() {
+    const token = localStorage.getItem('tradex_token');
+    if (!token) { setError('Sign in to calculate your combined Upstox portfolio exposure.'); return; }
+    if (provider !== 'upstox') { setError('Broker cross-asset risk is available only through Upstox.'); return; }
+    setBrokerAggregateRiskLoading(true); setBrokerAggregateRisk(null); setError('');
+    try {
+      const response = await fetch(`${API}/api/options/portfolio/broker/aggregate-risk/`, {
+        headers: { Authorization: `Token ${token}` },
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Combined broker portfolio risk unavailable.');
+      setBrokerAggregateRisk(data);
+      setBrokerSectorMappings(data.sector_mappings || []);
+    } catch (err) { setError(err.message); }
+    finally { setBrokerAggregateRiskLoading(false); }
+  }
+
+  async function loadBrokerHistoricalRisk() {
+    const token = localStorage.getItem('tradex_token');
+    if (!token) { setError('Sign in to calculate historical risk from your Upstox portfolio.'); return; }
+    if (provider !== 'upstox') { setError('Switch to Upstox to access your broker portfolio and calculate historical risk.'); return; }
+    setBrokerHistoricalRiskLoading(true); setBrokerHistoricalRisk(null); setError('');
+    try {
+      const response = await fetch(`${API}/api/options/portfolio/broker/historical-risk/?market_provider=${encodeURIComponent(provider)}`, {
+        headers: { Authorization: `Token ${token}` },
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Historical portfolio risk unavailable.');
+      setBrokerHistoricalRisk(data);
+    } catch (err) { setError(err.message); }
+    finally { setBrokerHistoricalRiskLoading(false); }
+  }
+
+  async function saveBrokerSectorMapping() {
+    const token = localStorage.getItem('tradex_token');
+    if (!token) { setError('Sign in to manage your portfolio sector classifications.'); return; }
+    if (provider !== 'upstox') { setError('Switch to Upstox to manage broker portfolio classifications.'); return; }
+    if (!brokerSectorMappingSymbol.trim() || !brokerSectorMappingSector.trim()) { setError('Enter both a symbol and a sector.'); return; }
+    setBrokerSectorMappingLoading(true); setError('');
+    try {
+      const response = await fetch(`${API}/api/options/portfolio/broker/sector-mappings/`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Token ${token}` },
+        body: JSON.stringify({ symbol: brokerSectorMappingSymbol, sector: brokerSectorMappingSector }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Unable to save sector classification.');
+      setBrokerSectorMappingSymbol(''); setBrokerSectorMappingSector('');
+      await loadBrokerAggregateRisk();
+    } catch (err) { setError(err.message); }
+    finally { setBrokerSectorMappingLoading(false); }
+  }
+
+  async function deleteBrokerSectorMapping(mappingId) {
+    const token = localStorage.getItem('tradex_token');
+    if (!token) { setError('Sign in to manage your portfolio sector classifications.'); return; }
+    try {
+      const response = await fetch(`${API}/api/options/portfolio/broker/sector-mappings/${mappingId}/`, {
+        method: 'DELETE',
+        headers: { Authorization: `Token ${token}` },
+      });
+      if (!response.ok && response.status !== 204) throw new Error('Unable to delete sector classification.');
+      await loadBrokerAggregateRisk();
+    } catch (err) { setError(err.message); }
+  }
+
+  async function loadBrokerHoldingsRisk() {
+    const token = localStorage.getItem('tradex_token');
+    if (!token) { setError('Sign in to analyze your Upstox equity and ETF holdings.'); return; }
+    if (provider !== 'upstox') { setError('Broker holdings analysis is available only through Upstox.'); return; }
+    setBrokerHoldingsRiskLoading(true); setBrokerHoldingsRisk(null); setError('');
+    try {
+      const response = await fetch(`${API}/api/options/portfolio/broker/holdings-risk/`, {
+        headers: { Authorization: `Token ${token}` },
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Upstox equity/ETF holdings analysis unavailable.');
+      setBrokerHoldingsRisk(data);
+    } catch (err) { setError(err.message); }
+    finally { setBrokerHoldingsRiskLoading(false); }
+  }
+
+  async function loadBrokerPortfolioGreeks() {
+    const token = localStorage.getItem('tradex_token');
+    if (!token) { setError('Sign in to calculate Greeks from your Upstox positions.'); return; }
+    if (provider !== 'upstox') { setError('Live broker Greeks are available only through Upstox.'); return; }
+    setBrokerPortfolioGreeksLoading(true); setBrokerPortfolioGreeks(null); setError('');
+    try {
+      const response = await fetch(`${API}/api/options/portfolio/broker/greeks/`, {
+        headers: { Authorization: `Token ${token}` },
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Live broker portfolio Greeks unavailable.');
+      setBrokerPortfolioGreeks(data);
+    } catch (err) { setError(err.message); }
+    finally { setBrokerPortfolioGreeksLoading(false); }
+  }
+
+  async function stressTestBrokerPortfolio() {
+    const token = localStorage.getItem('tradex_token');
+    const livePositions = brokerPortfolioGreeks?.positions || [];
+    if (!token) { setError('Sign in to stress-test your Upstox positions.'); return; }
+    if (!livePositions.length) { setError('Calculate fresh broker Greeks before running a broker-synced stress test.'); return; }
+    setBrokerPortfolioStressLoading(true); setBrokerPortfolioStress(null); setError('');
+    try {
+      const positions = livePositions.map(item => ({
+        spot: item.spot,
+        strike: item.strike,
+        days: item.days_to_expiry,
+        iv: item.iv_decimal,
+        mark_premium: item.last_price,
+        type: item.type,
+        side: item.side,
+        quantity: item.quantity_units,
+        contract_multiplier: 1,
+      }));
+      const response = await fetch(`${API}/api/options/portfolio/stress/`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Token ${token}` },
+        body: JSON.stringify({ positions }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Broker-synced portfolio stress test failed.');
+      setBrokerPortfolioStress(data);
+    } catch (err) { setError(err.message); }
+    finally { setBrokerPortfolioStressLoading(false); }
+  }
+
+  async function calculatePortfolioGreeks() {
+    const token = localStorage.getItem('tradex_token');
+    if (!token) { setError('Sign in to calculate your personal portfolio exposure.'); return; }
+    setPortfolioResult(null); setError('');
+    try {
+      const positions = portfolioPositions.map(item => ({
+        ...item, spot: Number(item.spot), strike: Number(item.strike), days: Number(item.days),
+        iv: Number(item.iv), quantity: Number(item.quantity), contract_multiplier: Number(item.contract_multiplier),
+      }));
+      const response = await fetch(`${API}/api/options/portfolio/greeks/`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Token ${token}` },
+        body: JSON.stringify({ positions }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Portfolio Greeks calculation failed.');
+      setPortfolioResult(data);
+    } catch (err) { setError(err.message); }
+  }
+
+  async function calculatePortfolioStress() {
+    const token = localStorage.getItem('tradex_token');
+    if (!token) { setError('Sign in to run portfolio stress scenarios.'); return; }
+    setPortfolioStress(null); setError('');
+    try {
+      const positions = portfolioPositions.map(item => ({
+        ...item,
+        spot: Number(item.spot), strike: Number(item.strike), days: Number(item.days),
+        iv: Number(item.iv), mark_premium: Number(item.mark_premium),
+        quantity: Number(item.quantity), contract_multiplier: Number(item.contract_multiplier),
+      }));
+      const response = await fetch(`${API}/api/options/portfolio/stress/`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Token ${token}` },
+        body: JSON.stringify({ positions }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Portfolio stress calculation failed.');
+      setPortfolioStress(data);
+    } catch (err) { setError(err.message); }
+  }
+
+  async function calculatePortfolioCorrelation() {
+    const token = localStorage.getItem('tradex_token');
+    if (!token) { setError('Sign in to calculate portfolio correlation.'); return; }
+    const symbols = correlationSymbols.split(',').map(value => value.trim().toUpperCase()).filter(Boolean);
+    if (symbols.length < 2 || symbols.length > 12) {
+      setError('Enter between two and twelve comma-separated symbols.');
+      return;
+    }
+    const weightValues = correlationWeights.split(',').map(value => value.trim()).filter(Boolean);
+    if (weightValues.length !== symbols.length || weightValues.some(value => !Number.isFinite(Number(value)))) {
+      setError('Enter one finite signed weight percentage for each symbol, in the same order.');
+      return;
+    }
+    const weights = Object.fromEntries(symbols.map((symbol, index) => [symbol, Number(weightValues[index])]));
+    if (Object.values(weights).every(value => value === 0)) {
+      setError('At least one portfolio weight must be non-zero.');
+      return;
+    }
+    setCorrelationLoading(true); setPortfolioCorrelation(null); setError('');
+    try {
+      const response = await fetch(API + '/api/options/portfolio/correlation/', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Token ' + token },
+        body: JSON.stringify({ provider, symbols, weights, outputsize: 120 }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Portfolio correlation is unavailable.');
+      setPortfolioCorrelation(data);
+    } catch (err) { setError(err.message); }
+    finally { setCorrelationLoading(false); }
+  }
+
+  async function loadHistory() {
+    setHistoryData(null); setError('');
+    try {
+      const query = new URLSearchParams({ provider, limit: '100' });
+      if (expiry) query.set('expiry', expiry);
+      if (historyFilter.strike) {
+        query.set('strike', historyFilter.strike);
+        query.set('option_type', historyFilter.option_type);
+      }
+      const response = await fetch(`${API}/api/options/history/?${query}`);
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Option history unavailable.');
+      setHistoryData(data);
+    } catch (err) { setError(err.message); }
+  }
+
+  async function loadStrategyPresets() {
+    try {
+      const response = await fetch(`${API}/api/options/strategy/presets/`);
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Strategy presets unavailable.');
+      setStrategyPresets(data.presets || []);
+    } catch (err) { setError(err.message); }
+  }
+
+  function applyStrategyPreset() {
+    const preset = strategyPresets.find(item => item.id === selectedPreset);
+    if (!preset) return;
+    const rows = chain?.chain || [];
+    const atmIndex = rows.findIndex(row => row.strike === chain?.atm_strike);
+    if (atmIndex < 0) { setError('Load the Upstox option chain before applying a preset.'); return; }
+    const prepared = preset.legs.map(leg => {
+      const row = rows[atmIndex + leg.strike_offset];
+      const quote = row?.[leg.type === 'CE' ? 'call' : 'put'];
+      return {
+        type: leg.type,
+        side: leg.side,
+        strike: row ? String(row.strike) : '',
+        premium: quote?.ltp == null ? '' : String(quote.ltp),
+        quantity: String(leg.ratio || 1),
+      };
+    });
+    if (prepared.some(leg => !leg.strike)) {
+      setError('The selected preset needs strikes outside the returned option-chain range.');
+      return;
+    }
+    setLegs(prepared);
+    setPayoff(null);
+    setChargeResult(null);
+    setError('');
+    setTab('strategy');
+  }
+
+  async function compareStrategies() {
+    setStrategyComparison(null); setError('');
+    try {
+      if (!chain?.chain?.length) throw new Error('Load the Upstox NIFTY option chain before comparing strategies.');
+      const currentLegs = legs.map(item => ({
+        type: item.type,
+        side: item.side,
+        strike: Number(item.strike),
+        premium: Number(item.premium),
+        quantity: Number(item.quantity),
+      }));
+      if (currentLegs.some(item => !Number.isFinite(item.strike) || item.strike <= 0 || !Number.isFinite(item.premium) || item.premium < 0 || !Number.isFinite(item.quantity) || item.quantity <= 0)) {
+        throw new Error('Complete every current strategy leg using actual strikes, premiums and quantities.');
+      }
+      const preset = strategyPresets.find(item => item.id === comparisonPreset);
+      if (!preset) throw new Error('Choose a comparison preset.');
+      const rows = chain.chain;
+      const atmIndex = rows.findIndex(row => row.strike === chain.atm_strike);
+      const presetLegs = preset.legs.map(leg => {
+        const row = rows[atmIndex + leg.strike_offset];
+        const quote = row?.[leg.type === 'CE' ? 'call' : 'put'];
+        return {
+          type: leg.type,
+          side: leg.side,
+          strike: Number(row?.strike),
+          premium: Number(quote?.ltp),
+          quantity: Number(leg.ratio || 1),
+        };
+      });
+      if (presetLegs.some(item => !Number.isFinite(item.strike) || !Number.isFinite(item.premium) || item.premium < 0)) {
+        throw new Error('The comparison preset requires a strike or live premium outside the returned chain range.');
+      }
+      const center = Number(scenario || chain.spot);
+      if (!Number.isFinite(center) || center <= 0) throw new Error('Enter a valid expiry spot center.');
+      const expirySpots = [0.90, 0.95, 0.975, 1, 1.025, 1.05, 1.10].map(factor => Number((center * factor).toFixed(2)));
+      const response = await fetch(API + '/api/options/strategy/compare/', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          expiry_spots: expirySpots,
+          strategies: [
+            { name: 'Current strategy', legs: currentLegs },
+            { name: preset.name, legs: presetLegs },
+          ],
+        }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Strategy comparison failed.');
+      setStrategyComparison(data);
+    } catch (err) { setError(err.message); }
+  }
+
+  async function calculateCharges() {
+    setChargeResult(null); setError('');
+    try {
+      const center = Number(scenario || chain?.spot || 0);
+      const expirySpots = center > 0 ? [center * .95, center * .975, center, center * 1.025, center * 1.05] : [];
+      const response = await fetch(`${API}/api/options/strategy/charges/`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          legs: legs.map(item => ({ ...item, strike: Number(item.strike), premium: Number(item.premium), quantity: Number(item.quantity) })),
+          schedule: Object.fromEntries(Object.entries(chargeSchedule).map(([key, value]) => [key, Number(value)])),
+          expiry_spots: expirySpots,
+        }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Charge calculation failed.');
+      setChargeResult(data);
+    } catch (err) { setError(err.message); }
+  }
+
+  async function calculateSurface() {
+    setGreeksSurface(null); setError('');
+    try {
+      if (!chain || !selected) throw new Error('Load a broker option chain first.');
+      const rawIv = selected.call?.iv;
+      const iv = rawIv == null ? null : Number(rawIv) > 1 ? Number(rawIv) / 100 : Number(rawIv);
+      if (!iv || iv <= 0) throw new Error('The selected chain row does not contain call IV.');
+      const expiryDate = new Date(chain.expiry + 'T15:30:00+05:30');
+      const days = Math.max(1, (expiryDate.getTime() - Date.now()) / 86400000);
+      const query = new URLSearchParams({
+        spot: String(chain.spot), strike: String(selected.strike), days: String(days),
+        iv: String(iv), type: 'CE', points: '5', spot_range_pct: '5', iv_range_pct: '30',
+      });
+      const response = await fetch(`${API}/api/options/greeks/surface/?${query}`);
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Greeks sensitivity surface unavailable.');
+      setGreeksSurface(data);
+    } catch (err) { setError(err.message); }
+  }
+
+  async function trainPremiumModel() {
+    const token = localStorage.getItem('tradex_token');
+    if (!token) { setError('Sign in to train the options-premium model.'); return; }
+    setPremiumTraining(true); setPremiumTrainingResult(null); setError('');
+    try {
+      const response = await fetch(`${API}/api/options/ai/premium/train/`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Token ${token}` },
+        body: JSON.stringify({ provider, expiry: expiry || undefined }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Options-premium model training failed.');
+      setPremiumTrainingResult(data);
+    } catch (err) { setError(err.message); }
+    finally { setPremiumTraining(false); }
+  }
+
+  async function loadPremiumForecast() {
+    setPremiumForecastLoading(true); setPremiumForecast(null); setError('');
+    try {
+      const query = new URLSearchParams({ provider });
+      if (expiry) query.set('expiry', expiry);
+      const response = await fetch(`${API}/api/options/ai/premium/forecast/?${query}`);
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Options-premium forecasts unavailable.');
+      setPremiumForecast(data);
+    } catch (err) { setError(err.message); }
+    finally { setPremiumForecastLoading(false); }
+  }
+
+  async function loadAI() {
+    setLoading(true); setError(''); setRecommendation(null);
+    try {
+      const query = new URLSearchParams({ provider });
+      if (expiry) query.set('expiry', expiry);
+      const response = await fetch(`${API}/api/options/ai/recommendation/?${query}`);
+      const data = await response.json();
+      setRecommendation(data);
+      if (!response.ok) setError(data.reason || data.detail || 'AI recommendation unavailable.');
+    } catch (err) { setError(err.message); }
+    finally { setLoading(false); }
+  }
+
+
+  async function loadPaperSignals() {
+    const token = localStorage.getItem('tradex_token');
+    if (!token) { setPaperSignals([]); setError('Sign in to use your personal paper-signal tracker.'); return; }
+    try {
+      const response = await fetch(API + '/api/options/paper-signals/', { headers: { Authorization: 'Token ' + token } });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Unable to load paper signals.');
+      setPaperSignals(data.results || []);
+      setPaperStats(data.outcome_counts || {});
+      setPaperPremiumStats(data.premium_counts || {});
+    } catch (err) { setError(err.message); }
+  }
+
+  async function savePaperSignal() {
+    const token = localStorage.getItem('tradex_token');
+    if (!token) { setError('Sign in before saving a paper signal.'); return; }
+    setPaperSaving(true); setError('');
+    try {
+      const response = await fetch(API + '/api/options/paper-signals/', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Token ' + token },
+        body: JSON.stringify({ provider, interval: '15min', expiry: expiry || undefined, horizon_bars: Number(paperHorizon) }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || data.recommendation?.reason || 'Unable to save paper signal.');
+      setTab('paper');
+      await loadPaperSignals();
+    } catch (err) { setError(err.message); }
+    finally { setPaperSaving(false); }
+  }
+
+  async function evaluatePaperSignals() {
+    const token = localStorage.getItem('tradex_token');
+    if (!token) { setError('Sign in to evaluate your paper signals.'); return; }
+    setPaperEvaluating(true); setError('');
+    try {
+      const response = await fetch(API + '/api/options/paper-signals/evaluate/', {
+        method: 'POST',
+        headers: { Authorization: 'Token ' + token },
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Paper-signal evaluation failed.');
+      setPaperEvaluationResults(data.results || []);
+      await loadPaperSignals();
+    } catch (err) { setError(err.message); }
+    finally { setPaperEvaluating(false); }
+  }
+
+  useEffect(() => { loadChain(); }, [provider]);
+
+  async function trainModel() {
+    setTraining(true); setTrainingResult(null); setError('');
+    try {
+      const response = await fetch(`${API}/api/options/ai/train/?`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ provider, interval: '15min' }) });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Model training failed.');
+      setTrainingResult(data.metrics);
+    } catch (err) { setError(err.message); }
+    finally { setTraining(false); }
+  }
+
+  async function loadExpiry() {
+    setExpiryData(null); setError('');
+    try { const query = new URLSearchParams({ provider }); if (expiry) query.set('expiry', expiry); const response = await fetch(`${API}/api/options/expiry/?${query}`); const data = await response.json(); if (!response.ok) throw new Error(data.detail || 'Expiry analytics unavailable.'); setExpiryData(data); } catch (err) { setError(err.message); }
+  }
+
+  async function loadAlerts() {
+    const token = localStorage.getItem('tradex_token');
+    if (!token) { setError('Sign in to create and manage personal smart alerts.'); return; }
+    try { const response = await fetch(`${API}/api/options/alerts/`, { headers: { Authorization: `Token ${token}` } }); const data = await response.json(); if (!response.ok) throw new Error(data.detail || 'Unable to load alerts.'); setAlerts(data); } catch (err) { setError(err.message); }
+  }
+
+  async function loadAlertEvents() {
+    const token = localStorage.getItem('tradex_token');
+    if (!token) { setAlertEvents([]); return; }
+    try {
+      const response = await fetch(`${API}/api/options/alerts/events/?limit=50`, { headers: { Authorization: `Token ${token}` } });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Unable to load alert history.');
+      setAlertEvents(data);
+    } catch (err) { setError(err.message); }
+  }
+
+  async function createAlert(event) {
+    event.preventDefault();
+    const token = localStorage.getItem('tradex_token');
+    if (!token) { setError('Sign in to create personal alerts.'); return; }
+    try { const response = await fetch(`${API}/api/options/alerts/`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Token ${token}` }, body: JSON.stringify({ ...alertForm, provider, threshold: Number(alertForm.threshold), strike: alertForm.strike ? Number(alertForm.strike) : null }) }); const data = await response.json(); if (!response.ok) throw new Error(data.detail || 'Unable to create alert.'); setAlertForm({...alertForm,threshold:'',strike:''}); await loadAlerts(); } catch (err) { setError(err.message); }
+  }
+
+  async function checkAlerts() {
+    const token = localStorage.getItem('tradex_token');
+    if (!token) return;
+    try { const response = await fetch(`${API}/api/options/alerts/check/`, { method: 'POST', headers: { Authorization: `Token ${token}` } }); const data = await response.json(); if (!response.ok) throw new Error(data.detail || 'Alert check failed.'); setAlertResults(data.results || []); await loadAlerts(); await loadAlertEvents(); } catch (err) { setError(err.message); }
+  }
+
+  async function deleteAlert(id) {
+    const token = localStorage.getItem('tradex_token');
+    try { const response = await fetch(`${API}/api/options/alerts/${id}/`, { method: 'DELETE', headers: { Authorization: `Token ${token}` } }); if (!response.ok && response.status !== 204) throw new Error('Unable to delete alert.'); await loadAlerts(); } catch (err) { setError(err.message); }
+  }
+
+  async function searchMarginInstruments() {
+    const token = localStorage.getItem('tradex_token');
+    if (!token) { setError('Sign in to search Upstox margin instruments.'); return; }
+    if (provider !== 'upstox') { setError('Switch to Upstox for official broker margin instrument search.'); return; }
+    if (marginSearchQuery.trim().length < 2) { setError('Enter at least two characters to search instruments.'); return; }
+    setMarginSearchLoading(true); setError('');
+    try {
+      const query = new URLSearchParams({ q: marginSearchQuery.trim(), limit: '30' });
+      const response = await fetch(`${API}/api/options/margin/instruments/?${query}`, {
+        headers: { Authorization: `Token ${token}` },
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Upstox margin instrument search failed.');
+      setMarginSearchResults(data.results || []);
+    } catch (err) { setError(err.message); }
+    finally { setMarginSearchLoading(false); }
+  }
+
+  function addMultiAssetMarginLeg(item) {
+    if (multiAssetMarginLegs.some(leg => leg.instrument_key === item.instrument_key)) {
+      setError('This instrument is already in the margin basket.');
+      return;
+    }
+    if (multiAssetMarginLegs.length >= 20) { setError('The Upstox margin API accepts at most 20 instruments per basket.'); return; }
+    setMultiAssetMarginLegs(current => [...current, {
+      instrument_key: item.instrument_key,
+      trading_symbol: item.trading_symbol || item.name,
+      segment: item.segment,
+      instrument_type: item.instrument_type,
+      lot_size: item.lot_size || 1,
+      quantity: String(item.lot_size || 1),
+      transaction_type: 'BUY',
+      price: '',
+    }]);
+    setMultiAssetMarginEstimate(null);
+  }
+
+  function updateMultiAssetMarginLeg(index, field, value) {
+    setMultiAssetMarginLegs(current => current.map((leg, i) => i === index ? { ...leg, [field]: value } : leg));
+    setMultiAssetMarginEstimate(null);
+  }
+
+  async function estimateMultiAssetMargin(event) {
+    event.preventDefault();
+    const token = localStorage.getItem('tradex_token');
+    if (!token) { setError('Sign in to request an Upstox multi-asset margin estimate.'); return; }
+    if (provider !== 'upstox') { setError('Official multi-asset margin estimates require Upstox.'); return; }
+    if (!multiAssetMarginLegs.length) { setError('Add at least one instrument to the margin basket.'); return; }
+    setMultiAssetMarginLoading(true); setMultiAssetMarginEstimate(null); setError('');
+    try {
+      const response = await fetch(`${API}/api/options/margin/basket/`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Token ${token}` },
+        body: JSON.stringify({
+          product: multiAssetMarginProduct,
+          instruments: multiAssetMarginLegs.map(leg => ({
+            instrument_key: leg.instrument_key,
+            quantity: Number(leg.quantity),
+            transaction_type: leg.transaction_type,
+            ...(leg.price ? { price: Number(leg.price) } : {}),
+          })),
+        }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Upstox multi-asset margin estimate unavailable.');
+      setMultiAssetMarginEstimate(data);
+    } catch (err) { setError(err.message); }
+    finally { setMultiAssetMarginLoading(false); }
+  }
+
+  async function loadBrokerStressCoverage() {
+    const token = localStorage.getItem('tradex_token');
+    if (!token) { setError('Sign in to compare portfolio stress with your available funds.'); return; }
+    if (provider !== 'upstox') { setError('Switch to Upstox to calculate broker stress coverage.'); return; }
+    setBrokerStressCoverageLoading(true); setBrokerStressCoverage(null); setError('');
+    try {
+      const response = await fetch(`${API}/api/options/portfolio/broker/stress-coverage/`, {
+        headers: { Authorization: `Token ${token}` },
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Broker stress coverage unavailable.');
+      setBrokerStressCoverage(data);
+    } catch (err) { setError(err.message); }
+    finally { setBrokerStressCoverageLoading(false); }
+  }
+
+  async function loadBrokerFundsMargin() {
+    const token = localStorage.getItem('tradex_token');
+    if (!token) { setError('Sign in to view your Upstox account funds and margin.'); return; }
+    if (provider !== 'upstox') { setError('Switch to Upstox to view broker account funds and margin.'); return; }
+    setBrokerFundsMarginLoading(true); setBrokerFundsMargin(null); setError('');
+    try {
+      const response = await fetch(`${API}/api/options/portfolio/broker/funds-margin/`, {
+        headers: { Authorization: `Token ${token}` },
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Upstox funds and margin snapshot unavailable.');
+      setBrokerFundsMargin(data);
+    } catch (err) { setError(err.message); }
+    finally { setBrokerFundsMarginLoading(false); }
+  }
+
+  async function loadRiskPolicy() {
+    const token = localStorage.getItem('tradex_token');
+    if (!token) { setError('Sign in to load your personal risk controls.'); return; }
+    try {
+      const response = await fetch(API + '/api/options/risk/settings/', { headers: { Authorization: 'Token ' + token } });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Unable to load risk settings.');
+      setRiskPolicy(Object.fromEntries(Object.entries(data.settings).map(([key,value]) => [
+        key, typeof value === 'boolean' ? value : value == null ? '' : String(value),
+      ])));
+      setRiskContext(data.context);
+    } catch (err) { setError(err.message); }
+  }
+
+
+  async function loadRiskPresets() {
+    const token = localStorage.getItem('tradex_token');
+    if (!token) { setRiskPresets([]); return; }
+    setRiskPresetsLoading(true);
+    try {
+      const response = await fetch(API + '/api/options/risk/presets/', { headers: { Authorization: 'Token ' + token } });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Unable to load saved risk presets.');
+      setRiskPresets(data.results || []);
+    } catch (err) { setError(err.message); }
+    finally { setRiskPresetsLoading(false); }
+  }
+
+  function riskPresetPayload() {
+    const optional = ['max_daily_loss', 'max_weekly_loss', 'max_trades_per_day', 'max_exposure'];
+    const integer = ['default_lot_size', 'max_trades_per_day', 'cooldown_minutes'];
+    const settings = {};
+    Object.entries(riskPolicy).forEach(([key, value]) => {
+      if (value === '' && optional.includes(key)) settings[key] = null;
+      else if (['kill_switch_enabled','use_broker_daily_pnl'].includes(key)) settings[key] = Boolean(value);
+      else if (integer.includes(key)) settings[key] = Number(value);
+      else settings[key] = String(value);
+    });
+    return settings;
+  }
+
+  async function saveRiskPreset(event) {
+    event.preventDefault();
+    const token = localStorage.getItem('tradex_token');
+    if (!token) { setError('Sign in to save personal risk presets.'); return; }
+    const name = riskPresetName.trim();
+    if (!name) { setError('Enter a name for this risk preset.'); return; }
+    setRiskPresetSaving(true); setError('');
+    try {
+      const editing = editingRiskPreset !== null;
+      const response = await fetch(API + (editing ? '/api/options/risk/presets/' + editingRiskPreset + '/' : '/api/options/risk/presets/'), {
+        method: editing ? 'PATCH' : 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Token ' + token },
+        body: JSON.stringify({ name, settings: riskPresetPayload() }),
+      });
+      const data = response.status === 204 ? {} : await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Unable to save risk preset.');
+      setRiskPresetName(''); setEditingRiskPreset(null);
+      await loadRiskPresets();
+    } catch (err) { setError(err.message); }
+    finally { setRiskPresetSaving(false); }
+  }
+
+  function editRiskPreset(preset) {
+    setEditingRiskPreset(preset.id);
+    setRiskPresetName(preset.name);
+    setRiskPolicy(current => ({ ...current, ...Object.fromEntries(Object.entries(preset.settings || {}).map(([key, value]) => [key, typeof value === 'boolean' ? value : value == null ? '' : String(value)])) }));
+  }
+
+  async function applyRiskPreset(preset) {
+    const token = localStorage.getItem('tradex_token');
+    if (!token) { setError('Sign in to apply personal risk presets.'); return; }
+    setError('');
+    try {
+      const response = await fetch(API + '/api/options/risk/presets/' + preset.id + '/apply/', {
+        method: 'POST', headers: { Authorization: 'Token ' + token },
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Unable to apply risk preset.');
+      setRiskPolicy(Object.fromEntries(Object.entries(data.settings).map(([key, value]) => [key, typeof value === 'boolean' ? value : value == null ? '' : String(value)])));
+      setRiskContext(data.context);
+      setRiskForm(current => ({ ...current, risk_percent: String(data.settings.risk_percent), lot_size: String(data.settings.default_lot_size) }));
+    } catch (err) { setError(err.message); }
+  }
+
+  async function deleteRiskPreset(preset) {
+    const token = localStorage.getItem('tradex_token');
+    if (!token || !window.confirm('Delete the saved preset "' + preset.name + '"?')) return;
+    try {
+      const response = await fetch(API + '/api/options/risk/presets/' + preset.id + '/', { method: 'DELETE', headers: { Authorization: 'Token ' + token } });
+      if (!response.ok && response.status !== 204) {
+        const data = await response.json();
+        throw new Error(data.detail || 'Unable to delete risk preset.');
+      }
+      if (editingRiskPreset === preset.id) { setEditingRiskPreset(null); setRiskPresetName(''); }
+      await loadRiskPresets();
+    } catch (err) { setError(err.message); }
+  }
+
+
+  async function loadStrategyRiskBudgets() {
+    const token = localStorage.getItem('tradex_token');
+    if (!token) { setStrategyRiskBudgets([]); return; }
+    try {
+      const response = await fetch(API + '/api/options/risk/strategy-budgets/', { headers: { Authorization: 'Token ' + token } });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Unable to load strategy risk budgets.');
+      setStrategyRiskBudgets(data.results || []);
+    } catch (err) { setError(err.message); }
+  }
+
+  async function saveStrategyRiskBudget(event) {
+    event.preventDefault();
+    const token = localStorage.getItem('tradex_token');
+    if (!token) { setError('Sign in to manage strategy risk budgets.'); return; }
+    setStrategyBudgetSaving(true); setError('');
+    try {
+      const editing = editingStrategyBudget !== null;
+      const payload = {
+        strategy_id: strategyBudgetForm.strategy_id,
+        risk_percent: Number(strategyBudgetForm.risk_percent),
+        max_daily_loss: strategyBudgetForm.max_daily_loss === '' ? null : Number(strategyBudgetForm.max_daily_loss),
+        max_open_trades: strategyBudgetForm.max_open_trades === '' ? null : Number(strategyBudgetForm.max_open_trades),
+        enabled: strategyBudgetForm.enabled,
+      };
+      const response = await fetch(API + (editing ? '/api/options/risk/strategy-budgets/' + editingStrategyBudget + '/' : '/api/options/risk/strategy-budgets/'), {
+        method: editing ? 'PATCH' : 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Token ' + token },
+        body: JSON.stringify(editing ? { risk_percent: payload.risk_percent, max_daily_loss: payload.max_daily_loss, max_open_trades: payload.max_open_trades, enabled: payload.enabled } : payload),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Unable to save strategy risk budget.');
+      setEditingStrategyBudget(null);
+      setStrategyBudgetForm({ strategy_id: 'long_call', risk_percent: '1', max_daily_loss: '', max_open_trades: '', enabled: true });
+      await loadStrategyRiskBudgets();
+    } catch (err) { setError(err.message); }
+    finally { setStrategyBudgetSaving(false); }
+  }
+
+  function editStrategyRiskBudget(item) {
+    setEditingStrategyBudget(item.id);
+    setStrategyBudgetForm({
+      strategy_id: item.strategy_id, risk_percent: String(item.risk_percent),
+      max_daily_loss: item.max_daily_loss == null ? '' : String(item.max_daily_loss),
+      max_open_trades: item.max_open_trades == null ? '' : String(item.max_open_trades),
+      enabled: item.enabled,
+    });
+  }
+
+  async function deleteStrategyRiskBudget(item) {
+    const token = localStorage.getItem('tradex_token');
+    if (!token || !window.confirm('Delete risk budget for "' + item.strategy_id + '"?')) return;
+    try {
+      const response = await fetch(API + '/api/options/risk/strategy-budgets/' + item.id + '/', { method: 'DELETE', headers: { Authorization: 'Token ' + token } });
+      if (!response.ok && response.status !== 204) throw new Error('Unable to delete strategy risk budget.');
+      if (editingStrategyBudget === item.id) setEditingStrategyBudget(null);
+      await loadStrategyRiskBudgets();
+    } catch (err) { setError(err.message); }
+  }
+
+  async function saveRiskPolicy(event) {
+    event?.preventDefault();
+    const token = localStorage.getItem('tradex_token');
+    if (!token) { setError('Sign in to save your personal risk controls.'); return; }
+    setRiskPolicySaving(true); setError('');
+    try {
+      const numeric = ['risk_percent','default_lot_size','cooldown_minutes'];
+      const optionalNumeric = ['max_daily_loss','max_weekly_loss','max_trades_per_day','max_exposure'];
+      const payload = { kill_switch_enabled: riskPolicy.kill_switch_enabled, use_broker_daily_pnl: riskPolicy.use_broker_daily_pnl };
+      numeric.forEach(key => { payload[key] = Number(riskPolicy[key]); });
+      optionalNumeric.forEach(key => { payload[key] = riskPolicy[key] === '' ? null : Number(riskPolicy[key]); });
+      const response = await fetch(API + '/api/options/risk/settings/', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Token ' + token },
+        body: JSON.stringify(payload),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Unable to save risk controls.');
+      setRiskPolicy(Object.fromEntries(Object.entries(data.settings).map(([key,value]) => [
+        key, typeof value === 'boolean' ? value : value == null ? '' : String(value),
+      ])));
+      setRiskContext(data.context);
+      setRiskForm({...riskForm, risk_percent: String(data.settings.risk_percent), lot_size: String(data.settings.default_lot_size)});
+    } catch (err) { setError(err.message); }
+    finally { setRiskPolicySaving(false); }
+  }
+
+  async function calculateRisk() {
+    const token = localStorage.getItem('tradex_token');
+    if (!token) { setError('Sign in to calculate risk using your saved policy.'); return; }
+    setRiskResult(null); setError('');
+    try {
+      const payload = {
+        side: riskForm.side,
+        capital: Number(riskForm.capital),
+        risk_percent: Number(riskForm.risk_percent),
+        entry: Number(riskForm.entry),
+        stop_loss: Number(riskForm.stop_loss),
+        lot_size: Number(riskForm.lot_size),
+        ...(riskStrategyId ? { strategy_id: riskStrategyId } : {}),
+      };
+      const response = await fetch(API + '/api/options/risk/calculate/', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Token ' + token },
+        body: JSON.stringify(payload),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Risk calculation failed.');
+      setRiskResult(data);
+      setRiskContext(data.guard_context || riskContext);
+    } catch (err) { setError(err.message); }
+  }
+
+  async function calculatePayoff() {
+    setPayoff(null); setPayoffRisk(null); setError('');
+    try {
+      const center = Number(scenario || chain?.spot || 0);
+      const response = await fetch(`${API}/api/options/strategy/payoff/`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ legs: legs.map(item => ({ ...item, strike: Number(item.strike), premium: Number(item.premium), quantity: Number(item.quantity) })), expiry_spots: [center * .95, center * .975, center, center * 1.025, center * 1.05] }) });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Payoff calculation failed.');
+      setPayoff(data.scenarios);
+      setPayoffRisk(data.risk_profile || null);
+    } catch (err) { setError(err.message); }
+  }
+
+  useEffect(() => {
+    if (tab === 'scanner') loadSavedScans();
+    if (tab === 'risk') { loadRiskPolicy(); loadRiskPresets(); loadStrategyRiskBudgets(); loadStrategyPresets(); }
+    if (tab === 'margin' && provider === 'upstox') loadContracts();
+    if (tab === 'history') loadHistory();
+    if (tab === 'strategy') loadStrategyPresets();
+    if (tab === 'journal') { loadOptionJournal(); loadStrategyPresets(); loadPaperSignals(); }
+    if (tab === 'paper') loadPaperSignals();
+    if (tab === 'contracts') loadContracts();
+  }, [tab, provider]);
+
+  useEffect(() => {
+    if (tab !== 'alerts') return undefined;
+    loadAlerts();
+    loadAlertEvents();
+    const timer = setInterval(checkAlerts, 30000);
+    return () => clearInterval(timer);
+  }, [tab, provider]);
+
+  const rows = chain?.chain || [];
+  const selected = useMemo(() => rows.find(row => row.strike === chain?.atm_strike) || rows[0], [rows, chain]);
+  const filteredRows = useMemo(() => {
+    if (chainWindow === 'all' || !chain) return rows;
+    const atmIndex = rows.findIndex(row => row.strike === chain.atm_strike);
+    if (atmIndex < 0) return rows;
+    const radius = Number(chainWindow);
+    return rows.slice(Math.max(0, atmIndex - radius), atmIndex + radius + 1);
+  }, [rows, chain, chainWindow]);
+  const active = provider === 'upstox' ? 'UPSTOX BROKER SNAPSHOT' : 'YAHOO FINANCE · OPTIONS UNAVAILABLE';
+
+  return <div className="options-terminal">
+    <div className="options-hero">
+      <div><span className="options-eyebrow">TRADEX / DERIVATIVES</span><h2>NIFTY Options Terminal</h2><p>Broker-sourced option chain, Greeks, payoff analysis and explainable AI recommendations.</p></div>
+      <div className="options-source"><i className={chain ? 'source-dot' : 'source-dot offline'}/><span>{active}</span><small>{chain ? `As of ${new Date(chain.retrieved_at).toLocaleTimeString('en-IN')}` : provider === 'yahoo' ? 'Unavailable on Yahoo' : 'Waiting for provider'}</small></div>
+    </div>
+
+    <div className="options-tabs">
+      {['chain','scanner','contracts','history','greeks','strategy','charges','expiry','risk','margin','portfolio','correlation','journal','paper','alerts','ai'].map(item => <button key={item} className={tab === item ? 'active' : ''} onClick={() => setTab(item)}>{item === 'ai' ? 'AI Assistant' : item === 'chain' ? 'Option Chain' : item === 'scanner' ? 'Options Scanner' : item === 'contracts' ? 'Contracts' : item === 'history' ? 'Chain History' : item === 'greeks' ? 'Greeks' : item === 'strategy' ? 'Strategy Builder' : item === 'charges' ? 'Charges' : item === 'expiry' ? 'Expiry & Volatility' : item === 'risk' ? 'Risk Manager' : item === 'margin' ? 'Broker Margin' : item === 'portfolio' ? 'Portfolio Greeks' : item === 'correlation' ? 'Correlation' : item === 'journal' ? 'Trade Journal' : item === 'paper' ? 'Paper Tracker' : item === 'alerts' ? 'Smart Alerts' : 'Risk Manager'}</button>)}
+    </div>
+
+    {error && <div className="options-error">{error}</div>}
+    {loading && <div className="options-empty">Loading data from {provider === 'upstox' ? 'Upstox' : 'Yahoo Finance'}…</div>}
+
+    {tab === 'scanner' && <>
+      <div className="options-toolbar">
+        <label>Saved scan <select defaultValue="" onChange={e => applySavedScanner(e.target.value)}><option value="">Choose saved configuration</option>{savedScans.map(scan => <option key={scan.id} value={scan.id}>{scan.name}</option>)}</select></label>
+        <label>Scan type <select value={scannerType} onChange={e => setScannerType(e.target.value)}>
+          <option value="all">All liquid contracts</option>
+          <option value="call_momentum">CE momentum</option>
+          <option value="put_momentum">PE momentum</option>
+          <option value="high_activity">High activity</option>
+          <option value="oi_build_up">Positive OI build-up</option>
+          <option value="volatility">IV available</option>
+          <option value="near_atm">Near ATM</option>
+          <option value="high_iv">High IV</option>
+          <option value="low_iv">Low IV</option>
+          <option value="oi_unwinding">OI unwinding</option>
+          <option value="volume_surge">Volume/OI surge</option>
+        </select></label>
+        <label>Minimum OI <input type="number" min="0" value={scannerMinOi} onChange={e => setScannerMinOi(e.target.value)} /></label>
+        <label>Minimum volume <input type="number" min="0" value={scannerMinVolume} onChange={e => setScannerMinVolume(e.target.value)} /></label>
+        <label>Max spread % <input type="number" min="0.01" step="0.1" value={scannerMaxSpread} onChange={e => setScannerMaxSpread(e.target.value)} /></label>
+        <label>Max ATM distance % <input type="number" min="0.01" step="0.1" value={scannerMaxAtmDistance} onChange={e => setScannerMaxAtmDistance(e.target.value)} /></label>
+        <label>High IV min <input type="number" min="0" step="0.1" value={scannerMinIv} onChange={e => setScannerMinIv(e.target.value)} /></label>
+        <label>Low IV max <input type="number" min="0" step="0.1" value={scannerMaxIv} onChange={e => setScannerMaxIv(e.target.value)} /></label>
+        <label>Volume/OI min <input type="number" min="0" step="0.05" value={scannerMinVolumeOiRatio} onChange={e => setScannerMinVolumeOiRatio(e.target.value)} /></label>
+        <label>Min score <input type="number" min="0" step="0.5" value={scannerMinScore} onChange={e => setScannerMinScore(e.target.value)} /></label>
+        <label>Activity weight <input type="number" min="0" step="0.5" value={scannerActivityWeight} onChange={e => setScannerActivityWeight(e.target.value)} /></label>
+        <label>OI-change weight <input type="number" min="0" step="0.1" value={scannerOiWeight} onChange={e => setScannerOiWeight(e.target.value)} /></label>
+        <label>IV bonus <input type="number" min="0" step="0.5" value={scannerIvBonus} onChange={e => setScannerIvBonus(e.target.value)} /></label>
+        <button onClick={loadScanner} disabled={scannerLoading || provider !== 'upstox'}>{scannerLoading ? 'Scanning…' : 'Run live scan'}</button>
+        <label>Save as <input maxLength="64" value={savedScanName} onChange={e => setSavedScanName(e.target.value)} placeholder="e.g. Morning CE" /></label>
+        <button onClick={saveScannerConfig} disabled={savedScanLoading}>{savedScanLoading ? 'Saving…' : 'Save scan'}</button>
+        {savedScans.map(scan => <button key={scan.id} className="secondary" onClick={() => deleteSavedScanner(scan.id)}>Delete {scan.name}</button>)}
+      </div>
+      {provider !== 'upstox' && <div className="options-empty">Yahoo Finance does not provide this NSE option-chain scanner. Switch to Upstox; no substitute data is shown.</div>}
+      {scannerData && <>
+        <div className="options-kpis">
+          <div><small>LIVE CONTRACTS</small><b>{scannerData.count}</b></div>
+          <div><small>EXPIRY</small><b>{scannerData.expiry || '—'}</b></div>
+          <div><small>NIFTY SPOT</small><b>{fmt(scannerData.spot)}</b></div>
+          <div><small>STALE REJECTED</small><b>{fmt(scannerData.rejected_contracts?.stale_quote)}</b></div>
+          <div><small>SPREAD REJECTED</small><b>{fmt(scannerData.rejected_contracts?.spread)}</b></div>
+        </div>
+        <div className="options-table-wrap"><table className="options-table">
+          <thead><tr><th>RANK</th><th>TYPE</th><th>STRIKE</th><th>BID</th><th>ASK</th><th>SPREAD %</th><th>VOLUME</th><th>OI</th><th>OI CHANGE %</th><th>IV</th><th>DELTA</th><th>SCORE</th><th>QUOTE AGE</th></tr></thead>
+          <tbody>{scannerData.results.map((item,index) => <tr key={item.instrument_key}>
+            <td>{index+1}</td><td>{item.option_type}</td><td>{fmt(item.strike)}</td>
+            <td>{money(item.bid)}</td><td>{money(item.ask)}</td><td>{fmt(item.spread_percent)}</td>
+            <td>{fmt(item.volume)}</td><td>{fmt(item.open_interest)}</td><td>{fmt(item.oi_change_percent)}</td>
+            <td>{fmt(item.iv)}</td><td>{fmt(item.delta)}</td><td>{fmt(item.score)}</td><td>{fmt(item.quote_age_seconds)}s</td>
+          </tr>)}</tbody>
+        </table></div>
+        <p className="options-disclaimer">{scannerData.method} {scannerData.disclaimer}</p>
+      </>}
+    </>}
+
+    {tab === 'chain' && <>
+      <div className="options-toolbar">
+        <label>Underlying <b>NIFTY 50</b></label>
+        <label>Expiry <input value={expiry} onChange={e => setExpiry(e.target.value)} placeholder="YYYY-MM-DD (blank = nearest)" /></label>
+        <label>Strike range <select value={chainWindow} onChange={e=>setChainWindow(e.target.value)}><option value="all">All strikes</option><option value="5">ATM ± 5</option><option value="10">ATM ± 10</option><option value="20">ATM ± 20</option></select></label>
+        <button onClick={loadChain}>Refresh chain</button>
+        <button onClick={exportChainCsv} disabled={!chain?.chain?.length}>Export CSV</button>
+        <button onClick={()=>setTab('contracts')}>Contract specs</button>
+      </div>
+      {chain && <>
+        <div className="options-kpis">
+          <div><small>NIFTY SPOT</small><b>{fmt(chain.spot)}</b></div>
+          <div><small>ATM STRIKE</small><b>{fmt(chain.atm_strike)}</b></div>
+          <div><small>PUT/CALL RATIO</small><b>{fmt(chain.analytics?.pcr)}</b></div>
+          <div><small>MAX PAIN</small><b>{fmt(chain.analytics?.max_pain)}</b></div>
+          <div><small>EXPIRY</small><b>{chain.expiry}</b></div>
+        </div>
+        <div className="options-table-wrap"><table className="options-table"><thead><tr><th colSpan="12">CALL OPTIONS</th><th className="strike-col">STRIKE</th><th colSpan="12">PUT OPTIONS</th></tr><tr><th>LTP</th><th>CHG</th><th>BID</th><th>ASK</th><th>VOL</th><th>OI</th><th>OI Δ</th><th>IV</th><th>DELTA</th><th>GAMMA</th><th>THETA</th><th>VEGA</th><th className="strike-col">PRICE</th><th>VEGA</th><th>THETA</th><th>GAMMA</th><th>DELTA</th><th>IV</th><th>OI</th><th>OI Δ</th><th>VOL</th><th>BID</th><th>ASK</th><th>CHG</th><th>LTP</th></tr></thead><tbody>{filteredRows.map(row => <tr key={row.strike} className={row.strike === chain.atm_strike ? 'atm' : ''}><td>{fmt(row.call.ltp)}</td><td>{fmt(row.call.change)}</td><td>{fmt(row.call.bid)}</td><td>{fmt(row.call.ask)}</td><td>{fmt(row.call.volume)}</td><td>{fmt(row.call.oi)}</td><td>{fmt(row.call.change_oi)}</td><td>{fmt(row.call.iv)}</td><td>{fmt(row.call.delta)}</td><td>{fmt(row.call.gamma)}</td><td>{fmt(row.call.theta)}</td><td>{fmt(row.call.vega)}</td><td className="strike-col">{fmt(row.strike)}</td><td>{fmt(row.put.vega)}</td><td>{fmt(row.put.theta)}</td><td>{fmt(row.put.gamma)}</td><td>{fmt(row.put.delta)}</td><td>{fmt(row.put.iv)}</td><td>{fmt(row.put.oi)}</td><td>{fmt(row.put.change_oi)}</td><td>{fmt(row.put.volume)}</td><td>{fmt(row.put.bid)}</td><td>{fmt(row.put.ask)}</td><td>{fmt(row.put.change)}</td><td>{fmt(row.put.ltp)}</td></tr>)}</tbody></table></div>
+        <p className="options-footnote">Highest call OI: {fmt(chain.analytics?.highest_call_oi_strike)} · Highest put OI: {fmt(chain.analytics?.highest_put_oi_strike)}. Data is shown only when the selected provider returns it.</p>
+      </>}
+      {!chain && !loading && <div className="options-empty">No option-chain data is available from this provider. Yahoo Finance does not provide this supported NIFTY chain integration.</div>}
+    </>}
+
+    {tab === 'contracts' && <>
+      <div className="options-toolbar">
+        <label>Underlying <b>NIFTY 50</b></label>
+        <label>Expiry <input value={expiry} onChange={e => setExpiry(e.target.value)} placeholder="Blank = all available expiries"/></label>
+        <button onClick={loadContracts} disabled={contractsLoading}>{contractsLoading ? 'Refreshing…' : 'Refresh contract master'}</button>
+      </div>
+      <div className="options-empty">Lot size, tick size and freeze quantity are read from the broker contract master on each refresh. Use the current specifications; do not use old lot sizes for new expiries.</div>
+      {contracts && <>
+        <div className="options-kpis"><div><small>VALID CONTRACTS</small><b>{fmt(contracts.count)}</b></div><div><small>REJECTED ROWS</small><b>{fmt(contracts.rejected_rows)}</b></div><div><small>EXPIRY FILTER</small><b>{contracts.expiry_filter || 'All upcoming'}</b></div><div><small>SOURCE</small><b>{contracts.source.toUpperCase()}</b></div></div>
+        <div className="options-table-wrap"><table className="options-table"><thead><tr><th>TRADING SYMBOL</th><th>EXPIRY</th><th>TYPE</th><th>STRIKE</th><th>LOT SIZE</th><th>MINIMUM LOT</th><th>TICK SIZE</th><th>FREEZE QTY</th><th>INSTRUMENT KEY</th></tr></thead><tbody>{contracts.contracts.map(item=><tr key={item.instrument_key}><td>{item.trading_symbol}</td><td>{item.expiry}</td><td>{item.instrument_type}</td><td>{fmt(item.strike_price)}</td><td>{fmt(item.lot_size)}</td><td>{fmt(item.minimum_lot)}</td><td>{fmt(item.tick_size)}</td><td>{fmt(item.freeze_quantity)}</td><td className="mono">{item.instrument_key}</td></tr>)}</tbody></table></div>
+        <p className="options-footnote">{contracts.disclaimer}</p>
+      </>}
+      {!contracts && !contractsLoading && <div className="options-empty">No broker contract master is available. Yahoo Finance does not provide this supported NIFTY derivatives contract feed.</div>}
+    </>}
+
+    {tab === 'history' && <>
+      <div className="options-toolbar strategy-inputs">
+        <label>Expiry <input value={expiry} onChange={e => setExpiry(e.target.value)} placeholder="YYYY-MM-DD (optional)"/></label>
+        <label>Contract strike <input type="number" value={historyFilter.strike} onChange={e => setHistoryFilter({...historyFilter,strike:e.target.value})} placeholder="Blank = all snapshots"/></label>
+        <label>Option <select value={historyFilter.option_type} onChange={e => setHistoryFilter({...historyFilter,option_type:e.target.value})}><option>CE</option><option>PE</option></select></label>
+        <button onClick={loadHistory}>Load archived history</button>
+      </div>
+      <div className="options-empty">Snapshots are retained only from the moment TradeX starts receiving real Upstox option-chain responses. This is not a complete exchange backfill. Yahoo option history is not substituted.</div>
+      {historyData?.kind === 'CONTRACT_HISTORY' ? <div className="options-table-wrap"><table className="options-table"><thead><tr><th>CAPTURED AT</th><th>SPOT</th><th>STRIKE</th><th>TYPE</th><th>PREMIUM</th><th>BID</th><th>ASK</th><th>OI</th><th>IV</th><th>VOLUME</th></tr></thead><tbody>{(historyData.points || []).map((point,index)=><tr key={index}><td>{new Date(point.captured_at).toLocaleString('en-IN')}</td><td>{fmt(point.spot)}</td><td>{fmt(point.strike)}</td><td>{point.option_type}</td><td>{fmt(point.premium)}</td><td>{fmt(point.bid)}</td><td>{fmt(point.ask)}</td><td>{fmt(point.oi)}</td><td>{fmt(point.iv)}</td><td>{fmt(point.volume)}</td></tr>)}</tbody></table></div>
+        : historyData ? <div className="options-table-wrap"><table className="options-table"><thead><tr><th>CAPTURED AT</th><th>EXPIRY</th><th>SPOT</th><th>ATM IV</th><th>STRIKES</th></tr></thead><tbody>{(historyData.snapshots || []).map(item=><tr key={item.id}><td>{new Date(item.captured_at).toLocaleString('en-IN')}</td><td>{item.expiry}</td><td>{fmt(item.spot)}</td><td>{item.atm_iv == null ? '—' : (item.atm_iv*100).toFixed(2)+'%'}</td><td>{item.strike_count}</td></tr>)}</tbody></table></div> : <div className="options-empty">No archived snapshots are available yet.</div>}
+    </>}
+
+    {tab === 'greeks' && <>
+      <div className="options-kpis">
+        <div><small>ATM CALL DELTA</small><b>{fmt(selected?.call?.delta)}</b></div><div><small>ATM CALL GAMMA</small><b>{fmt(selected?.call?.gamma)}</b></div><div><small>ATM CALL THETA</small><b>{fmt(selected?.call?.theta)}</b></div><div><small>ATM CALL VEGA</small><b>{fmt(selected?.call?.vega)}</b></div><div><small>ATM CALL IV</small><b>{fmt(selected?.call?.iv)}</b></div>
+      </div>
+      <div className="options-empty">Greeks displayed above are broker-returned Upstox values for the ATM call. If unavailable, TradeX leaves the field blank rather than inventing it. The API also exposes Black–Scholes–Merton calculations with explicit assumptions at /api/options/greeks/.</div>
+      <div className="options-toolbar"><button onClick={calculateSurface}>Calculate ATM call Greeks sensitivity surface</button></div>
+      {greeksSurface && <div className="options-table-wrap"><table className="options-table"><thead><tr><th>IV / SPOT</th>{greeksSurface.spot_scenarios.map(value=><th key={value}>{fmt(value)}</th>)}</tr></thead><tbody>{greeksSurface.surface.map(row=><tr key={row.iv}><td>{(row.iv*100).toFixed(2)}%</td>{row.values.map((cell,index)=><td key={index}>Δ {fmt(cell.delta)}<br/>Γ {fmt(cell.gamma)}<br/>Θ {fmt(cell.theta_per_day)}<br/>V {fmt(cell.vega_per_1pct_iv)}</td>)}</tr>)}</tbody></table></div>}
+
+    </>}
+
+    {tab === 'strategy' && <>
+      <div className="options-toolbar"><label>Strategy preset <select value={selectedPreset} onChange={e=>setSelectedPreset(e.target.value)}><option value="">Choose a preset</option>{strategyPresets.map(item=><option key={item.id} value={item.id}>{item.name} · {item.bias}</option>)}</select></label><button onClick={applyStrategyPreset} disabled={!selectedPreset || !chain}>Load preset using current chain prices</button></div>
+      <div className="options-toolbar">
+        <label>Compare current strategy with <select value={comparisonPreset} onChange={e=>setComparisonPreset(e.target.value)}>{strategyPresets.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+        <button onClick={compareStrategies} disabled={!chain || !strategyPresets.length}>Compare expiry payoff and risk</button>
+      </div>
+      {legs.map((leg,index) => <div className="options-toolbar strategy-inputs" key={index}>
+        <label>Leg {index+1} <select value={leg.type} onChange={e => setLegs(legs.map((item,i)=>i===index?{...item,type:e.target.value}:item))}><option>CE</option><option>PE</option></select></label>
+        <label>Side <select value={leg.side} onChange={e => setLegs(legs.map((item,i)=>i===index?{...item,side:e.target.value}:item))}><option>BUY</option><option>SELL</option></select></label>
+        <label>Strike <input type="number" value={leg.strike} onChange={e => setLegs(legs.map((item,i)=>i===index?{...item,strike:e.target.value}:item))}/></label>
+        <label>Premium <input type="number" value={leg.premium} onChange={e => setLegs(legs.map((item,i)=>i===index?{...item,premium:e.target.value}:item))}/></label>
+        <label>Qty <input type="number" min="1" value={leg.quantity} onChange={e => setLegs(legs.map((item,i)=>i===index?{...item,quantity:e.target.value}:item))}/></label>
+        {legs.length>1 && <button onClick={()=>setLegs(legs.filter((_,i)=>i!==index))}>Remove leg</button>}
+      </div>)}
+      <div className="options-toolbar"><label>Expiry spot center <input type="number" value={scenario} onChange={e => setScenario(e.target.value)} placeholder={chain ? String(chain.spot) : 'Enter value'}/></label><button onClick={()=>setLegs([...legs,{type:'PE',side:'BUY',strike:'25800',premium:'100',quantity:'1'}])} disabled={legs.length>=8}>Add option leg</button><button onClick={calculatePayoff}>Calculate payoff</button></div>
+      <div className="options-empty">Payoff uses the premium and quantity you enter. Use broker quotes to fill these values; this calculator does not assume a lot size or margin requirement.</div>
+      {payoffRisk && <div className="options-kpis">
+        <div><small>MAXIMUM PROFIT</small><b className="positive">{payoffRisk.max_profit_unlimited ? 'UNLIMITED' : money(payoffRisk.maximum_profit)}</b></div>
+        <div><small>MAXIMUM LOSS</small><b className="negative">{payoffRisk.max_loss_unlimited ? 'UNLIMITED' : money(payoffRisk.maximum_loss)}</b></div>
+        <div><small>BREAKEVEN POINTS</small><b>{payoffRisk.breakeven_points?.length ? payoffRisk.breakeven_points.map(value=>fmt(value)).join(' / ') : 'None in non-negative spot range'}</b></div>
+        <div><small>RISK / REWARD</small><b>{payoffRisk.risk_reward_ratio == null ? '—' : payoffRisk.risk_reward_ratio}</b></div>
+      </div>}
+      {payoffRisk && <p className="options-footnote">{payoffRisk.method} {payoffRisk.limitations}</p>}
+      {payoff && <div className="options-kpis">{payoff.map(point => <div key={point.spot}><small>EXPIRY SPOT {fmt(point.spot)}</small><b className={point.pnl >= 0 ? 'positive' : 'negative'}>{money(point.pnl)}</b></div>)}</div>}
+      {strategyComparison && <section className="panel institution-panel">
+        <div className="panel-heading"><div><h3>Expiry strategy comparison</h3><p>Same expiry scenarios · gross values before charges</p></div></div>
+        <div className="options-kpis">{strategyComparison.strategies.map(item=><div key={item.name}><small>{item.name.toUpperCase()}</small><b>Max profit: {item.risk_profile.max_profit_unlimited ? 'UNLIMITED' : money(item.risk_profile.maximum_profit)}</b><b className="negative">Max loss: {item.risk_profile.max_loss_unlimited ? 'UNLIMITED' : money(item.risk_profile.maximum_loss)}</b><small>Breakeven: {item.risk_profile.breakeven_points?.length ? item.risk_profile.breakeven_points.map(fmt).join(' / ') : '—'}</small></div>)}</div>
+        <div className="options-table-wrap"><table className="options-table"><thead><tr><th>EXPIRY SPOT</th>{strategyComparison.strategies.map(item=><th key={item.name}>{item.name.toUpperCase()} P&amp;L</th>)}</tr></thead><tbody>{strategyComparison.expiry_spots.map((spot,index)=><tr key={spot}><td>{fmt(spot)}</td>{strategyComparison.strategies.map(item=><td key={item.name} className={item.gross_scenarios[index].pnl>=0?'positive':'negative'}>{money(item.gross_scenarios[index].pnl)}</td>)}</tr>)}</tbody></table></div>
+        <p className="options-footnote">{strategyComparison.limitations}</p>
+      </section>}
+    </>}
+
+    {tab === 'charges' && <>
+      <div className="options-empty">Enter your broker's current options charge schedule. TradeX deliberately does not hard-code statutory or broker rates because they can vary by date, broker, product and order type.</div>
+      <div className="options-toolbar strategy-inputs">
+        {Object.entries(chargeSchedule).map(([key,value])=><label key={key}>{key.replaceAll('_',' ')}<input type="number" min="0" step="any" value={value} onChange={e=>setChargeSchedule({...chargeSchedule,[key]:e.target.value})}/></label>)}
+        <button onClick={calculateCharges}>Calculate charges and net scenarios</button>
+      </div>
+      {chargeResult && <>
+        <div className="options-kpis"><div><small>PREMIUM TURNOVER</small><b>{money(chargeResult.total_premium_turnover)}</b></div><div><small>BROKERAGE</small><b>{money(chargeResult.brokerage)}</b></div><div><small>EXCHANGE CHARGES</small><b>{money(chargeResult.exchange_transaction_charges)}</b></div><div><small>STT ESTIMATE</small><b>{money(chargeResult.stt_estimate)}</b></div><div><small>GST ESTIMATE</small><b>{money(chargeResult.gst_estimate)}</b></div><div><small>TOTAL ESTIMATED CHARGES</small><b>{money(chargeResult.total_estimated_charges)}</b></div></div>
+        {chargeResult.net_scenarios?.length > 0 && <div className="options-kpis">{chargeResult.net_scenarios.map(point=><div key={point.spot}><small>NET P&L AT {fmt(point.spot)}</small><b className={point.net_pnl_estimate>=0?'positive':'negative'}>{money(point.net_pnl_estimate)}</b></div>)}</div>}
+        <p className="options-footnote">{chargeResult.disclaimer}</p>
+      </>}
+    </>}
+
+    {tab === 'expiry' && <>
+      <div className="options-toolbar"><label>Expiry <input value={expiry} onChange={e => setExpiry(e.target.value)} placeholder="YYYY-MM-DD (blank = nearest)" /></label><button onClick={loadExpiry}>Load expiry analytics</button></div>
+      {expiryData ? <>
+        <div className="options-kpis">
+          <div><small>DAYS TO EXPIRY</small><b>{expiryData.days_to_expiry}</b></div>
+          <div><small>ATM IV</small><b>{expiryData.atm_iv_annualized == null ? '—' : (expiryData.atm_iv_annualized*100).toFixed(2)+'%'}</b></div>
+          <div><small>EXPECTED MOVE</small><b>{expiryData.expected_move_points == null ? '—' : fmt(expiryData.expected_move_points)+' pts'}</b></div>
+          <div><small>HISTORICAL VOL</small><b>{expiryData.historical_volatility_annualized == null ? '—' : (expiryData.historical_volatility_annualized*100).toFixed(2)+'%'}</b></div>
+          <div><small>OBSERVED IV RANGE RANK</small><b>{expiryData.iv_rank == null ? '—' : fmt(expiryData.iv_rank)+'%'}</b></div>
+          <div><small>OBSERVED IV PERCENTILE</small><b>{expiryData.iv_percentile == null ? '—' : fmt(expiryData.iv_percentile)+'%'}</b></div>
+        </div>
+        <p className="options-footnote">{expiryData.iv_history_observations} archived observations across {expiryData.iv_history_dates} dates · {expiryData.iv_rank_status}. These are statistics from TradeX's captured expiry archive, not a 52-week IV Rank. {expiryData.method}</p>
+      </> : <div className="options-empty">Load expiry analytics to inspect current ATM volatility and the captured-history sufficiency status. The archive requires at least 20 observations across 3 dates before showing a range score.</div>}
+    </>}
+
+    {tab === 'portfolio' && <>
+      <section className="options-risk-policy">
+        <div className="options-panel-heading"><div><h3>Live Upstox positions and holdings</h3><p>Read-only broker account snapshot. Only staff or allowlisted TradeX usernames can access the shared token; valid account API access and any static-IP restriction configured by Upstox are required.</p></div><div className="options-toolbar"><button type="button" onClick={loadBrokerPortfolio} disabled={brokerPortfolioLoading || provider !== 'upstox'}>{brokerPortfolioLoading ? 'Syncing…' : 'Sync broker portfolio'}</button><button type="button" onClick={loadBrokerAggregateRisk} disabled={brokerAggregateRiskLoading || provider !== 'upstox'}>{brokerAggregateRiskLoading ? 'Calculating…' : 'Calculate cross-asset risk'}</button><button type="button" onClick={loadBrokerHoldingsRisk} disabled={brokerHoldingsRiskLoading || provider !== 'upstox'}>{brokerHoldingsRiskLoading ? 'Analyzing…' : 'Analyze equity / ETF risk'}</button><button type="button" onClick={loadBrokerPortfolioGreeks} disabled={brokerPortfolioGreeksLoading || provider !== 'upstox'}>{brokerPortfolioGreeksLoading ? 'Calculating…' : 'Calculate live NIFTY Greeks'}</button></div></div>
+        {brokerPortfolio && <>
+          <div className="options-kpis"><div><small>OPEN POSITIONS</small><b>{brokerPortfolio.positions.length}</b></div><div><small>LONG-TERM HOLDINGS</small><b>{brokerPortfolio.holdings.length}</b></div><div><small>SNAPSHOT TIME</small><b>{new Date(brokerPortfolio.captured_at).toLocaleTimeString('en-IN')}</b></div></div>
+          <div className="options-table-wrap"><table className="options-table"><thead><tr><th>POSITION</th><th>INSTRUMENT</th><th>QTY</th><th>AVG PRICE</th><th>LTP</th><th>UNREALIZED P&L</th><th>REALIZED P&L</th></tr></thead><tbody>{brokerPortfolio.positions.map((item,index)=><tr key={item.instrument_token || index}><td>{item.trading_symbol || '—'}</td><td>{item.instrument_token || '—'}</td><td>{item.quantity ?? '—'}</td><td>{money(item.average_price)}</td><td>{money(item.last_price)}</td><td>{money(item.unrealised)}</td><td>{money(item.realised)}</td></tr>)}</tbody></table></div>
+          <div className="options-table-wrap"><table className="options-table"><thead><tr><th>HOLDING</th><th>INSTRUMENT</th><th>QTY</th><th>AVG PRICE</th><th>LTP</th><th>P&L</th><th>DAY CHANGE</th></tr></thead><tbody>{brokerPortfolio.holdings.map((item,index)=><tr key={item.instrument_token || index}><td>{item.trading_symbol || item.company_name || '—'}</td><td>{item.instrument_token || '—'}</td><td>{item.quantity ?? '—'}</td><td>{money(item.average_price)}</td><td>{money(item.last_price)}</td><td>{money(item.pnl)}</td><td>{item.day_change_percentage == null ? '—' : fmt(item.day_change_percentage)+'%'}</td></tr>)}</tbody></table></div>
+          <p className="options-footnote">{brokerPortfolio.disclaimer}</p>
+        </>}
+      </section>
+      {brokerHoldingsRisk && <section className="options-risk-policy">
+        <div className="options-panel-heading"><div><h3>Broker equity &amp; ETF concentration</h3><p>{brokerHoldingsRisk.status} · {brokerHoldingsRisk.summary?.instrument_count || 0} eligible cash-equity / ETF instruments · snapshot {brokerHoldingsRisk.captured_at ? new Date(brokerHoldingsRisk.captured_at).toLocaleTimeString('en-IN') : '—'}.</p></div><span className="options-status">UPSTOX READ-ONLY</span></div>
+        <div className="options-kpis">
+          <div><small>GROSS MARKET VALUE</small><b>{money(brokerHoldingsRisk.summary?.gross_market_value)}</b></div>
+          <div><small>NET MARKET VALUE</small><b>{money(brokerHoldingsRisk.summary?.net_market_value)}</b></div>
+          <div><small>CONCENTRATION HHI</small><b>{fmt(brokerHoldingsRisk.summary?.concentration_hhi)}</b></div>
+          <div><small>EFFECTIVE POSITIONS</small><b>{fmt(brokerHoldingsRisk.summary?.effective_number_of_positions)}</b></div>
+        </div>
+        {brokerHoldingsRisk.positions?.length > 0 ? <div className="options-table-wrap"><table className="options-table"><thead><tr><th>SYMBOL</th><th>SEGMENT</th><th>NET QTY</th><th>BROKER LTP</th><th>MARKET VALUE</th><th>GROSS WEIGHT</th><th>SOURCE</th></tr></thead><tbody>{brokerHoldingsRisk.positions.map(item=><tr key={item.instrument_key}><td>{item.trading_symbol}</td><td>{item.segment}</td><td>{item.quantity_units}</td><td>{money(item.last_price)}</td><td>{money(item.market_value)}</td><td>{fmt(item.gross_exposure_weight_percent)}%</td><td>{item.sources.join(' + ')}</td></tr>)}</tbody></table></div> : <div className="options-empty">No eligible NSE/BSE cash-equity or ETF rows with valid broker marks were returned.</div>}
+        {brokerHoldingsRisk.skipped_positions?.length > 0 && <p className="options-footnote">Excluded rows: {brokerHoldingsRisk.skipped_positions.map(item=>item.instrument+': '+item.reason).join(' · ')}</p>}
+        <p className="options-footnote">{brokerHoldingsRisk.method} {brokerHoldingsRisk.limitations?.join(' ')}</p>
+      </section>}
+      {brokerAggregateRisk && <section className="options-risk-policy">
+        <div className="options-panel-heading"><div><h3>Combined broker portfolio exposure</h3><p>{brokerAggregateRisk.status} · cash equity / ETF marks plus supported NSE/BSE equity/index F&amp;O delta exposure · {brokerAggregateRisk.captured_at ? new Date(brokerAggregateRisk.captured_at).toLocaleTimeString('en-IN') : '—'}.</p></div><span className="options-status">UPSTOX READ-ONLY</span></div>
+        <div className="options-kpis">
+          <div><small>CASH EQUITY GROSS</small><b>{money(brokerAggregateRisk.combined.summary.cash_equity_gross_market_value)}</b></div>
+          <div><small>DERIVATIVES GROSS DELTA</small><b>{money(brokerAggregateRisk.combined.summary.derivatives_gross_delta_notional)}</b></div>
+          <div><small>COMBINED GROSS DELTA-ADJUSTED</small><b>{money(brokerAggregateRisk.combined.summary.combined_gross_delta_adjusted_exposure)}</b></div>
+          <div><small>COMBINED NET DELTA-ADJUSTED</small><b>{money(brokerAggregateRisk.combined.summary.combined_net_delta_adjusted_exposure)}</b></div>
+        </div>
+        <div className="options-toolbar">
+          <button type="button" onClick={loadBrokerHistoricalRisk} disabled={brokerHistoricalRiskLoading || brokerAggregateRiskLoading}>
+            {brokerHistoricalRiskLoading ? 'Calculating historical VaR…' : 'Calculate historical VaR / Expected Shortfall'}
+          </button>
+        </div>
+        {brokerHistoricalRisk && <section className="options-risk-policy">
+          <div className="options-panel-heading"><div><h4>Historical portfolio risk</h4><p>{brokerHistoricalRisk.status} · {brokerHistoricalRisk.source?.toUpperCase()} historical candles · {brokerHistoricalRisk.observations || 0} aligned daily observations · {brokerHistoricalRisk.from_date || '—'} to {brokerHistoricalRisk.to_date || '—'}.</p></div><span className="options-status">READ-ONLY</span></div>
+          {brokerHistoricalRisk.status === 'AVAILABLE' ? <>
+            <div className="options-kpis">
+              <div><small>95% 1-DAY VaR</small><b>{money(brokerHistoricalRisk.risk?.['95']?.var_1d)}</b></div>
+              <div><small>95% EXPECTED SHORTFALL</small><b>{money(brokerHistoricalRisk.risk?.['95']?.expected_shortfall_1d)}</b></div>
+              <div><small>99% 1-DAY VaR</small><b>{money(brokerHistoricalRisk.risk?.['99']?.var_1d)}</b></div>
+              <div><small>99% EXPECTED SHORTFALL</small><b>{money(brokerHistoricalRisk.risk?.['99']?.expected_shortfall_1d)}</b></div>
+            </div>
+            <p className="options-footnote">Gross exposure: {money(brokerHistoricalRisk.gross_exposure)} · Net exposure: {money(brokerHistoricalRisk.net_exposure)} · Worst observed day: {money(brokerHistoricalRisk.worst_historical_day_pnl)} · Best observed day: {money(brokerHistoricalRisk.best_historical_day_pnl)}.</p>
+            <p className="options-footnote">{brokerHistoricalRisk.method} {brokerHistoricalRisk.limitations?.join(' ')}</p>
+          </> : <div className="options-empty">{brokerHistoricalRisk.detail || 'Historical risk could not be calculated.'}{brokerHistoricalRisk.missing_symbols?.length ? <p>Missing history: {brokerHistoricalRisk.missing_symbols.join(', ')}</p> : null}</div>}
+        </section>}
+        <h4>Sector concentration</h4>
+        {brokerAggregateRisk.equity.sector_breakdown?.length ? <div className="options-table-wrap"><table className="options-table"><thead><tr><th>SECTOR</th><th>INSTRUMENTS</th><th>GROSS VALUE</th><th>NET VALUE</th><th>GROSS WEIGHT</th></tr></thead><tbody>{brokerAggregateRisk.equity.sector_breakdown.map(item=><tr key={item.sector}><td>{item.sector}</td><td>{item.instrument_count}</td><td>{money(item.gross_market_value)}</td><td>{money(item.net_market_value)}</td><td>{item.gross_exposure_weight_percent == null ? '—' : fmt(item.gross_exposure_weight_percent)+'%'}</td></tr>)}</tbody></table></div> : <div className="options-empty">No eligible sector-classified cash equity or ETF holdings were returned.</div>}
+        <p className="options-footnote">{brokerAggregateRisk.equity.sector_classification_source}</p>
+        <h4>Personal sector classifications</h4>
+        <div className="options-toolbar">
+          <input aria-label="Instrument symbol" placeholder="Symbol (e.g. TCS)" value={brokerSectorMappingSymbol} onChange={event=>setBrokerSectorMappingSymbol(event.target.value)} />
+          <input aria-label="Sector name" placeholder="Sector (e.g. IT)" value={brokerSectorMappingSector} onChange={event=>setBrokerSectorMappingSector(event.target.value)} />
+          <button type="button" onClick={saveBrokerSectorMapping} disabled={brokerSectorMappingLoading}>{brokerSectorMappingLoading ? 'Saving…' : 'Save classification'}</button>
+        </div>
+        {brokerSectorMappings.length ? <div className="options-table-wrap"><table className="options-table"><thead><tr><th>SYMBOL</th><th>SECTOR</th><th>ACTION</th></tr></thead><tbody>
+          {brokerSectorMappings.map(item=><tr key={item.id}><td>{item.symbol}</td><td>{item.sector}</td><td><button type="button" onClick={()=>deleteBrokerSectorMapping(item.id)}>Remove</button></td></tr>)}
+        </tbody></table></div> : <div className="options-empty">No personal sector overrides yet. Add mappings for broker symbols currently shown as UNCLASSIFIED.</div>}
+        <h4>Supported equity/index options and equity/index, MCX and currency futures</h4>
+        {brokerAggregateRisk.derivatives.positions?.length ? <div className="options-table-wrap"><table className="options-table"><thead><tr><th>CONTRACT</th><th>SEGMENT</th><th>UNDERLYING</th><th>ASSET TYPE</th><th>TYPE</th><th>EXPIRY</th><th>NET QTY</th><th>UNDERLYING MARK</th><th>DELTA</th><th>DELTA NOTIONAL</th><th>GREEKS SOURCE</th></tr></thead><tbody>{brokerAggregateRisk.derivatives.positions.map(item=><tr key={item.instrument_key}><td>{item.trading_symbol}</td><td>{item.segment}</td><td>{item.underlying_symbol}</td><td>{item.underlying_type || '—'}</td><td>{item.instrument_type}</td><td>{item.expiry || '—'}</td><td>{item.quantity_units}</td><td>{money(item.underlying_price)}</td><td>{item.exposure.delta_units == null || !item.quantity_units ? '—' : fmt(item.exposure.delta_units / item.quantity_units)}</td><td>{money(item.exposure.delta_notional)}</td><td>{item.greeks_source}</td></tr>)}</tbody></table></div> : <div className="options-empty">No supported, fresh NSE/BSE equity/index derivative positions were available.</div>}
+        {brokerAggregateRisk.derivatives.skipped_positions?.length > 0 && <p className="options-footnote">Excluded derivative rows: {brokerAggregateRisk.derivatives.skipped_positions.map(item=>item.instrument+': '+item.reason).join(' · ')}</p>}
+        <p className="options-footnote">{brokerAggregateRisk.derivatives.method} {brokerAggregateRisk.derivatives.limitations?.join(' ')}</p>
+        <p className="options-footnote">{brokerAggregateRisk.combined.limitations?.join(' ')}</p>
+        <h4>Cross-asset stress scenarios</h4>
+        {brokerAggregateRisk.stress_scenarios?.scenarios?.length ? <>
+          <div className="options-table-wrap options-stress-table"><table className="options-table"><thead><tr><th>SCENARIO</th><th>CASH EQUITY P&amp;L</th><th>DERIVATIVE DELTA P&amp;L</th><th>ESTIMATED TOTAL P&amp;L</th><th>GROSS EXPOSURE RETURN</th></tr></thead><tbody>
+            {brokerAggregateRisk.stress_scenarios.scenarios.map(item=><tr key={item.id}><td><b>{item.name}</b><small>{item.description}</small></td><td className={item.cash_equity_pnl>=0?'positive':'negative'}>{money(item.cash_equity_pnl)}</td><td className={item.derivatives_delta_pnl>=0?'positive':'negative'}>{money(item.derivatives_delta_pnl)}</td><td className={item.estimated_pnl>=0?'positive':'negative'}>{money(item.estimated_pnl)}</td><td>{item.gross_exposure_return_percent == null ? '—' : fmt(item.gross_exposure_return_percent)+'%'}</td></tr>)}
+          </tbody></table></div>
+          {brokerAggregateRisk.stress_scenarios.worst_scenario && <p className="options-footnote">Worst tested: {brokerAggregateRisk.stress_scenarios.worst_scenario.name} ({money(brokerAggregateRisk.stress_scenarios.worst_scenario.estimated_pnl)}). Best tested: {brokerAggregateRisk.stress_scenarios.best_scenario.name} ({money(brokerAggregateRisk.stress_scenarios.best_scenario.estimated_pnl)}).</p>}
+          <p className="options-footnote">{brokerAggregateRisk.stress_scenarios.method} {brokerAggregateRisk.stress_scenarios.limitations?.join(' ')}</p>
+        </> : <div className="options-empty">No eligible broker exposures were available for cross-asset stress scenarios.</div>}
+      </section>}
+      {brokerPortfolioGreeks && <section className="options-risk-policy">
+        <div className="options-panel-heading"><div><h3>Live broker portfolio Greeks</h3><p>{brokerPortfolioGreeks.status} · {brokerPortfolioGreeks.coverage?.greeks_calculated || 0} of {brokerPortfolioGreeks.coverage?.broker_open_positions || 0} open broker positions evaluated.</p></div><span className="options-status">{brokerPortfolioGreeks.source?.toUpperCase()}</span></div>
+        <div className="options-kpis">
+          <div><small>NET DELTA</small><b>{fmt(brokerPortfolioGreeks.portfolio_greeks?.delta)}</b></div>
+          <div><small>NET GAMMA</small><b>{fmt(brokerPortfolioGreeks.portfolio_greeks?.gamma)}</b></div>
+          <div><small>NET THETA / DAY</small><b>{fmt(brokerPortfolioGreeks.portfolio_greeks?.theta_per_day)}</b></div>
+          <div><small>NET VEGA / 1% IV</small><b>{fmt(brokerPortfolioGreeks.portfolio_greeks?.vega_per_1pct_iv)}</b></div>
+        </div>
+        {brokerPortfolioGreeks.positions?.length > 0 && <div className="options-table-wrap"><table className="options-table"><thead><tr><th>CONTRACT</th><th>EXPIRY</th><th>TYPE / SIDE</th><th>QTY UNITS</th><th>SPOT</th><th>STRIKE</th><th>IV</th><th>QUOTE TIME</th><th>DELTA</th><th>GAMMA</th><th>THETA</th><th>VEGA</th></tr></thead><tbody>
+          {brokerPortfolioGreeks.positions.map((item,index)=><tr key={item.instrument_key || index}><td>{item.trading_symbol}</td><td>{item.expiry}</td><td>{item.type} / {item.side}</td><td>{fmt(item.quantity_units)}</td><td>{money(item.spot)}</td><td>{fmt(item.strike)}</td><td>{fmt(item.iv_decimal*100)}%</td><td>{item.quote_timestamp ? new Date(item.quote_timestamp).toLocaleTimeString('en-IN') : '—'}</td><td>{fmt(item.greeks.delta)}</td><td>{fmt(item.greeks.gamma)}</td><td>{fmt(item.greeks.theta_per_day)}</td><td>{fmt(item.greeks.vega_per_1pct_iv)}</td></tr>)}
+        </tbody></table></div>}
+        {brokerPortfolioGreeks.skipped_positions?.length > 0 && <div className="options-empty"><b>Excluded positions</b>{brokerPortfolioGreeks.skipped_positions.map((item,index)=><p key={index}>{item.instrument}: {item.reason}</p>)}</div>}
+        <div className="options-toolbar"><button type="button" onClick={stressTestBrokerPortfolio} disabled={brokerPortfolioStressLoading || !brokerPortfolioGreeks.positions?.length}>{brokerPortfolioStressLoading ? 'Running stress scenarios…' : 'Stress-test these live positions'}</button></div>
+        {brokerPortfolioStress && <>
+          <div className="options-kpis">
+            <div><small>WORST TESTED P&L</small><b className={brokerPortfolioStress.worst_tested_scenario.portfolio_pnl>=0?'positive':'negative'}>{money(brokerPortfolioStress.worst_tested_scenario.portfolio_pnl)}</b></div>
+            <div><small>BEST TESTED P&L</small><b className={brokerPortfolioStress.best_tested_scenario.portfolio_pnl>=0?'positive':'negative'}>{money(brokerPortfolioStress.best_tested_scenario.portfolio_pnl)}</b></div>
+            <div><small>SCENARIOS</small><b>{brokerPortfolioStress.scenario_count}</b></div>
+          </div>
+          <div className="options-table-wrap options-stress-table"><table className="options-table"><thead><tr><th>SPOT MOVE</th><th>IV MOVE</th><th>TIME DECAY</th><th>PORTFOLIO P&L</th></tr></thead><tbody>
+            {brokerPortfolioStress.scenarios.map((item,index)=><tr key={index}><td>{item.spot_shock_percent>0?'+':''}{fmt(item.spot_shock_percent)}%</td><td>{item.iv_shock_points>0?'+':''}{fmt(item.iv_shock_points)} pts</td><td>{fmt(item.time_decay_days)} days</td><td className={item.portfolio_pnl>=0?'positive':'negative'}>{money(item.portfolio_pnl)}</td></tr>)}
+          </tbody></table></div>
+          <p className="options-footnote">Stress scenarios use only the fresh, eligible NIFTY CE/PE positions shown above. {brokerPortfolioStress.method} {brokerPortfolioStress.assumptions} {brokerPortfolioStress.disclaimer}</p>
+        </>}
+        <p className="options-footnote">{brokerPortfolioGreeks.assumptions} {brokerPortfolioGreeks.disclaimer}</p>
+      </section>}
+      <div className="options-empty">Enter actual open positions and the contract multiplier from your instrument master. This is manual model-based risk aggregation, not a broker position sync or margin calculation.</div>
+      {portfolioPositions.map((position,index)=><div className="options-toolbar strategy-inputs" key={index}>
+        <label>Spot <input type="number" value={position.spot} onChange={e=>setPortfolioPositions(portfolioPositions.map((item,i)=>i===index?{...item,spot:e.target.value}:item))}/></label>
+        <label>Strike <input type="number" value={position.strike} onChange={e=>setPortfolioPositions(portfolioPositions.map((item,i)=>i===index?{...item,strike:e.target.value}:item))}/></label>
+        <label>Days <input type="number" value={position.days} onChange={e=>setPortfolioPositions(portfolioPositions.map((item,i)=>i===index?{...item,days:e.target.value}:item))}/></label>
+        <label>IV (decimal) <input type="number" step="any" value={position.iv} onChange={e=>setPortfolioPositions(portfolioPositions.map((item,i)=>i===index?{...item,iv:e.target.value}:item))}/></label>
+        <label>Current mark premium <input type="number" step="any" value={position.mark_premium} onChange={e=>setPortfolioPositions(portfolioPositions.map((item,i)=>i===index?{...item,mark_premium:e.target.value}:item))}/></label>
+        <label>Type <select value={position.type} onChange={e=>setPortfolioPositions(portfolioPositions.map((item,i)=>i===index?{...item,type:e.target.value}:item))}><option>CE</option><option>PE</option></select></label>
+        <label>Side <select value={position.side} onChange={e=>setPortfolioPositions(portfolioPositions.map((item,i)=>i===index?{...item,side:e.target.value}:item))}><option>BUY</option><option>SELL</option></select></label>
+        <label>Qty <input type="number" min="1" value={position.quantity} onChange={e=>setPortfolioPositions(portfolioPositions.map((item,i)=>i===index?{...item,quantity:e.target.value}:item))}/></label>
+        <label>Contract multiplier <input type="number" min="1" value={position.contract_multiplier} onChange={e=>setPortfolioPositions(portfolioPositions.map((item,i)=>i===index?{...item,contract_multiplier:e.target.value}:item))}/></label>
+        {portfolioPositions.length>1 && <button onClick={()=>setPortfolioPositions(portfolioPositions.filter((_,i)=>i!==index))}>Remove</button>}
+      </div>)}
+      <div className="options-toolbar"><button onClick={()=>setPortfolioPositions([...portfolioPositions,{spot:'',strike:'',days:'',iv:'',mark_premium:'',type:'CE',side:'BUY',quantity:'1',contract_multiplier:'1'}])} disabled={portfolioPositions.length>=50}>Add position</button><button onClick={calculatePortfolioGreeks}>Aggregate portfolio Greeks</button><button onClick={calculatePortfolioStress}>Run portfolio stress tests</button></div>
+      {portfolioResult && <><div className="options-kpis"><div><small>NET DELTA</small><b>{fmt(portfolioResult.portfolio_greeks.delta)}</b></div><div><small>NET GAMMA</small><b>{fmt(portfolioResult.portfolio_greeks.gamma)}</b></div><div><small>NET THETA / DAY</small><b>{fmt(portfolioResult.portfolio_greeks.theta_per_day)}</b></div><div><small>NET VEGA / 1% IV</small><b>{fmt(portfolioResult.portfolio_greeks.vega_per_1pct_iv)}</b></div></div><p className="options-footnote">{portfolioResult.disclaimer}</p></>}
+
+      {portfolioStress && <>
+        <div className="options-kpis">
+          <div><small>WORST TESTED P&L</small><b className={portfolioStress.worst_tested_scenario.portfolio_pnl>=0?'positive':'negative'}>{money(portfolioStress.worst_tested_scenario.portfolio_pnl)}</b></div>
+          <div><small>BEST TESTED P&L</small><b className={portfolioStress.best_tested_scenario.portfolio_pnl>=0?'positive':'negative'}>{money(portfolioStress.best_tested_scenario.portfolio_pnl)}</b></div>
+          <div><small>SCENARIOS</small><b>{portfolioStress.scenario_count}</b></div>
+        </div>
+        <div className="options-table-wrap options-stress-table"><table className="options-table"><thead><tr><th>SPOT MOVE</th><th>IV MOVE</th><th>TIME DECAY</th><th>PORTFOLIO P&L</th></tr></thead><tbody>
+          {portfolioStress.scenarios.map((item,index)=><tr key={index}><td>{item.spot_shock_percent>0?'+':''}{fmt(item.spot_shock_percent)}%</td><td>{item.iv_shock_points>0?'+':''}{fmt(item.iv_shock_points)} pts</td><td>{fmt(item.time_decay_days)} days</td><td className={item.portfolio_pnl>=0?'positive':'negative'}>{money(item.portfolio_pnl)}</td></tr>)}
+        </tbody></table></div>
+        <p className="options-footnote">{portfolioStress.method} {portfolioStress.assumptions} {portfolioStress.disclaimer}</p>
+      </>}
+
+    </>}
+
+    {tab === 'correlation' && <>
+      <div className="options-panel-heading"><div><h3>Portfolio concentration & correlation</h3><p>Historical daily-return correlation from the selected provider, not inferred holdings.</p></div></div>
+      <div className="options-toolbar">
+        <label className="correlation-symbols-field">Symbols (comma-separated, max 12)
+          <input value={correlationSymbols} onChange={e=>setCorrelationSymbols(e.target.value)} placeholder="NIFTY 50, RELIANCE, TCS, HDFCBANK"/>
+        </label>
+        <label className="correlation-symbols-field">Signed portfolio weights (%) in the same order
+          <input value={correlationWeights} onChange={e=>setCorrelationWeights(e.target.value)} placeholder="40, 30, 20, 10"/>
+        </label>
+        <button onClick={calculatePortfolioCorrelation} disabled={correlationLoading}>{correlationLoading ? 'Calculating…' : 'Calculate correlation matrix'}</button>
+      </div>
+      <div className="options-empty">Uses up to 120 daily candles from {provider === 'upstox' ? 'Upstox' : 'Yahoo Finance'}. A pair needs at least 20 aligned daily returns. Weighted risk needs 20 dates shared by every symbol. Signed weights are normalized by gross exposure; symbols that the provider cannot resolve are not filled. Correlation is historical context, not a forecast or a guarantee of diversification.</div>
+      {portfolioCorrelation && <>
+        <div className="options-kpis">
+          <div><small>PROVIDER</small><b>{portfolioCorrelation.provider?.toUpperCase()}</b></div>
+          <div><small>SYMBOLS</small><b>{portfolioCorrelation.symbols.length}</b></div>
+          <div><small>PAIRS</small><b>{portfolioCorrelation.pairs.length}</b></div>
+          <div><small>INSUFFICIENT PAIRS</small><b>{portfolioCorrelation.insufficient_pairs}</b></div>
+        </div>
+        <div className="options-table-wrap">
+          <table className="options-table">
+            <thead><tr><th>SYMBOL</th>{portfolioCorrelation.symbols.map(symbol=><th key={symbol}>{symbol}</th>)}</tr></thead>
+            <tbody>{portfolioCorrelation.matrix.map((row,index)=><tr key={portfolioCorrelation.symbols[index]}>
+              <th>{portfolioCorrelation.symbols[index]}</th>
+              {row.map((value,column)=><td key={column}>
+                <b className={value == null ? '' : value >= 0.65 ? 'positive' : value <= -0.65 ? 'negative' : ''}>{value == null ? 'N/A' : value.toFixed(2)}</b>
+                <small>{portfolioCorrelation.observation_counts[index][column]} obs.</small>
+              </td>)}
+            </tr>)}</tbody>
+          </table>
+        </div>
+        <div className="options-table-wrap">
+          <table className="options-table">
+            <thead><tr><th>SYMBOL</th><th>STATUS</th><th>CANDLES</th><th>DAILY RETURNS</th><th>DATE RANGE</th></tr></thead>
+            <tbody>{portfolioCorrelation.coverage.map(item=><tr key={item.symbol}><td>{item.symbol}</td><td>{item.status}</td><td>{item.candles_returned}</td><td>{item.daily_returns}</td><td>{item.first_return_date || '—'} → {item.last_return_date || '—'}</td></tr>)}</tbody>
+          </table>
+        </div>
+        {portfolioCorrelation.weighted_portfolio && <section className="panel institution-panel">
+          <div className="panel-heading"><div><h3>Weighted portfolio risk</h3><p>Historical realized return series using the supplied signed weights, normalized by gross exposure</p></div><b>{portfolioCorrelation.weighted_portfolio.status}</b></div>
+          {portfolioCorrelation.weighted_portfolio.status === 'AVAILABLE' ? <>
+            <div className="options-kpis">
+              <div><small>ANNUALIZED VOLATILITY</small><b>{fmt(portfolioCorrelation.weighted_portfolio.annualized_volatility_percent)}%</b></div>
+              <div><small>ANNUALIZED MEAN RETURN</small><b>{fmt(portfolioCorrelation.weighted_portfolio.annualized_mean_return_percent)}%</b></div>
+              <div><small>CONCENTRATION HHI</small><b>{Number(portfolioCorrelation.weighted_portfolio.concentration_hhi).toFixed(4)}</b></div>
+              <div><small>EFFECTIVE POSITIONS</small><b>{fmt(portfolioCorrelation.weighted_portfolio.effective_number_of_positions)}</b></div>
+              <div><small>WORST DAILY RETURN</small><b className="negative">{fmt(portfolioCorrelation.weighted_portfolio.worst_daily_return_percent)}%</b></div>
+              <div><small>BEST DAILY RETURN</small><b className="positive">{fmt(portfolioCorrelation.weighted_portfolio.best_daily_return_percent)}%</b></div>
+              <div><small>COMPLETE OBSERVATIONS</small><b>{portfolioCorrelation.weighted_portfolio.observations}</b></div>
+            </div>
+            <div className="options-table-wrap"><table className="options-table"><thead><tr><th>SYMBOL</th><th>INPUT WEIGHT</th><th>GROSS-NORMALIZED WEIGHT</th><th>STANDALONE ANNUAL VOL</th><th>PORTFOLIO VARIANCE CONTRIBUTION</th></tr></thead><tbody>
+              {portfolioCorrelation.weighted_portfolio.risk_contributions.map(item=><tr key={item.symbol}>
+                <td>{item.symbol}</td><td>{fmt(item.input_weight_percent)}%</td><td>{fmt(item.gross_normalized_weight_percent)}%</td><td>{fmt(item.standalone_annualized_volatility_percent)}%</td><td>{item.variance_contribution_percent == null ? '—' : fmt(item.variance_contribution_percent)+'%'}</td>
+              </tr>)}
+            </tbody></table></div>
+            <p className="options-footnote">{portfolioCorrelation.weighted_portfolio.method} {portfolioCorrelation.weighted_portfolio.scope_note}</p>
+          </> : <div className="options-empty">{portfolioCorrelation.weighted_portfolio.detail || 'Not enough shared daily history to compute weighted portfolio risk.'} Shared dates: {portfolioCorrelation.weighted_portfolio.observations}.</div>}
+        </section>}
+        <p className="options-footnote">{portfolioCorrelation.method} {portfolioCorrelation.scope_note}</p>
+      </>}
+    </>}
+
+    {tab === 'risk' && <>
+      <section className="options-risk-policy">
+        <div className="options-panel-heading"><div><h3>Upstox funds &amp; margin</h3><p>Live read-only account balance and margin usage from Upstox V3.</p></div><button type="button" onClick={loadBrokerFundsMargin} disabled={brokerFundsMarginLoading}>{brokerFundsMarginLoading ? 'Refreshing…' : 'Refresh funds & margin'}</button></div>
+        {brokerFundsMargin ? brokerFundsMargin.status === 'AVAILABLE' ? <>
+          <div className="options-kpis">
+            <div><small>AVAILABLE TO TRADE</small><b>{money(brokerFundsMargin.available_to_trade.available_to_trade_total)}</b></div>
+            <div><small>CASH AVAILABLE</small><b>{money(brokerFundsMargin.available_to_trade.cash_available_to_trade)}</b></div>
+            <div><small>PLEDGE AVAILABLE</small><b>{money(brokerFundsMargin.available_to_trade.pledge_available_to_trade)}</b></div>
+            <div><small>TOTAL MARGIN USED</small><b>{money(brokerFundsMargin.available_to_trade.total_margin_used)}</b></div>
+            <div><small>CASH MARGIN USED</small><b>{money(brokerFundsMargin.available_to_trade.cash_margin_used)}</b></div>
+            <div><small>PLEDGE MARGIN USED</small><b>{money(brokerFundsMargin.available_to_trade.pledge_margin_used)}</b></div>
+          </div>
+          <h4>Cash margin breakdown</h4>
+          <div className="options-kpis">
+            <div><small>SPAN + EXPOSURE</small><b>{money(brokerFundsMargin.available_to_trade.cash_margin.span_exposure)}</b></div>
+            <div><small>VAR / ELM</small><b>{money(brokerFundsMargin.available_to_trade.cash_margin.var_elm)}</b></div>
+            <div><small>OPTION PREMIUM USED</small><b>{money(brokerFundsMargin.available_to_trade.cash_margin.premium_present)}</b></div>
+            <div><small>DELIVERY MARGIN</small><b>{money(brokerFundsMargin.available_to_trade.cash_margin.delivery_total)}</b></div>
+            <div><small>REALISED LOSS</small><b>{money(brokerFundsMargin.available_to_trade.cash_margin.realised_loss)}</b></div>
+            <div><small>UNREALISED LOSS</small><b>{money(brokerFundsMargin.available_to_trade.cash_margin.unrealised_loss)}</b></div>
+          </div>
+          <p className="options-footnote">Unsettled profit: today {money(brokerFundsMargin.unavailable_to_trade.unsettled_profit_today)} · previous days {money(brokerFundsMargin.unavailable_to_trade.unsettled_profit_previous_days)}. These unavailable-to-trade amounts are kept separate from available funds.</p>
+          <p className="options-footnote">{brokerFundsMargin.method} {brokerFundsMargin.limitations?.join(' ')}</p>
+          <p className="options-footnote">Captured {brokerFundsMargin.captured_at ? new Date(brokerFundsMargin.captured_at).toLocaleTimeString('en-IN') : '—'} · {brokerFundsMargin.source?.toUpperCase()}.</p>
+        </> : <div className="options-empty">{brokerFundsMargin.detail || 'Funds and margin data is incomplete.'}{brokerFundsMargin.missing_fields?.length ? <p>Missing: {brokerFundsMargin.missing_fields.join(', ')}</p> : null}</div> : <div className="options-empty">Refresh to retrieve the actual Upstox funds and margin snapshot. This does not place or modify orders.</div>}
+      </section>
+
+      <section className="options-risk-policy">
+        <div className="options-panel-heading"><div><h3>Stress loss vs available funds</h3><p>Compare deterministic cross-asset stress losses with the current Upstox available-to-trade balance. This is a coverage indicator, not a margin-call or liquidation prediction.</p></div><button type="button" onClick={loadBrokerStressCoverage} disabled={brokerStressCoverageLoading || provider !== 'upstox'}>{brokerStressCoverageLoading ? 'Calculating…' : 'Run stress coverage'}</button></div>
+        {brokerStressCoverage && brokerStressCoverage.status === 'AVAILABLE' ? <>
+          <div className="options-kpis">
+            <div><small>AVAILABLE TO TRADE</small><b>{money(brokerStressCoverage.available_to_trade)}</b></div>
+            <div><small>WORST TESTED LOSS</small><b className="negative">{money(brokerStressCoverage.worst_scenario?.stress_loss)}</b></div>
+            <div><small>INDICATIVE REMAINING BUFFER</small><b className={brokerStressCoverage.worst_scenario?.indicative_remaining_buffer >= 0 ? 'positive' : 'negative'}>{money(brokerStressCoverage.worst_scenario?.indicative_remaining_buffer)}</b></div>
+            <div><small>WORST SCENARIO</small><b>{brokerStressCoverage.worst_scenario?.name || '—'}</b></div>
+          </div>
+          <div className="options-table-wrap"><table className="options-table"><thead><tr><th>SCENARIO</th><th>ESTIMATED LOSS</th><th>LOSS / AVAILABLE</th><th>INDICATIVE BUFFER</th><th>STATUS</th></tr></thead><tbody>
+            {brokerStressCoverage.scenarios.map(item=><tr key={item.id}><td>{item.name}</td><td>{money(item.stress_loss)}</td><td>{item.loss_to_available_percent == null ? '—' : fmt(item.loss_to_available_percent)+'%'}</td><td className={item.indicative_remaining_buffer >= 0 ? 'positive' : 'negative'}>{money(item.indicative_remaining_buffer)}</td><td>{item.status}</td></tr>)}
+          </tbody></table></div>
+          <p className="options-footnote">{brokerStressCoverage.method} {brokerStressCoverage.limitations?.join(' ')}</p>
+          <p className="options-footnote">Captured {brokerStressCoverage.captured_at ? new Date(brokerStressCoverage.captured_at).toLocaleTimeString('en-IN') : '—'} · {brokerStressCoverage.disclaimer}</p>
+        </> : brokerStressCoverage ? <div className="options-empty">{brokerStressCoverage.detail || 'Stress coverage is unavailable because funds or portfolio stress inputs are incomplete.'}</div> : <div className="options-empty">Run the calculation to compare your actual broker funds with the tested cross-asset scenarios.</div>}
+      </section>
+
+      <section className="options-risk-policy">
+        <div className="options-panel-heading"><div><h3>Personal risk policy</h3><p>Limits are enforced by the server. Enable the Upstox broker P&amp;L guardrail to include current open and closed position P&amp;L in your daily loss cap.</p></div><button type="button" onClick={loadRiskPolicy}>Refresh policy</button></div>
+        <form className="options-toolbar strategy-inputs" onSubmit={saveRiskPolicy}>
+          {Object.entries(riskPolicy).map(([key,value]) => <label key={key} className={['kill_switch_enabled','use_broker_daily_pnl'].includes(key)?'risk-kill-toggle':''}>
+            {key.replaceAll('_',' ')}
+            {['kill_switch_enabled','use_broker_daily_pnl'].includes(key)
+              ? <input type="checkbox" checked={Boolean(value)} onChange={e=>setRiskPolicy({...riskPolicy,[key]:e.target.checked})}/>
+              : <input type="number" min="0" step="any" value={value} onChange={e=>setRiskPolicy({...riskPolicy,[key]:e.target.value})} placeholder={['max_daily_loss','max_weekly_loss','max_trades_per_day','max_exposure'].includes(key)?'Disabled':''}/>}
+          </label>)}
+          <button type="submit" disabled={riskPolicySaving}>{riskPolicySaving?'Saving…':'Save risk policy'}</button>
+        </form>
+        {riskContext && <>
+          <div className="options-kpis">
+            <div><small>{riskContext.daily_pnl_source === 'UPSTOX_BROKER_POSITIONS' ? 'UPSTOX DAILY P&L' : riskContext.daily_pnl_source === 'UPSTOX_UNAVAILABLE' ? 'BROKER P&L UNAVAILABLE' : 'JOURNAL REALIZED TODAY'}</small><b className={riskContext.daily_realized_pnl>=0?'positive':'negative'}>{money(riskContext.daily_realized_pnl)}</b></div>
+            <div><small>REALIZED THIS WEEK</small><b className={riskContext.weekly_realized_pnl>=0?'positive':'negative'}>{money(riskContext.weekly_realized_pnl)}</b></div>
+            <div><small>JOURNAL ENTRIES TODAY</small><b>{riskContext.journal_entries_today}{riskContext.max_trades_per_day==null?'':' / '+riskContext.max_trades_per_day}</b></div>
+            <div><small>COOLDOWN REMAINING</small><b>{riskContext.cooldown_remaining_seconds ? fmt(riskContext.cooldown_remaining_seconds)+' sec' : 'OFF'}</b></div>
+            <div><small>NEW RISK STATUS</small><b>{riskContext.trading_blocked?'BLOCKED':'ALLOWED'}</b></div>
+          </div>
+          {riskContext.block_reasons?.map((reason,index)=><div className="options-error" key={index}>{reason}</div>)}
+          <p className="options-footnote">{riskContext.scope_note}</p>
+          {riskContext.broker_daily_pnl?.status !== 'DISABLED' && <p className="options-footnote">Broker feed: {riskContext.broker_daily_pnl?.status} · {riskContext.broker_daily_pnl?.open_positions ?? 0} open positions · {riskContext.broker_daily_pnl?.detail || '—'}</p>}
+        </>}
+      </section>
+
+      <section className="options-risk-presets">
+        <div className="options-panel-heading"><div><h3>Saved risk presets</h3><p>Save different risk policies for scalping, intraday and positional setups. Applying a preset changes your active risk policy only.</p></div><button type="button" onClick={loadRiskPresets} disabled={riskPresetsLoading}>{riskPresetsLoading ? 'Refreshing…' : 'Refresh presets'}</button></div>
+        <form className="options-toolbar risk-preset-form" onSubmit={saveRiskPreset}>
+          <label>Preset name <input maxLength="48" value={riskPresetName} onChange={e=>setRiskPresetName(e.target.value)} placeholder="e.g. Conservative intraday" required /></label>
+          <button type="submit" disabled={riskPresetSaving}>{riskPresetSaving ? 'Saving…' : editingRiskPreset ? 'Update preset' : 'Save current policy'}</button>
+          {editingRiskPreset && <button type="button" onClick={()=>{setEditingRiskPreset(null);setRiskPresetName('');}}>Cancel edit</button>}
+        </form>
+        {riskPresets.length ? <div className="risk-preset-list">
+          {riskPresets.map(preset=><article className="risk-preset-card" key={preset.id}>
+            <div className="risk-preset-summary"><b>{preset.name}</b><small>{fmt(preset.settings.risk_percent)}% risk · {fmt(preset.settings.default_lot_size)} lot size · {preset.settings.kill_switch_enabled ? 'Kill switch ON' : 'Kill switch OFF'}</small></div>
+            <div className="risk-preset-actions">
+              <button type="button" onClick={()=>applyRiskPreset(preset)}>Apply</button>
+              <button type="button" onClick={()=>editRiskPreset(preset)}>Edit</button>
+              <button type="button" className="danger" onClick={()=>deleteRiskPreset(preset)}>Delete</button>
+            </div>
+          </article>)}
+        </div> : <div className="options-empty">{riskPresetsLoading ? 'Loading saved presets…' : 'No saved risk presets yet. Configure your policy above and save it with a name.'}</div>}
+      </section>
+
+      
+      <section className="options-risk-presets">
+        <div className="options-panel-heading"><div><h3>Strategy-specific risk budgets</h3><p>Optional limits cap position sizing for a selected strategy. Daily loss and open-trade checks use manual journal entries whose Setup matches the strategy ID.</p></div><button type="button" onClick={loadStrategyRiskBudgets}>Refresh budgets</button></div>
+        <form className="options-toolbar strategy-inputs risk-budget-form" onSubmit={saveStrategyRiskBudget}>
+          <label>Strategy <select value={strategyBudgetForm.strategy_id} disabled={editingStrategyBudget !== null} onChange={e=>setStrategyBudgetForm({...strategyBudgetForm,strategy_id:e.target.value})}>{strategyPresets.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+          <label>Max risk % <input type="number" min="0.01" max="100" step="0.01" required value={strategyBudgetForm.risk_percent} onChange={e=>setStrategyBudgetForm({...strategyBudgetForm,risk_percent:e.target.value})}/></label>
+          <label>Daily loss cap ₹ <input type="number" min="0" step="0.01" value={strategyBudgetForm.max_daily_loss} onChange={e=>setStrategyBudgetForm({...strategyBudgetForm,max_daily_loss:e.target.value})} placeholder="Optional"/></label>
+          <label>Max open trades <input type="number" min="1" max="1000" step="1" value={strategyBudgetForm.max_open_trades} onChange={e=>setStrategyBudgetForm({...strategyBudgetForm,max_open_trades:e.target.value})} placeholder="Optional"/></label>
+          <label className="risk-kill-toggle">Enabled <input type="checkbox" checked={strategyBudgetForm.enabled} onChange={e=>setStrategyBudgetForm({...strategyBudgetForm,enabled:e.target.checked})}/></label>
+          <button type="submit" disabled={strategyBudgetSaving}>{strategyBudgetSaving ? 'Saving…' : editingStrategyBudget ? 'Update budget' : 'Add strategy budget'}</button>
+          {editingStrategyBudget && <button type="button" onClick={()=>{setEditingStrategyBudget(null);setStrategyBudgetForm({strategy_id:'long_call',risk_percent:'1',max_daily_loss:'',max_open_trades:'',enabled:true});}}>Cancel</button>}
+        </form>
+        {strategyRiskBudgets.length ? <div className="risk-preset-list">{strategyRiskBudgets.map(item=><article className="risk-preset-card" key={item.id}>
+          <div className="risk-preset-summary"><b>{strategyPresets.find(preset=>preset.id===item.strategy_id)?.name || item.strategy_id}</b><small>{item.risk_percent}% max risk · Daily cap {item.max_daily_loss == null ? 'off' : money(item.max_daily_loss)} · Open trades {item.max_open_trades ?? 'unlimited'} · {item.enabled ? 'ENABLED' : 'DISABLED'}</small></div>
+          <div className="risk-preset-actions"><button type="button" onClick={()=>editStrategyRiskBudget(item)}>Edit</button><button type="button" className="danger" onClick={()=>deleteStrategyRiskBudget(item)}>Delete</button></div>
+        </article>)}</div> : <div className="options-empty">No strategy-specific budgets configured. Global risk policy remains active.</div>}
+      </section>
+
+            <div className="options-panel-heading"><h3>Position sizing calculator</h3></div>
+      <div className="options-toolbar strategy-inputs">
+        <label>Strategy budget <select value={riskStrategyId} onChange={e=>setRiskStrategyId(e.target.value)}><option value="">Global policy only</option>{strategyPresets.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+        {Object.entries(riskForm).map(([key,value]) => <label key={key}>{key.replaceAll('_',' ')}{key === 'side' ? <select value={value} onChange={e=>setRiskForm({...riskForm,side:e.target.value})}><option value="BUY">BUY / LONG</option><option value="SELL">SELL / SHORT</option></select> : <input type="number" value={value} onChange={e => setRiskForm({...riskForm,[key]:e.target.value})}/>}</label>)}
+        <button onClick={calculateRisk}>Calculate position risk</button>
+      </div>
+      {riskResult && <><div className="options-kpis"><div><small>RISK BUDGET</small><b>{money(riskResult.risk_budget)}</b></div><div><small>QUANTITY</small><b>{fmt(riskResult.quantity_units)}</b></div><div><small>LOTS</small><b>{fmt(riskResult.lots)}</b></div><div><small>LOSS AT STOP</small><b>{money(riskResult.max_loss_at_stop)}</b></div><div><small>1R / 2R / 3R PROFIT</small><b>{riskResult.max_profit_targets.map(value=>money(value)).join(' / ')}</b></div><div><small>STATUS</small><b>{riskResult.status}</b></div></div>{riskResult.warnings.map((warning,index)=><div className="options-error" key={index}>{warning}</div>)}</>}
+      <p className="options-footnote">The kill switch and limits block new risk sizing only. They do not close, hedge or modify existing broker positions and are not an exchange risk control.</p>
+    </>}
+
+    {tab === 'margin' && <>
+      <div className="options-panel-heading"><div><h3>Official Upstox basket margin estimate</h3><p>Uses the broker's read-only margin calculator for hypothetical NIFTY CE/PE legs. Access is restricted to staff or usernames in TRADEX_BROKER_API_ALLOWED_USERS. It does not place or modify orders.</p></div><button type="button" onClick={loadContracts} disabled={contractsLoading || provider !== 'upstox'}>{contractsLoading ? 'Loading contracts…' : 'Refresh contract master'}</button></div>
+      {provider !== 'upstox' && <div className="options-empty">Switch to Upstox to request official broker margin estimates. No Yahoo or estimated substitute is shown.</div>}
+      <form className="options-toolbar strategy-inputs" onSubmit={estimateBrokerMargin}>
+        <label>Product <select value={marginProduct} onChange={e=>setMarginProduct(e.target.value)}><option value="I">Intraday (I)</option><option value="D">Carry-forward (D)</option></select></label>
+        {marginLegs.map((leg,index)=><div className="options-toolbar strategy-inputs" key={index}>
+          <label>Contract <select required value={leg.instrument_key} onChange={e=>updateMarginLeg(index,'instrument_key',e.target.value)}><option value="">Choose NIFTY contract</option>{(contracts?.contracts || []).map(item=><option key={item.instrument_key} value={item.instrument_key}>{item.trading_symbol || item.name} · {item.instrument_type} · lot {item.lot_size}</option>)}</select></label>
+          <label>Quantity (units) <input type="number" min="1" step="1" required value={leg.quantity} onChange={e=>updateMarginLeg(index,'quantity',e.target.value)} placeholder="Lot multiple"/></label>
+          <label>Transaction <select value={leg.transaction_type} onChange={e=>updateMarginLeg(index,'transaction_type',e.target.value)}><option value="BUY">BUY</option><option value="SELL">SELL</option></select></label>
+          <label>Price (optional) <input type="number" min="0.01" step="any" value={leg.price} onChange={e=>updateMarginLeg(index,'price',e.target.value)} placeholder="Broker default"/></label>
+          {marginLegs.length > 1 && <button type="button" onClick={()=>setMarginLegs(current=>current.filter((_,i)=>i!==index))}>Remove leg</button>}
+        </div>)}
+        <button type="button" disabled={marginLegs.length>=20} onClick={()=>setMarginLegs(current=>[...current,{instrument_key:'',quantity:'',transaction_type:'BUY',price:''}])}>Add leg</button>
+        <button type="submit" disabled={marginEstimateLoading || provider !== 'upstox' || contractsLoading}>{marginEstimateLoading ? 'Requesting broker estimate…' : 'Calculate official margin'}</button>
+      </form>
+      {marginEstimate && <section className="options-risk-policy">
+        <div className="options-kpis">
+          <div><small>REQUIRED MARGIN</small><b>{money(marginEstimate.margin.required_margin)}</b></div>
+          <div><small>FINAL MARGIN</small><b>{money(marginEstimate.margin.final_margin)}</b></div>
+          <div><small>LEGS</small><b>{marginEstimate.instrument_count}</b></div>
+          <div><small>PRODUCT</small><b>{marginEstimate.product}</b></div>
+        </div>
+        <div className="options-table-wrap"><table className="options-table"><thead><tr><th>LEG</th><th>SPAN</th><th>EXPOSURE</th><th>NET BUY PREMIUM</th><th>TOTAL</th></tr></thead><tbody>{(marginEstimate.margin.margins || []).map((item,index)=><tr key={index}><td>{index+1}</td><td>{money(item.span_margin)}</td><td>{money(item.exposure_margin)}</td><td>{money(item.net_buy_premium)}</td><td>{money(item.total_margin)}</td></tr>)}</tbody></table></div>
+        <p className="options-footnote">{marginEstimate.disclaimer}</p>
+      </section>}
+    </>}
+
+      <section className="options-risk-policy">
+        <div className="options-panel-heading"><div><h3>Multi-asset broker margin calculator</h3><p>Search the live Upstox instrument master for cash equities, equity/index F&amp;O, MCX and currency contracts. Basket estimates are read-only and limited to 20 instruments.</p></div><span className="options-status">UPSTOX ONLY</span></div>
+        <div className="options-toolbar">
+          <label>Search symbol / instrument <input value={marginSearchQuery} onChange={e=>setMarginSearchQuery(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();searchMarginInstruments();}}} placeholder="e.g. RELIANCE, BANKNIFTY, GOLD, USDINR"/></label>
+          <button type="button" onClick={searchMarginInstruments} disabled={marginSearchLoading || provider !== 'upstox'}>{marginSearchLoading ? 'Searching…' : 'Search instruments'}</button>
+        </div>
+        {marginSearchResults.length > 0 && <div className="options-table-wrap"><table className="options-table"><thead><tr><th>INSTRUMENT</th><th>SEGMENT</th><th>TYPE</th><th>EXPIRY</th><th>LOT SIZE</th><th>ACTION</th></tr></thead><tbody>
+          {marginSearchResults.map(item=><tr key={item.instrument_key}><td>{item.trading_symbol || item.name}<small>{item.instrument_key}</small></td><td>{item.segment}</td><td>{item.instrument_type}</td><td>{item.expiry || '—'}</td><td>{item.lot_size}</td><td><button type="button" onClick={()=>addMultiAssetMarginLeg(item)} disabled={multiAssetMarginLegs.some(leg=>leg.instrument_key===item.instrument_key) || multiAssetMarginLegs.length>=20}>Add</button></td></tr>)}
+        </tbody></table></div>}
+        <form className="options-toolbar strategy-inputs" onSubmit={estimateMultiAssetMargin}>
+          <label>Product <select value={multiAssetMarginProduct} onChange={e=>setMultiAssetMarginProduct(e.target.value)}><option value="I">Intraday (I)</option><option value="D">Carry-forward (D)</option><option value="CO">Cover order (CO)</option><option value="MTF">Margin trading (MTF)</option></select></label>
+          {multiAssetMarginLegs.map((leg,index)=><div className="options-toolbar strategy-inputs" key={leg.instrument_key}>
+            <label>Instrument <input value={leg.trading_symbol + ' · ' + leg.segment + ' · ' + leg.instrument_type} readOnly /></label>
+            <label>Quantity (lot multiple {leg.lot_size}) <input type="number" min={leg.lot_size} step={leg.lot_size} value={leg.quantity} onChange={e=>updateMultiAssetMarginLeg(index,'quantity',e.target.value)}/></label>
+            <label>Transaction <select value={leg.transaction_type} onChange={e=>updateMultiAssetMarginLeg(index,'transaction_type',e.target.value)}><option value="BUY">BUY</option><option value="SELL">SELL</option></select></label>
+            <label>Price (optional) <input type="number" min="0.01" step="any" value={leg.price} onChange={e=>updateMultiAssetMarginLeg(index,'price',e.target.value)} placeholder="Broker default"/></label>
+            <button type="button" onClick={()=>{setMultiAssetMarginLegs(current=>current.filter((_,i)=>i!==index));setMultiAssetMarginEstimate(null);}}>Remove</button>
+          </div>)}
+          <button type="submit" disabled={multiAssetMarginLoading || provider !== 'upstox' || !multiAssetMarginLegs.length}>{multiAssetMarginLoading ? 'Requesting broker estimate…' : 'Calculate multi-asset margin'}</button>
+        </form>
+        {multiAssetMarginEstimate && <section className="options-risk-policy">
+          <div className="options-kpis">
+            <div><small>REQUIRED MARGIN</small><b>{money(multiAssetMarginEstimate.margin.required_margin)}</b></div>
+            <div><small>FINAL MARGIN</small><b>{money(multiAssetMarginEstimate.margin.final_margin)}</b></div>
+            <div><small>INSTRUMENTS</small><b>{multiAssetMarginEstimate.instrument_count}</b></div>
+            <div><small>PRODUCT</small><b>{multiAssetMarginEstimate.product}</b></div>
+          </div>
+          <div className="options-table-wrap"><table className="options-table"><thead><tr><th>INSTRUMENT</th><th>SEGMENT</th><th>SPAN</th><th>EXPOSURE</th><th>BUY PREMIUM</th><th>TOTAL</th></tr></thead><tbody>
+            {(multiAssetMarginEstimate.margin.margins || []).map((item,index)=><tr key={index}><td>{multiAssetMarginEstimate.instruments[index]?.trading_symbol || index+1}</td><td>{multiAssetMarginEstimate.instruments[index]?.segment || '—'}</td><td>{money(item.span_margin)}</td><td>{money(item.exposure_margin)}</td><td>{money(item.net_buy_premium)}</td><td>{money(item.total_margin)}</td></tr>)}
+          </tbody></table></div>
+          <p className="options-footnote">{multiAssetMarginEstimate.disclaimer}</p>
+        </section>}
+      </section>
+
+    {tab === 'journal' && <>
+      <form className="options-toolbar strategy-inputs" onSubmit={createOptionTrade}>
+        <label>Expiry <input type="date" required value={journalForm.expiry} onChange={e=>setJournalForm({...journalForm,expiry:e.target.value})}/></label>
+        <label>Strike <input type="number" min="0.01" step="any" required value={journalForm.strike} onChange={e=>setJournalForm({...journalForm,strike:e.target.value})}/></label>
+        <label>Type <select value={journalForm.option_type} onChange={e=>setJournalForm({...journalForm,option_type:e.target.value})}><option>CE</option><option>PE</option></select></label>
+        <label>Side <select value={journalForm.side} onChange={e=>setJournalForm({...journalForm,side:e.target.value})}><option>BUY</option><option>SELL</option></select></label>
+        <label>Quantity (units) <input type="number" min="1" required value={journalForm.quantity} onChange={e=>setJournalForm({...journalForm,quantity:e.target.value})}/></label>
+        <label>Entry premium <input type="number" min="0.01" step="any" required value={journalForm.entry_premium} onChange={e=>setJournalForm({...journalForm,entry_premium:e.target.value})}/></label>
+        <label>Charges total <input type="number" min="0" step="any" value={journalForm.charges} onChange={e=>setJournalForm({...journalForm,charges:e.target.value})}/></label>
+        <label>Strategy budget ID <select value={journalForm.strategy_id} onChange={e=>setJournalForm({...journalForm,strategy_id:e.target.value})}><option value="">No strategy budget</option>{strategyPresets.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+        <label>Setup notes <input value={journalForm.setup} onChange={e=>setJournalForm({...journalForm,setup:e.target.value})} placeholder="e.g. 15m BOS / opening-range sweep"/></label>
+        <label>Entry notes <input value={journalForm.entry_notes} onChange={e=>setJournalForm({...journalForm,entry_notes:e.target.value})}/></label>
+        <label>Tags (comma separated) <input value={journalForm.tags} onChange={e=>setJournalForm({...journalForm,tags:e.target.value})} placeholder="breakout, vwap, disciplined"/></label>
+        <label>Link paper signal <select value={journalForm.paper_signal_id} onChange={e=>setJournalForm({...journalForm,paper_signal_id:e.target.value})}><option value="">No linked signal</option>{paperSignals.map(signal=><option key={signal.id} value={signal.id}>{signal.signal} · {signal.strike ?? '—'} · {signal.outcome} · {new Date(signal.created_at).toLocaleString('en-IN')}</option>)}</select></label>
+        <button type="submit">Save open trade</button>
+      </form>
+      {journalData && <>
+        <div className="options-kpis"><div><small>NET REALIZED P&L</small><b className={journalData.performance.net_realized_pnl>=0?'positive':'negative'}>{money(journalData.performance.net_realized_pnl)}</b></div><div><small>WIN RATE</small><b>{journalData.performance.win_rate_percent == null?'—':fmt(journalData.performance.win_rate_percent)+'%'}</b></div><div><small>EXPECTANCY</small><b>{money(journalData.performance.expectancy_per_closed_trade)}</b></div><div><small>PROFIT FACTOR</small><b>{journalData.performance.profit_factor ?? '—'}</b></div><div><small>MAX DRAWDOWN</small><b>{money(journalData.performance.maximum_drawdown)}</b></div><div><small>OPEN / CLOSED</small><b>{journalData.performance.open_trades} / {journalData.performance.closed_trades}</b></div></div>
+        <div className="options-empty">Manual records only. Close each trade using its actual exit premium and final charges. Open trades are excluded from realized performance.</div>
+        {journalData.paper_signal_attribution && <div className="options-empty">Paper-signal links: {journalData.paper_signal_attribution.linked_trade_count} trades · Underlying outcomes: {Object.entries(journalData.paper_signal_attribution.underlying_signal_outcomes || {}).map(([key, value]) => key + ' ' + value).join(' · ') || '—'} · Premium marks: {Object.entries(journalData.paper_signal_attribution.signal_premium_statuses || {}).map(([key, value]) => key + ' ' + value).join(' · ') || '—'}<small>{journalData.paper_signal_attribution.method}</small></div>}
+        {journalData.trades.length ? journalData.trades.map(trade=><div className="options-toolbar strategy-inputs" key={trade.id}>
+          <b>{trade.underlying} {trade.strike} {trade.option_type} · {trade.side}</b><span>{trade.status}</span><span>{trade.strategy_id ? (strategyPresets.find(item=>item.id===trade.strategy_id)?.name || trade.strategy_id) : 'No strategy budget'}</span><span>Entry {money(trade.entry_premium)} × {trade.quantity}</span>
+          {trade.status==='OPEN' ? <><label>Exit premium <input type="number" min="0.01" step="any" value={exitPremiums[trade.id] || ''} onChange={e=>setExitPremiums({...exitPremiums,[trade.id]:e.target.value})}/></label><button onClick={()=>closeOptionTrade(trade.id,trade.charges)}>Close trade</button></> : <span className={trade.net_pnl>=0?'positive':'negative'}>Net {money(trade.net_pnl)}</span>}
+          <div className="options-toolbar strategy-inputs">
+            <span>Tags: {(trade.tags || []).join(', ') || '—'} · Review: {trade.review_status || 'PENDING'}</span>
+            <label>Review tags <input value={(journalReviewDrafts[trade.id] || {}).tags ?? (trade.tags || []).join(', ')} onChange={e=>setJournalReviewDrafts({...journalReviewDrafts,[trade.id]:{...(journalReviewDrafts[trade.id] || {}),tags:e.target.value}})} placeholder="setup, execution, lesson"/></label>
+            <label>Review status <select value={(journalReviewDrafts[trade.id] || {}).review_status ?? trade.review_status ?? 'PENDING'} onChange={e=>setJournalReviewDrafts({...journalReviewDrafts,[trade.id]:{...(journalReviewDrafts[trade.id] || {}),review_status:e.target.value}})}><option value="PENDING">Pending</option><option value="REVIEWED">Reviewed</option></select></label>
+            <label>Review notes <input value={(journalReviewDrafts[trade.id] || {}).review_notes ?? trade.review_notes ?? ''} onChange={e=>setJournalReviewDrafts({...journalReviewDrafts,[trade.id]:{...(journalReviewDrafts[trade.id] || {}),review_notes:e.target.value}})} placeholder="What worked / what to improve"/></label>
+            {trade.paper_signal_id && <span>Linked signal #{trade.paper_signal_id}: {trade.paper_signal_outcome || 'PENDING'} · premium {trade.paper_signal_premium_status || 'UNAVAILABLE'}</span>}
+            <div className="options-toolbar strategy-inputs">
+              <label>Trade screenshots (PNG/JPEG/WebP, max 5 MB)
+                <input type="file" accept="image/png,image/jpeg,image/webp" onChange={e=>setJournalEvidenceFiles({...journalEvidenceFiles,[trade.id]:e.target.files?.[0] || null})}/>
+              </label>
+              <button type="button" disabled={!journalEvidenceFiles[trade.id] || journalEvidenceBusy[trade.id]} onClick={()=>uploadOptionTradeEvidence(trade.id)}>{journalEvidenceBusy[trade.id] ? 'Uploading…' : 'Upload screenshot'}</button>
+              {(trade.evidence || []).map(item=><span key={item.id}>{item.original_name}{item.caption ? ' · '+item.caption : ''} <button type="button" onClick={()=>openOptionTradeEvidence(item.id)}>View</button> <button type="button" onClick={()=>deleteOptionTradeEvidence(item.id)}>Remove</button></span>)}
+              <small>Evidence is private to this account. Up to five screenshots per trade; private storage and production backups must be configured by the operator.</small>
+            </div>
+            <button onClick={()=>saveOptionTradeReview(trade.id)}>Save review</button>
+          </div>
+          <button onClick={()=>deleteOptionTrade(trade.id)}>Delete</button>
+        </div>) : <div className="options-empty">No options trades saved yet.</div>}
+      </>}
+      {!journalData && <div className="options-empty">Sign in to create and review your NIFTY options journal.</div>}
+    </>}
+
+    {tab === 'alerts' && <>
+      <form className="options-toolbar strategy-inputs" onSubmit={createAlert}>
+        <label>Alert type <select value={alertForm.alert_type} onChange={e=>setAlertForm({...alertForm,alert_type:e.target.value})}><option value="PRICE">Underlying price</option><option value="OPTION_PREMIUM">Option premium</option><option value="PCR">PCR</option><option value="OI">Open interest</option><option value="IV">Implied volatility</option><option value="SMC_EVENT">Smart Money event</option></select></label>
+        <label>Condition <select value={alertForm.operator} onChange={e=>setAlertForm({...alertForm,operator:e.target.value})}><option value="ABOVE">Above</option><option value="BELOW">Below</option></select></label>
+        {alertForm.alert_type !== 'SMC_EVENT' && <label>Threshold <input required type="number" step="any" value={alertForm.threshold} onChange={e=>setAlertForm({...alertForm,threshold:e.target.value})}/></label>}
+        {alertForm.alert_type === 'SMC_EVENT' && <>
+          <label>SMC event <select value={alertForm.smc_event} onChange={e=>setAlertForm({...alertForm,smc_event:e.target.value})}><option value="BOS">Break of structure</option><option value="CHOCH">Change of character</option><option value="FVG">Fair value gap</option><option value="LIQUIDITY_SWEEP">Liquidity sweep</option><option value="FRESH_ORDER_BLOCK">Fresh order block</option></select></label>
+          <label>Direction <select value={alertForm.smc_bias} onChange={e=>setAlertForm({...alertForm,smc_bias:e.target.value})}><option value="ANY">Any</option><option value="BULLISH">Bullish</option><option value="BEARISH">Bearish</option></select></label>
+          <label>Timeframe <select value={alertForm.interval} onChange={e=>setAlertForm({...alertForm,interval:e.target.value})}><option value="5min">5 minutes</option><option value="15min">15 minutes</option><option value="30min">30 minutes</option><option value="1h">1 hour</option><option value="4h">4 hours</option><option value="1day">1 day</option></select></label>
+        </>}
+        {alertForm.alert_type !== 'PCR' && <label>Underlying <input value={alertForm.symbol} onChange={e=>setAlertForm({...alertForm,symbol:e.target.value.toUpperCase()})}/></label>}
+        {['OPTION_PREMIUM','OI','IV'].includes(alertForm.alert_type) && <><label>Option <select value={alertForm.option_type} onChange={e=>setAlertForm({...alertForm,option_type:e.target.value})}><option>CE</option><option>PE</option></select></label><label>Strike <input required type="number" value={alertForm.strike} onChange={e=>setAlertForm({...alertForm,strike:e.target.value})}/></label></>}
+        <label className="alert-email-toggle"><input type="checkbox" checked={alertForm.email_on_trigger} onChange={e=>setAlertForm({...alertForm,email_on_trigger:e.target.checked})}/> Email me when this alert triggers</label>
+        <button type="submit">Create alert</button><button type="button" onClick={checkAlerts}>Check now</button>
+      </form>
+      <div className="options-empty">Alerts are account-scoped and one-shot. The workspace checks every 30 seconds; the scheduled worker can check while the browser is closed. Email is optional and requires an address on your account plus SMTP configuration (local development logs messages in the backend console). Option-chain alerts require Upstox. SMC alerts use the selected provider's candles and only trigger on timestamped events newer than the alert creation time.</div>
+      {alertResults.filter(item=>item.triggered).map(item=><div className="options-error" key={item.id}>ALERT TRIGGERED · {item.symbol} · {item.alert_type==='SMC_EVENT' ? item.smc_event+' · '+item.event?.side : item.alert_type+' = '+fmt(item.value)}</div>)}
+      {alerts.length ? alerts.map(alert=><div className="options-toolbar" key={alert.id}><b>{alert.symbol} · {alert.alert_type}</b><span>{alert.alert_type==='SMC_EVENT' ? alert.smc_event+' · '+alert.smc_bias+' · '+alert.interval : alert.operator+' '+alert.threshold}</span><span>{alert.is_active ? 'ACTIVE' : alert.triggered_at ? 'TRIGGERED' : 'PAUSED'}</span><span>{alert.email_on_trigger ? 'EMAIL ON' : 'EMAIL OFF'}</span><button onClick={()=>deleteAlert(alert.id)}>Delete</button></div>) : <div className="options-empty">No saved alerts. Sign in to create your first alert.</div>}
+      <div className="options-panel-heading"><h3>Triggered alert history</h3><button onClick={loadAlertEvents}>Refresh history</button></div>
+      {alertEvents.length ? <div className="options-table-wrap"><table className="options-table"><thead><tr><th>TIME</th><th>SYMBOL</th><th>TYPE</th><th>VALUE</th><th>THRESHOLD</th><th>SOURCE</th><th>SMC EVENT</th><th>EMAIL DELIVERY</th></tr></thead><tbody>{alertEvents.map(event=><tr key={event.id}><td>{new Date(event.triggered_at).toLocaleString('en-IN')}</td><td>{event.symbol}</td><td>{event.alert_type}</td><td>{fmt(event.value)}</td><td>{fmt(event.threshold)}</td><td>{event.provider}</td><td>{event.payload?.smc_event ? event.payload.smc_event+' · '+(event.payload.event?.side || '') : '—'}</td><td>{event.email_status || '—'}{event.email_attempts ? ` · ${event.email_attempts}/3` : ''}</td></tr>)}</tbody></table></div> : <div className="options-empty">No triggered alerts have been recorded yet.</div>}
+    </>}
+
+    {tab === 'paper' && <>
+      <div className="options-panel-heading"><div><h3>Paper Signal Tracker</h3><p>Track CE/PE recommendations against subsequent NIFTY spot movement. No orders are placed.</p></div><div><button onClick={loadPaperSignals}>Refresh</button><button onClick={evaluatePaperSignals} disabled={paperEvaluating}>{paperEvaluating ? 'Evaluating…' : 'Evaluate pending signals'}</button></div></div>
+      <div className="options-panel-heading"><h4>Underlying direction</h4></div>
+      <div className="options-kpis">
+        <div><small>PENDING</small><b>{paperStats.PENDING ?? 0}</b></div>
+        <div><small>DIRECTION CORRECT</small><b>{paperStats.CORRECT ?? 0}</b></div>
+        <div><small>DIRECTION INCORRECT</small><b>{paperStats.INCORRECT ?? 0}</b></div>
+        <div><small>FLAT</small><b>{paperStats.FLAT ?? 0}</b></div>
+      </div>
+      <div className="options-panel-heading"><h4>Option premium mark change</h4></div>
+      <div className="options-kpis">
+        <div><small>PREMIUM PENDING</small><b>{paperPremiumStats.PENDING ?? 0}</b></div>
+        <div><small>PREMIUM POSITIVE</small><b>{paperPremiumStats.POSITIVE ?? 0}</b></div>
+        <div><small>PREMIUM NEGATIVE</small><b>{paperPremiumStats.NEGATIVE ?? 0}</b></div>
+        <div><small>PREMIUM FLAT / UNAVAILABLE</small><b>{(paperPremiumStats.FLAT ?? 0) + (paperPremiumStats.UNAVAILABLE ?? 0)}</b></div>
+      </div>
+      <div className="options-empty">Underlying direction is scored after the configured number of new NIFTY candles. Premium change compares the saved entry ask with later distinct, fresh Upstox exchange bid snapshots for the exact same contract. It is an indicative mark-to-market percentage only—not a fill, net P&amp;L, or realized trade return. Configure evaluate_paper_signals in cron for scheduled observations while the browser is closed.</div>
+      {paperEvaluationResults.length > 0 && <div className="options-empty">{paperEvaluationResults.filter(item=>item.updated).length} signal(s) updated · {paperEvaluationResults.filter(item=>item.status==='UNAVAILABLE').length} unavailable.</div>}
+      {paperSignals.length ? <div className="options-table-wrap"><table className="options-table"><thead><tr><th>CREATED</th><th>SIGNAL</th><th>CONTRACT</th><th>ENTRY PREMIUM</th><th>REFERENCE SPOT</th><th>LATEST SPOT</th><th>SPOT CHANGE</th><th>HORIZON</th><th>UNDERLYING OUTCOME</th><th>LATEST OPTION BID</th><th>PREMIUM CHANGE</th><th>PREMIUM OBS.</th><th>PREMIUM STATUS</th></tr></thead><tbody>{paperSignals.map(item=><tr key={item.id}><td>{new Date(item.created_at).toLocaleString('en-IN')}</td><td className={item.signal==='CE'?'positive':'negative'}>{item.signal}</td><td>{item.strike == null ? '—' : fmt(item.strike)+' '+item.signal}<small>{item.expiry}</small></td><td>{item.entry_premium == null ? '—' : money(item.entry_premium)}</td><td>{fmt(item.reference_spot)}</td><td>{fmt(item.latest_spot)}</td><td className={(item.underlying_change_percent || 0)>=0?'positive':'negative'}>{item.underlying_change_percent == null ? '—' : fmt(item.underlying_change_percent)+'%'}</td><td>{item.observed_bars}/{item.horizon_bars}</td><td>{item.outcome}</td><td>{item.latest_option_bid == null ? '—' : money(item.latest_option_bid)}</td><td className={(item.premium_return_percent || 0)>=0?'positive':'negative'}>{item.premium_return_percent == null ? '—' : fmt(item.premium_return_percent)+'%'}</td><td>{item.premium_observations}/{item.premium_horizon_observations}</td><td>{item.premium_status}{item.premium_last_error ? <small title={item.premium_last_error}> · details</small> : null}</td></tr>)}</tbody></table></div> : <div className="options-empty">No paper signals saved yet. Generate a CE/PE recommendation in AI Assistant and save it to start tracking.</div>}
+    </>}
+
+    {tab === 'ai' && <>
+      <div className="ai-options-actions"><button onClick={trainModel} disabled={training}>{training ? 'Training model…' : 'Train / refresh XGBoost model'}</button><button onClick={loadAI}>Generate recommendation</button></div>
+      <div className="options-empty">Training uses historical NIFTY candles from the selected provider, with chronological 70/10/20 train/validation/holdout partitions. Holdout metrics are reported separately; model scores are not calibrated probabilities. SHAP explanations are included when the optional SHAP dependency is installed.</div>
+      {trainingResult && <div className="options-kpis"><div><small>HOLDOUT ACCURACY</small><b>{(trainingResult.accuracy*100).toFixed(1)}%</b></div><div><small>BALANCED ACCURACY</small><b>{(trainingResult.balanced_accuracy*100).toFixed(1)}%</b></div><div><small>LOG LOSS</small><b>{fmt(trainingResult.log_loss)}</b></div><div><small>HOLDOUT ROWS</small><b>{trainingResult.untouched_holdout_rows}</b></div></div>}
+      <div className="options-toolbar">
+        <button onClick={trainPremiumModel} disabled={premiumTraining || provider !== 'upstox'}>{premiumTraining ? 'Training options model…' : 'Train options-premium XGBoost model'}</button>
+        <button onClick={loadPremiumForecast} disabled={premiumForecastLoading || provider !== 'upstox'}>{premiumForecastLoading ? 'Forecasting…' : 'Forecast next option premiums'}</button>
+      </div>
+      <div className="options-empty">This separate regression model learns next-observation premium returns from archived real Upstox contracts. It uses a chronological 70/15/15 split, purges labels crossing partition boundaries and reports an untouched holdout. At least 500 paired observations, 10 contracts, 20 timestamps and 5 dates are required. It abstains until enough real history exists. Forecasts are not probabilities or trade instructions.</div>
+      {premiumTrainingResult && <div className="ai-recommendation">
+        <div className="ai-recommendation-head"><span>OPTIONS PREMIUM MODEL</span><b>{premiumTrainingResult.status}</b></div>
+        <p>{premiumTrainingResult.detail || 'Model training completed from archived contract observations.'}</p>
+        {premiumTrainingResult.data && <div className="options-kpis">
+          <div><small>PAIRED SAMPLES</small><b>{fmt(premiumTrainingResult.data.sample_count)}</b></div>
+          <div><small>CONTRACTS</small><b>{fmt(premiumTrainingResult.data.unique_contracts)}</b></div>
+          <div><small>TIMESTAMPS</small><b>{fmt(premiumTrainingResult.data.unique_timestamps)}</b></div>
+          <div><small>TRADING DATES</small><b>{fmt(premiumTrainingResult.data.unique_dates)}</b></div>
+        </div>}
+        {premiumTrainingResult.metrics && <div className="options-kpis">
+          <div><small>HOLDOUT MAE (RETURN)</small><b>{fmt(premiumTrainingResult.metrics.mae_return*100)}%</b></div>
+          <div><small>HOLDOUT RMSE</small><b>{fmt(premiumTrainingResult.metrics.rmse_return*100)}%</b></div>
+          <div><small>DIRECTIONAL HIT RATE</small><b>{fmt(premiumTrainingResult.metrics.directional_accuracy_percent)}%</b></div>
+          <div><small>BASELINE MAE</small><b>{fmt(premiumTrainingResult.metrics.baseline_mean_return_mae*100)}%</b></div>
+          <div><small>HOLDOUT ROWS</small><b>{fmt(premiumTrainingResult.metrics.untouched_holdout_rows)}</b></div>
+        </div>}
+      </div>}
+      {premiumForecast && <div className="ai-recommendation">
+        <div className="ai-recommendation-head">
+          <span>NEXT OBSERVATION PREMIUM FORECAST</span>
+          <b>{premiumForecast.status}</b>
+        </div>
+        <p>{premiumForecast.detail || premiumForecast.disclaimer}</p>
+        {premiumForecast.holdout_metrics && <p>
+          Holdout MAE: {fmt(premiumForecast.holdout_metrics.mae_return * 100)}%
+          {' · '}Directional hit rate: {fmt(premiumForecast.holdout_metrics.directional_accuracy_percent)}%
+        </p>}
+        {premiumForecast.forecasts && premiumForecast.forecasts.length > 0 ? (
+          <>
+            <div className="options-table-wrap">
+              <table className="options-table">
+                <thead>
+                  <tr>
+                    <th>CONTRACT</th>
+                    <th>CURRENT PREMIUM</th>
+                    <th>FORECAST PREMIUM</th>
+                    <th>FORECAST RETURN</th>
+                    <th>HORIZON</th>
+                    <th>TOP SHAP ATTRIBUTIONS</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {premiumForecast.forecasts.map(item => (
+                    <tr key={item.instrument_key}>
+                      <td>{fmt(item.strike)} {item.option_type}</td>
+                      <td>{money(item.current_premium)}</td>
+                      <td>{money(item.predicted_next_observation_premium)}</td>
+                      <td className={Number(item.predicted_next_observation_return_percent) >= 0 ? 'positive' : 'negative'}>
+                        {fmt(item.predicted_next_observation_return_percent)}%
+                      </td>
+                      <td>{item.horizon}</td>
+                      <td>{premiumAttributionLabel(item)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <p className="options-footnote">
+              SHAP values are local model-output attributions, not causal explanations or probabilities.
+              Only the top ten ranked forecasts are explained to bound response time.
+            </p>
+          </>
+        ) : (
+          <div className="options-empty">
+            No forecasts are available. Train the model once the archive meets its minimum history requirements.
+          </div>
+        )}
+      </div>}
+      {recommendation && <> 
+      <div className="ai-recommendation"><div className="ai-recommendation-head"><span>MODEL OUTPUT</span><b className={recommendation.signal === 'CE' ? 'positive' : recommendation.signal === 'PE' ? 'negative' : ''}>{recommendation.signal}</b><small>{recommendation.status}</small></div><p>{recommendation.reason}</p>{recommendation.option && <div className="options-kpis"><div><small>CONTRACT</small><b>{recommendation.option.strike} {recommendation.option.type}</b></div><div><small>ENTRY</small><b>{money(recommendation.entry)}</b></div><div><small>STOP LOSS</small><b>{money(recommendation.stop_loss)}</b></div>{recommendation.targets.map((target,index)=><div key={target}><small>TARGET {index+1}</small><b>{money(target)}</b></div>)}</div>}
+        {recommendation.option && <div className="options-kpis">
+          <div><small>BID / ASK</small><b>{recommendation.option.bid == null || recommendation.option.ask == null ? 'Unavailable' : money(recommendation.option.bid) + ' / ' + money(recommendation.option.ask)}</b></div>
+          <div><small>SPREAD</small><b>{recommendation.option.spread_percent == null ? 'Unavailable' : fmt(recommendation.option.spread_percent) + '%'}</b></div>
+          <div><small>BID / ASK DEPTH</small><b>{recommendation.option.bid_qty == null || recommendation.option.ask_qty == null ? 'Unavailable' : fmt(recommendation.option.bid_qty) + ' / ' + fmt(recommendation.option.ask_qty)}</b></div>
+          <div><small>VOLUME / OI</small><b>{recommendation.option.volume == null || recommendation.option.oi == null ? 'Unavailable' : fmt(recommendation.option.volume) + ' / ' + fmt(recommendation.option.oi)}</b></div>
+        </div>}
+        {recommendation.option && <div className="options-kpis">
+          <div><small>EXCHANGE SNAPSHOT</small><b>{recommendation.option.quote_timestamp_status || 'UNVERIFIED'}</b><small>{recommendation.option.quote_timestamp ? new Date(recommendation.option.quote_timestamp).toLocaleTimeString('en-IN') : 'Unavailable'}</small></div>
+          <div><small>SNAPSHOT AGE</small><b>{recommendation.option.quote_age_seconds == null ? '—' : fmt(recommendation.option.quote_age_seconds) + 's'}</b><small>Max {recommendation.option.quote_max_age_seconds ?? 60}s</small></div>
+          <div><small>IV / DELTA</small><b>{recommendation.option.iv == null ? '—' : fmt(recommendation.option.iv) + ' / ' + fmt(recommendation.option.delta)}</b></div>
+          <div><small>GAMMA / THETA / VEGA</small><b>{[recommendation.option.gamma,recommendation.option.theta,recommendation.option.vega].every(value=>value!=null) ? [recommendation.option.gamma,recommendation.option.theta,recommendation.option.vega].map(fmt).join(' / ') : 'Incomplete'}</b></div>
+        </div>}
+        {recommendation.option && <div className="options-empty">Quote source: {recommendation.option.quote_source || 'Upstox V3 Full Market Quotes'} · Snapshot age is measured from the exchange quote response timestamp, not from the older option-chain fetch. Missing/stale snapshots or incomplete Greeks cause NO TRADE. Last trade timestamp: {recommendation.option.last_trade_time ? new Date(Number(recommendation.option.last_trade_time)).toLocaleTimeString('en-IN') : 'Not provided'}.</div>}
+<ul>{(recommendation.explanations || []).map((line,index)=><li key={index}>{line}</li>)}</ul><small>Execution: recommendation only. No order is sent to Upstox.</small></div>
+      <div className="options-toolbar"><label>Outcome horizon <select value={paperHorizon} onChange={e=>setPaperHorizon(e.target.value)}><option value="2">2 candles</option><option value="4">4 candles</option><option value="8">8 candles</option><option value="12">12 candles</option><option value="20">20 candles</option></select></label><button onClick={savePaperSignal} disabled={paperSaving || provider !== 'upstox' || !['CE','PE'].includes(recommendation?.signal)}>{paperSaving ? 'Saving signal…' : 'Save recommendation to Paper Tracker'}</button></div>
+      </>}
+    </>}
+  </div>;
+}

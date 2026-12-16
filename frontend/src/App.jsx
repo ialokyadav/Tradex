@@ -3,19 +3,178 @@ import {
   Activity, ArrowDownRight, ArrowUpRight, BarChart3, Bell, BookOpen, Bookmark,
   ChevronDown, CircleHelp, Clock3, Crosshair, LayoutDashboard, LogIn, Menu, Search,
   Settings2, ShieldCheck, SlidersHorizontal, Sparkles, X, Zap, Home, TrendingUp,
-  Users, BrainCircuit
+  Users, BrainCircuit, CalendarDays
 } from 'lucide-react';
 import PriceChart from './components/PriceChart';
 import StockTable from './components/StockTable';
 import SmartMoneyScanner from './features/smc/SmartMoneyScanner';
+import OptionsTerminal from './features/options/OptionsTerminal';
+import MarketBreadth from './features/market/MarketBreadth';
+
+
+function MarketStreamPanel({ provider, user }) {
+  const [worker, setWorker] = useState(null);
+  const [socketState, setSocketState] = useState('CHECKING');
+  const [ticks, setTicks] = useState({});
+  const [socketError, setSocketError] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    let socket = null;
+    let pollTimer = null;
+    let connecting = false;
+    let allowedInstruments = [];
+
+    setWorker(null);
+    setTicks({});
+    setSocketError('');
+
+    if (provider !== 'upstox') {
+      setSocketState('UNSUPPORTED_PROVIDER');
+      return undefined;
+    }
+    const token = localStorage.getItem('tradex_token');
+    if (!user || !token) {
+      setSocketState('SIGN_IN_REQUIRED');
+      return undefined;
+    }
+
+    function connect(instruments) {
+      if (!active || socket || connecting || !instruments?.length) return;
+      connecting = true;
+      const scheme = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      try {
+        socket = new WebSocket(scheme + '//' + window.location.host + '/ws/market/');
+      } catch (err) {
+        connecting = false;
+        setSocketError(err.message);
+        setSocketState('DISCONNECTED');
+        return;
+      }
+      socket.onopen = () => {
+        connecting = false;
+        if (!active) return;
+        setSocketState('AUTHENTICATING');
+        socket.send(JSON.stringify({ action: 'authenticate', token }));
+      };
+      socket.onmessage = event => {
+        if (!active) return;
+        let message;
+        try { message = JSON.parse(event.data); }
+        catch { setSocketError('Invalid stream gateway message.'); return; }
+        if (message.type === 'auth') {
+          if (message.status === 'AUTHENTICATED') {
+            socket.send(JSON.stringify({ action: 'subscribe', instruments }));
+            setSocketState('SUBSCRIBING');
+          } else {
+            setSocketError(message.detail || 'Stream authentication rejected.');
+          }
+          return;
+        }
+        if (message.type === 'subscription') {
+          setSocketState('SUBSCRIBED');
+          return;
+        }
+        if (message.type === 'tick') {
+          setTicks(current => ({ ...current, [message.instrument_key]: message }));
+          setSocketState('LIVE');
+          return;
+        }
+        if (message.type === 'error') setSocketError(message.detail || 'Stream request failed.');
+      };
+      socket.onerror = () => {
+        if (active) setSocketError('Browser WebSocket connection failed. Check Daphne/ASGI and the /ws proxy.');
+      };
+      socket.onclose = () => {
+        socket = null;
+        connecting = false;
+        if (active) setSocketState('DISCONNECTED');
+      };
+    }
+
+    async function refreshWorkerStatus() {
+      try {
+        const response = await fetch(API + '/api/market/stream/status/');
+        const data = await response.json();
+        if (!active) return;
+        setWorker(data);
+        allowedInstruments = data.instrument_keys || [];
+        if (data.status === 'CONNECTED') connect(allowedInstruments);
+        else if (!socket && !connecting) setSocketState(data.status || 'NOT_RUNNING');
+      } catch (err) {
+        if (active) {
+          setSocketError(err.message);
+          setSocketState('STATUS_UNAVAILABLE');
+        }
+      }
+    }
+
+    refreshWorkerStatus();
+    pollTimer = setInterval(refreshWorkerStatus, 5000);
+    return () => {
+      active = false;
+      if (pollTimer) clearInterval(pollTimer);
+      if (socket) socket.close(1000, 'Workspace closed');
+    };
+  }, [provider, user]);
+
+  const lastTickDate = worker?.last_tick_at ? new Date(worker.last_tick_at) : null;
+  const tickAgeSeconds = lastTickDate && Number.isFinite(lastTickDate.getTime())
+    ? Math.max(0, Math.floor((Date.now() - lastTickDate.getTime()) / 1000))
+    : null;
+  const tickFreshness = tickAgeSeconds == null ? 'NO TICK YET' : tickAgeSeconds <= 30 ? 'RECENT TICK' : 'NO RECENT TICK';
+  const heartbeatDate = worker?.last_heartbeat_at ? new Date(worker.last_heartbeat_at) : null;
+
+  const statusLabel = {
+    LIVE: 'LIVE TICKS RECEIVED',
+    SUBSCRIBED: 'SUBSCRIBED · WAITING FOR TICKS',
+    SUBSCRIBING: 'SUBSCRIBING',
+    AUTHENTICATING: 'AUTHENTICATING',
+    CONNECTED: 'UPSTREAM CONNECTED',
+    CONNECTING: 'WORKER CONNECTING',
+    RECONNECTING: 'RECONNECTING',
+    NOT_RUNNING: 'WORKER NOT RUNNING',
+    DISCONNECTED: 'BROWSER DISCONNECTED',
+    SIGN_IN_REQUIRED: 'SIGN IN REQUIRED',
+    UNSUPPORTED_PROVIDER: 'UPSTOX ONLY',
+    STATUS_UNAVAILABLE: 'STATUS UNAVAILABLE',
+  }[socketState] || socketState;
+
+  return <section className="panel institution-panel market-stream-panel">
+    <div className="panel-heading">
+      <div><h3>Upstox live market stream</h3><p>Read-only V3 ticks shared through the authenticated TradeX gateway</p></div>
+      <span className={socketState === 'LIVE' ? 'side-pill bullish' : 'side-pill'}>{statusLabel}</span>
+    </div>
+    {provider !== 'upstox' ? <div className="options-empty">Select Upstox as the active market-data provider to use this stream. Yahoo Finance does not provide this WebSocket feed through TradeX.</div>
+      : !user || !localStorage.getItem('tradex_token') ? <div className="options-empty">Sign in to TradeX to subscribe to the allow-listed market stream.</div>
+      : <div className="options-empty">
+        {worker?.status === 'CONNECTED' ? 'Upstream worker connected. Browser subscription is authenticated and restricted to the server allowlist.' : 'Start the Redis-backed Upstox worker to receive real-time ticks. The regular REST candle feed remains separate.'}
+        {socketError && <p>{socketError}</p>}
+        {worker?.last_error && <small>Worker: {worker.last_error}</small>}
+      </div>}
+    {Object.keys(ticks).length > 0 && <div className="options-kpis">
+      {Object.values(ticks).map(tick => <div key={tick.instrument_key}>
+        <small>{tick.instrument_key.split('|').slice(-1)[0]}</small>
+        <b>{tick.ltp == null ? '—' : '₹' + Number(tick.ltp).toLocaleString('en-IN', { maximumFractionDigits: 2 })}</b>
+        <small>{tick.exchange_timestamp ? new Date(tick.exchange_timestamp).toLocaleTimeString('en-IN') : 'Timestamp unavailable'}</small>
+        {tick.open_interest != null && <small>OI {Number(tick.open_interest).toLocaleString('en-IN')}</small>}
+      </div>)}
+    </div>}
+    <small className="local-note">Feed freshness: {tickFreshness}{tickAgeSeconds == null ? '' : ' · ' + tickAgeSeconds + 's ago'} · Last heartbeat: {heartbeatDate && Number.isFinite(heartbeatDate.getTime()) ? heartbeatDate.toLocaleTimeString('en-IN') : 'Unavailable'} · Count: {worker?.tick_count ?? 0}. A quiet stream can be normal outside the active market; a connected socket is not proof of a recent tick. No market values are fabricated.</small>
+  </section>;
+}
+
 
 
 const API = import.meta.env.VITE_API_BASE || '';
 const navItems = [
   { id: 'landing', label: 'Website home', icon: Home, group: 'WEBSITE' },
   { id: 'overview', label: 'Overview', icon: LayoutDashboard, group: 'WORKSPACE' },
+  { id: 'marketbreadth', label: 'Market Breadth', icon: BarChart3, group: 'WORKSPACE' },
+  { id: 'marketcalendar', label: 'Market Calendar', icon: CalendarDays, group: 'WORKSPACE' },
   { id: 'orderblocks', label: 'Order blocks', icon: Crosshair, group: 'WORKSPACE' },
   { id: 'smc', label: 'Smart Money Engine', icon: BrainCircuit, group: 'WORKSPACE' },
+  { id: 'options', label: 'Options Terminal', icon: TrendingUp, group: 'WORKSPACE' },
   { id: 'liquidity', label: 'Liquidity board', icon: Activity, group: 'WORKSPACE' },
   { id: 'xray', label: 'Market X-Ray', icon: BarChart3, group: 'WORKSPACE' },
   { id: 'institutional', label: 'Institutional flow', icon: Users, group: 'WORKSPACE' },
@@ -106,6 +265,9 @@ function SmartMoneyPanel({ stock, provider }) {
   const breaks = (analysis?.structure_breaks || []).slice(-4).reverse();
   const gaps = (analysis?.fair_value_gaps || []).slice(-4).reverse();
   const sweeps = (analysis?.liquidity_sweeps || []).slice(-4).reverse();
+  const liquidityPools = (analysis?.liquidity_pools || []).slice(-4).reverse();
+  const dealingRange = analysis?.dealing_range || {};
+  const sessionLiquidity = analysis?.session_liquidity || {};
   const price = value => money(value);
   const bidShare = flow?.depth_imbalance_percent == null
     ? 50
@@ -134,6 +296,17 @@ function SmartMoneyPanel({ stock, provider }) {
         <article className="smart-signal-card">
           <div><b>LIQUIDITY SWEEPS</b><span>Wick through and close back</span></div>
           {sweeps.length ? sweeps.map((event, i) => <p key={"sw-" + event.index + "-" + i}><i className="smart-sweep-dot"/><strong>{event.side.includes('buy') ? 'BSL' : 'SSL'}</strong><span>{price(event.level)}</span><em>SWEEP</em></p>) : <small>No qualifying liquidity sweep in this candle window.</small>}
+        </article>
+        <article className="smart-signal-card">
+          <div><b>EQUAL HIGHS / LOWS</b><span>Potential resting liquidity pools</span></div>
+          {liquidityPools.length ? liquidityPools.map((pool, i) => <p key={"pool-" + pool.type + "-" + i}><i className="smart-sweep-dot"/><strong>{pool.type === 'EQUAL_HIGHS' ? 'EQH' : 'EQL'}</strong><span>{price(pool.level)}</span><em>{pool.status} · {pool.touches} touches</em></p>) : <small>No confirmed equal-high/low pool in this candle window.</small>}
+          <div className="depth-pressure-row"><span>Dealing range</span><strong>{dealingRange.zone ? dealingRange.zone.toUpperCase() : 'UNAVAILABLE'}</strong></div>
+          <div className="depth-pressure-row"><span>Low / EQ / High</span><strong>{dealingRange.low == null ? '—' : price(dealingRange.low) + ' / ' + price(dealingRange.equilibrium) + ' / ' + price(dealingRange.high)}</strong></div>
+          <small>{dealingRange.position_pct == null ? 'Not enough confirmed swing points.' : 'Price location: ' + dealingRange.position_pct + '% of recent range.'}</small>
+          <div className="depth-pressure-row"><span>Today session H / L</span><strong>{sessionLiquidity.current_session ? price(sessionLiquidity.current_session.high) + ' / ' + price(sessionLiquidity.current_session.low) : 'Unavailable'}</strong></div>
+          <div className="depth-pressure-row"><span>Previous session H / L</span><strong>{sessionLiquidity.previous_session ? price(sessionLiquidity.previous_session.high) + ' / ' + price(sessionLiquidity.previous_session.low) : 'Unavailable'}</strong></div>
+          <div className="depth-pressure-row"><span>15m opening range</span><strong>{sessionLiquidity.opening_range_15m ? price(sessionLiquidity.opening_range_15m.high) + ' / ' + price(sessionLiquidity.opening_range_15m.low) : 'Unavailable'}</strong></div>
+          <small>{sessionLiquidity.previous_session_sweeps?.length ? sessionLiquidity.previous_session_sweeps.length + ' previous-session liquidity sweep candidate(s).' : sessionLiquidity.reason || 'No previous-session sweep detected in the latest session.'}</small>
         </article>
         <article className="smart-signal-card smart-orderflow-card">
           <div><b>LIVE ORDER-BOOK PRESSURE</b><span>Upstox depth snapshot · refreshes every 15s</span></div>
@@ -206,6 +379,91 @@ function InstitutionalActivityPage() {
       </section>
       <p className="local-note"><ShieldCheck size={14}/> Exchange data is generally published after the market close. Participant positioning is aggregate open interest, and bulk/block disclosures do not reveal an investor’s full portfolio. This is market context, not investment advice.</p>
     </>}
+  </>;
+}
+
+
+
+function MarketCalendarPage() {
+  const [year, setYear] = useState(String(new Date().getFullYear()));
+  const [calendar, setCalendar] = useState(null);
+  const [session, setSession] = useState(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+
+  async function loadCalendar(selectedYear = year) {
+    setLoading(true);
+    setError('');
+    try {
+      const [calendarResponse, sessionResponse] = await Promise.all([
+        fetch(API + '/api/market/calendar/?year=' + encodeURIComponent(selectedYear)),
+        fetch(API + '/api/market/session-status/'),
+      ]);
+      const calendarData = await calendarResponse.json();
+      const sessionData = await sessionResponse.json();
+      if (!calendarResponse.ok && calendarResponse.status !== 404) {
+        throw new Error(calendarData.detail || 'Unable to load the NSE holiday calendar.');
+      }
+      setCalendar(calendarData);
+      setSession(sessionResponse.ok ? sessionData : null);
+    } catch (err) {
+      setError(err.message);
+      setCalendar(null);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => { loadCalendar(year); }, []);
+
+  const statusLabel = session?.status || 'UNAVAILABLE';
+  const statusCopy = {
+    OPEN: 'Regular NSE session window',
+    PRE_OPEN: 'Before regular session',
+    CLOSED: 'Regular session is closed',
+    SPECIAL_SESSION: 'Special exchange session announced',
+    CALENDAR_UNAVAILABLE: 'Published calendar not available',
+  }[statusLabel] || 'Session status unavailable';
+
+  return <>
+    <div className="section-row">
+      <div className="section-caption"><span className="section-number">01</span><div><h2>NSE trading calendar</h2><p>Verified equity and equity-derivatives holidays, special sessions and session estimate</p></div></div>
+      <div className="options-toolbar">
+        <label>Calendar year <select value={year} onChange={e => { setYear(e.target.value); loadCalendar(e.target.value); }}><option value="2026">2026</option><option value="2027">2027</option></select></label>
+        <button className="refresh-btn" onClick={() => loadCalendar()}>Refresh</button>
+      </div>
+    </div>
+    {error && <div className="data-notice sample"><span>CALENDAR ERROR</span>{error}</div>}
+    {loading && <div className="empty-state">Loading published NSE calendar…</div>}
+    {session && <section className="panel institution-panel">
+      <div className="panel-heading"><div><h3>Session estimates · {session.date}</h3><p>{statusCopy} · {session.timezone || 'Asia/Kolkata'} · 09:15–15:30</p></div><b>{statusLabel.replaceAll('_',' ')}</b></div>
+      {session.segment_status && <div className="options-kpis">
+        <div><small>CASH EQUITY</small><b>{session.segment_status.EQUITY?.status?.replaceAll('_',' ') || 'Unavailable'}</b><small>{session.segment_status.EQUITY?.holiday?.name || session.segment_status.EQUITY?.special_session?.name || 'Calendar / clock estimate'}</small></div>
+        <div><small>F&amp;O</small><b>{session.segment_status['F&O']?.status?.replaceAll('_',' ') || 'Unavailable'}</b><small>{session.segment_status['F&O']?.holiday?.name || session.segment_status['F&O']?.special_session?.name || 'Calendar / clock estimate'}</small></div>
+      </div>}
+      {session.holiday && <p className="options-empty">Cash-equity holiday: {session.holiday.name}</p>}
+      {session.special_session && <p className="options-empty">{session.special_session.name}. {session.special_session.note || ''}</p>}
+      <small>{session.note || session.detail || 'Session status from published exchange calendar.'}</small>
+    </section>}
+    {calendar?.status === 'AVAILABLE' && <>
+      <div className="options-kpis">
+        <div><small>YEAR</small><b>{calendar.year}</b></div>
+        <div><small>HOLIDAYS</small><b>{calendar.holidays.length}</b></div>
+        <div><small>SPECIAL SESSIONS</small><b>{calendar.special_sessions?.length || 0}</b></div>
+        <div><small>TIMEZONE</small><b>{calendar.timezone}</b></div>
+      </div>
+      <section className="panel institution-panel">
+        <div className="panel-heading"><div><h3>Published exchange holidays</h3><p>Equity cash and F&amp;O segments</p></div><a className="subtle-link" href={calendar.source?.url} target="_blank" rel="noreferrer">NSE SOURCE <ArrowUpRight size={13}/></a></div>
+        <div className="table-scroll"><table className="stock-table wide-table"><thead><tr><th>DATE</th><th>DAY</th><th>HOLIDAY</th><th>SEGMENTS</th><th>STATUS</th></tr></thead><tbody>{calendar.holidays.map(item=><tr key={item.date}><td className="mono">{item.date}</td><td>{item.weekday}</td><td><b>{item.name}</b></td><td>{item.segments.join(' · ')}</td><td>{item.status}</td></tr>)}</tbody></table></div>
+        <p className="local-note">{calendar.disclaimer}</p>
+      </section>
+      {calendar.special_sessions?.length > 0 && <section className="panel institution-panel">
+        <div className="panel-heading"><div><h3>Special sessions</h3><p>Sessions outside the regular weekly timetable</p></div></div>
+        {calendar.special_sessions.map(item=><div className="options-toolbar" key={item.date}><b>{item.date} · {item.weekday}</b><span>{item.name}</span><span>{item.timings || 'Separate timing notice required'}</span></div>)}
+      </section>}
+      <small>Source circulars: {calendar.source?.equity_circular} and {calendar.source?.fo_circular}. Exchange schedules may be revised by subsequent circular.</small>
+    </>}
+    {calendar?.status === 'NOT_PUBLISHED_IN_THIS_DATASET' && <section className="panel institution-panel"><div className="empty-state"><b>Official holiday list is not loaded for {calendar.year}.</b><p>{calendar.detail}</p><small>Available years: {calendar.available_years?.join(', ') || 'none'}</small></div></section>}
   </>;
 }
 
@@ -421,11 +679,12 @@ function App() {
     <main className="main-content">
       <header className="topbar"><div className="top-left"><button className="mobile-menu" onClick={() => setSidebarOpen(true)}><Menu size={19}/></button><div className="breadcrumbs"><span>TradeX</span><i>/</i><b>{activeTitle}</b></div></div><div className="top-actions"><label className="provider-switch" title="Select market-data provider"><span>DATA SOURCE</span><select value={provider} onChange={event => setProvider(event.target.value)}><option value="upstox">Upstox</option><option value="yahoo">Yahoo Finance</option></select></label><div className={`market-live ${marketSource === 'unavailable' ? 'market-error' : ''}`}><span className="live-dot"/>{marketSource === 'loading' ? 'CONNECTING' : marketSource === 'unavailable' ? 'DATA ERROR' : marketSource === 'yahoo' ? 'YAHOO FINANCE DATA' : marketSource === 'upstox' ? 'UPSTOX DATA' : 'NO DATA'}</div><button className="top-icon" title="Notifications"><Bell size={17}/><i/></button><button className="profile-button" onClick={() => user ? logout() : setShowLogin(true)}><span className="profile-avatar">{user ? user.slice(0, 1).toUpperCase() : 'G'}</span><span>{user || 'Guest'}</span><ChevronDown size={14}/></button></div></header>
       <div className="content-wrap">
-        <div className="page-heading"><div><div className="eyebrow"><span className="eyebrow-line"/> MARKET OVERVIEW <span className="eyebrow-date">{new Date().toLocaleDateString('en-IN', { weekday: 'short', day: '2-digit', month: 'short', year: 'numeric' })}</span></div><h1>{page === 'overview' ? 'Good morning, trader.' : activeTitle}<span className="heading-period">{page === 'overview' ? ' Your edge starts with context.' : ''}</span></h1><p>{page === 'overview' ? 'A clear view of market structure, momentum and liquidity.' : page === 'orderblocks' ? 'Review demand and supply zones across actively tracked names.' : page === 'smc' ? 'Run a dedicated SMC scan, inspect validated zones and test historical retests.' : page === 'liquidity' ? 'Find the strongest momentum and liquidity conditions at a glance.' : page === 'xray' ? 'See which sectors are leading, lagging and driving the tape.' : page === 'watchlist' ? 'Your shortlist, all in one focused workspace.' : 'Record your decisions, review outcomes and improve your process.'}</p></div><div className="heading-actions"><div className="updated-label"><Clock3 size={13}/> Updated {updatedAt.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}</div><button className="refresh-btn" onClick={refreshMarket}><Activity size={15}/> Refresh</button></div></div>
+        <div className="page-heading"><div><div className="eyebrow"><span className="eyebrow-line"/> MARKET OVERVIEW <span className="eyebrow-date">{new Date().toLocaleDateString('en-IN', { weekday: 'short', day: '2-digit', month: 'short', year: 'numeric' })}</span></div><h1>{page === 'overview' ? 'Good morning, trader.' : activeTitle}<span className="heading-period">{page === 'overview' ? ' Your edge starts with context.' : ''}</span></h1><p>{page === 'overview' ? 'A clear view of market structure, momentum and liquidity.' : page === 'orderblocks' ? 'Review demand and supply zones across actively tracked names.' : page === 'smc' ? 'Run a dedicated SMC scan, inspect validated zones and test historical retests.' : page === 'marketbreadth' ? 'Check tracked-stock breadth, sector leadership and data-source health.' : page === 'marketcalendar' ? 'Plan around published NSE holidays and exchange session timings.' : page === 'liquidity' ? 'Find the strongest momentum and liquidity conditions at a glance.' : page === 'xray' ? 'See which sectors are leading, lagging and driving the tape.' : page === 'watchlist' ? 'Your shortlist, all in one focused workspace.' : 'Record your decisions, review outcomes and improve your process.'}</p></div><div className="heading-actions"><div className="updated-label"><Clock3 size={13}/> Updated {updatedAt.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}</div><button className="refresh-btn" onClick={refreshMarket}><Activity size={15}/> Refresh</button></div></div>
 
-        {page !== 'journal' && page !== 'institutional' && <div className={`data-notice ${marketSource === 'unavailable' ? 'sample' : 'connected'}`}><span>{marketSource === 'loading' ? 'CONNECTING' : marketSource === 'unavailable' ? 'PROVIDER UNAVAILABLE' : provider === 'yahoo' ? 'YAHOO FINANCE DATA' : 'UPSTOX DATA'}</span>{marketSource === 'loading' ? `Connecting to ${provider === 'yahoo' ? 'Yahoo Finance' : 'Upstox'}.` : marketSource === 'unavailable' ? `${marketError} Switch providers above to try the other source. TradeX will not show sample or fabricated market prices.` : provider === 'yahoo' ? 'Quotes and OHLC candles are sourced from Yahoo Finance; intraday data may be delayed, limited or rate-limited. Order-book depth is not available from this provider.' : 'Quotes, OHLC candles and available market depth are sourced from Upstox. Price-action and strength labels are calculated heuristics.'}</div>}
-        {page !== 'journal' && page !== 'institutional' && indices.length > 0 && <div className="index-strip">{indices.map(item => <StatCard key={item.symbol} item={item}/>)}</div>}
+        {page !== 'journal' && page !== 'institutional' && page !== 'marketcalendar' && <div className={`data-notice ${marketSource === 'unavailable' ? 'sample' : 'connected'}`}><span>{marketSource === 'loading' ? 'CONNECTING' : marketSource === 'unavailable' ? 'PROVIDER UNAVAILABLE' : provider === 'yahoo' ? 'YAHOO FINANCE DATA' : 'UPSTOX DATA'}</span>{marketSource === 'loading' ? `Connecting to ${provider === 'yahoo' ? 'Yahoo Finance' : 'Upstox'}.` : marketSource === 'unavailable' ? `${marketError} Switch providers above to try the other source. TradeX will not show sample or fabricated market prices.` : provider === 'yahoo' ? 'Quotes and OHLC candles are sourced from Yahoo Finance; intraday data may be delayed, limited or rate-limited. Order-book depth is not available from this provider.' : 'Quotes, OHLC candles and available market depth are sourced from Upstox. Price-action and strength labels are calculated heuristics.'}</div>}
+        {page !== 'journal' && page !== 'institutional' && page !== 'marketcalendar' && indices.length > 0 && <div className="index-strip">{indices.map(item => <StatCard key={item.symbol} item={item}/>)}</div>}
 
+        {page === 'overview' && <MarketStreamPanel provider={provider} user={user}/>}
         {page === 'overview' && selected && <>
           <div className="section-row"><div className="section-caption"><span className="section-number">01</span><div><h2>Market structure</h2><p>Tracked names ranked by daily price movement</p></div></div><div className="market-breadth"><span className="breadth-dot green"/>{positiveCount} advancing <i/> <span className="breadth-dot red"/>{stocks.length - positiveCount} declining</div></div>
           <div className="boards-grid"><StockTable title="Bullish leaders" stocks={bullish} side="bullish" onSelect={setSelected} onAdd={addWatch} watchlist={watchlist}/><StockTable title="Bearish leaders" stocks={bearish} side="bearish" onSelect={setSelected} onAdd={addWatch} watchlist={watchlist}/></div>
@@ -436,15 +695,20 @@ function App() {
 
         {page === 'orderblocks' && selected && <><div className="section-row"><div className="section-caption"><span className="section-number">01</span><div><h2>Order-block scanner</h2><p>Candidate zones inferred from the selected candle feed</p></div></div><div className="filter-pills"><button className={filter === 'all' ? 'active' : ''} onClick={() => setFilter('all')}>All</button><button className={filter === 'bullish' ? 'active' : ''} onClick={() => setFilter('bullish')}>Bullish</button><button className={filter === 'bearish' ? 'active' : ''} onClick={() => setFilter('bearish')}>Bearish</button></div></div><div className="analysis-grid full-analysis"><section className="panel chart-panel"><div className="panel-heading"><div><h3>Market structure chart</h3><p>{selected.symbol} · Price zones overlay</p></div><select className="select-dark" value={selected.symbol} onChange={e => setSelected(stocks.find(s => s.symbol === e.target.value) || selected)}>{stocks.map(s => <option value={s.symbol} key={s.symbol}>{s.symbol}</option>)}</select></div><PriceChart stock={selected} provider={provider}/></section><ZoneCard stock={selected}/></div><SmartMoneyPanel stock={selected} provider={provider}/><div className="zone-list">{stocks.filter(s => filter === 'all' || s.side === filter).sort((a,b) => b.strength-a.strength).map(s => <button key={s.symbol} onClick={() => setSelected(s)} className={`zone-row ${selected.symbol === s.symbol ? 'chosen' : ''}`}><span className={`zone-dot ${s.side}`}/><b>{s.symbol}</b><span>{s.signal}</span><span className={s.change >= 0 ? 'up' : 'down'}>{signed(s.change)}</span><strong>{s.strength}/100</strong></button>)}</div></>}
 
+        {page === 'options' && <OptionsTerminal provider={provider}/>}
+
+        {page === 'marketbreadth' && <MarketBreadth provider={provider}/>}
+
         {page === 'smc' && <SmartMoneyScanner provider={provider} stocks={stocks} onOpenChart={symbol => { setSelected(stocks.find(item => item.symbol === symbol) || selected); setPage('orderblocks'); }}/>}
 
         {page === 'liquidity' && <><div className="section-row"><div className="section-caption"><span className="section-number">01</span><div><h2>Liquidity board</h2><p>Ranked stock universe · strongest conditions first</p></div></div><div className="board-controls"><div className="search-box"><Search size={15}/><input value={query} onChange={e => setQuery(e.target.value)} placeholder="Search symbol or sector…"/></div><button className="control-btn" onClick={() => setFilter(filter === 'all' ? 'bullish' : filter === 'bullish' ? 'bearish' : 'all')}><SlidersHorizontal size={14}/>{filter === 'all' ? 'All sides' : filter}</button></div></div><section className="panel full-table-panel"><div className="table-scroll"><table className="stock-table wide-table"><thead><tr><th>RANK / SYMBOL</th><th>LAST PRICE</th><th>CHANGE</th><th>MARKET SIDE</th><th>STRENGTH</th><th>VOLUME</th><th>SETUP</th><th></th></tr></thead><tbody>{filteredStocks.sort((a,b) => b.strength-a.strength).map((s,i) => <tr key={s.symbol} onClick={() => setSelected(s)}><td><div className="stock-name"><span className="rank">{String(i+1).padStart(2,'0')}</span><div><b>{s.symbol}</b><small>{s.name}</small></div></div></td><td className="mono">{money(s.price)}</td><td><span className={`change ${s.change >= 0 ? 'up' : 'down'}`}>{signed(s.change)}</span></td><td><span className={`side-pill ${s.side}`}>{s.side}</span></td><td><div className="strength-cell"><div className="strength-track"><i style={{width:`${s.strength}%`}}/></div><small>{s.strength}</small></div></td><td className="mono muted-text">{s.volume}</td><td>{s.signal}</td><td><button className={`row-save ${watchlist.includes(s.symbol) ? 'saved' : ''}`} onClick={e => {e.stopPropagation(); addWatch(s.symbol);}}><Bookmark size={15}/></button></td></tr>)}</tbody></table>{filteredStocks.length === 0 && <div className="empty-state">No symbols match your search.</div>}</div></section></>}
 
         {page === 'xray' && sectors.length > 0 && <><div className="section-row"><div className="section-caption"><span className="section-number">01</span><div><h2>Tracked-stock sector averages</h2><p>Daily average price change of tracked stocks in each sector</p></div></div><span className="data-stamp">{marketSource === 'upstox' ? 'UPSTOX QUOTES' : 'YAHOO FINANCE QUOTES'}</span></div><div className="xray-grid">{sectors.map((s,i) => <div className="panel xray-card" key={s.name}><div className="xray-card-top"><span className="xray-index">0{i+1}</span><span className={`sector-change ${s.change >= 0 ? 'up' : 'down'}`}>{signed(s.change)}</span></div><h3>{s.name}</h3><div className="xray-strength"><span>Price-movement score</span><b>{s.strength}<small>/100</small></b></div><div className="sector-track large"><i className={s.change >= 0 ? 'positive' : 'negative'} style={{width:`${s.strength}%`}}/></div><p>Tracked names</p><strong>{s.leaders}</strong></div>)}</div><SectorCards sectors={sectors}/></>}
 
-        {!selected && !['journal', 'institutional', 'landing', 'smc'].includes(page) && <section className="panel provider-empty"><div className="empty-state"><b>{marketSource === 'loading' ? 'Connecting to your selected provider…' : 'No market data available'}</b><p>{marketSource === 'unavailable' ? marketError : 'Choose Upstox or Yahoo Finance above. TradeX does not fill missing prices with sample data.'}</p></div></section>}
+        {!selected && !['journal', 'institutional', 'marketcalendar', 'landing', 'smc'].includes(page) && <section className="panel provider-empty"><div className="empty-state"><b>{marketSource === 'loading' ? 'Connecting to your selected provider…' : 'No market data available'}</b><p>{marketSource === 'unavailable' ? marketError : 'Choose Upstox or Yahoo Finance above. TradeX does not fill missing prices with sample data.'}</p></div></section>}
 
         {page === 'institutional' && <InstitutionalActivityPage/>}
+        {page === 'marketcalendar' && <MarketCalendarPage/>}
 
         {page === 'watchlist' && <><div className="section-row"><div className="section-caption"><span className="section-number">01</span><div><h2>Your shortlist</h2><p>{watchStocks.length} symbols saved on this device</p></div></div><div className="search-box"><Search size={15}/><input value={query} onChange={e => setQuery(e.target.value)} placeholder="Find a symbol…"/></div></div><section className="panel full-table-panel"><div className="table-scroll"><table className="stock-table wide-table"><thead><tr><th>SYMBOL</th><th>LAST PRICE</th><th>CHANGE</th><th>MARKET SIDE</th><th>STRENGTH</th><th>SECTOR</th><th></th></tr></thead><tbody>{watchStocks.filter(s => `${s.symbol} ${s.name}`.toLowerCase().includes(query.toLowerCase())).map(s => <tr key={s.symbol} onClick={() => {setSelected(s);setPage('orderblocks');}}><td><div className="stock-name"><span className="stock-mini-mark">{s.symbol.slice(0,1)}</span><div><b>{s.symbol}</b><small>{s.name}</small></div></div></td><td className="mono">{money(s.price)}</td><td><span className={`change ${s.change >= 0 ? 'up' : 'down'}`}>{signed(s.change)}</span></td><td><span className={`side-pill ${s.side}`}>{s.side}</span></td><td><div className="strength-cell"><div className="strength-track"><i style={{width:`${s.strength}%`}}/></div><small>{s.strength}</small></div></td><td>{s.sector}</td><td><button className="row-save saved" title="Remove" onClick={e => {e.stopPropagation();addWatch(s.symbol);}}><X size={15}/></button></td></tr>)}</tbody></table>{watchStocks.length === 0 && <div className="empty-state">Your watchlist is empty. Add symbols from the market boards.</div>}</div></section><p className="local-note"><ShieldCheck size={14}/> Watchlist is stored locally in this browser. Sign-in sync is not enabled in this starter build.</p></>}
 
