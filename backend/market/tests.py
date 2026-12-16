@@ -1132,6 +1132,45 @@ class UpstoxHistoricalTradesAdapterTests(SimpleTestCase):
             provider.historical_trades('2026-04-01', '2026-04-02')
 
 
+class UpstoxHistoricalTradeChargesAdapterTests(SimpleTestCase):
+    def test_trade_charges_uses_official_segment_and_financial_year_endpoint(self):
+        provider = UpstoxMarketDataProvider()
+        provider.access_token = 'test-token'
+        response = Mock()
+        response.json.return_value = {
+            'status': 'success',
+            'data': {'charges_breakdown': {'total': 123.45, 'brokerage': 50, 'taxes': {'gst': 9, 'stt': 20, 'stamp_duty': 2}, 'charges': {'transaction': 3, 'clearing': 0, 'ipft': None, 'others': 0, 'sebi_turnover': 0.1, 'demat_transaction': 18.35}}},
+        }
+        provider.session.get = Mock(return_value=response)
+        result = provider.historical_trade_charges('01-04-2026', '16-12-2026', 'FO', '2627')
+        self.assertEqual(result['total'], 123.45)
+        provider.session.get.assert_called_once()
+        args, kwargs = provider.session.get.call_args
+        self.assertEqual(args[0], 'https://api.upstox.com/v2/trade/profit-loss/charges')
+        self.assertEqual(kwargs['params'], {
+            'from_date': '01-04-2026',
+            'to_date': '16-12-2026',
+            'segment': 'FO',
+            'financial_year': '2627',
+        })
+        self.assertEqual(kwargs['headers']['Authorization'], 'Bearer test-token')
+
+    def test_trade_charges_requires_token(self):
+        provider = UpstoxMarketDataProvider()
+        provider.access_token = ''
+        with self.assertRaisesMessage(MarketDataError, 'UPSTOX_ACCESS_TOKEN is not configured'):
+            provider.historical_trade_charges('01-04-2026', '16-12-2026', 'FO', '2627')
+
+    def test_trade_charges_rejects_missing_breakdown(self):
+        provider = UpstoxMarketDataProvider()
+        provider.access_token = 'test-token'
+        response = Mock()
+        response.json.return_value = {'status': 'success', 'data': {}}
+        provider.session.get = Mock(return_value=response)
+        with self.assertRaisesMessage(MarketDataError, 'missing its charges breakdown'):
+            provider.historical_trade_charges('01-04-2026', '16-12-2026', 'FO', '2627')
+
+
 class UpstoxPortfolioSnapshotAdapterTests(SimpleTestCase):
     def test_portfolio_snapshot_reads_positions_and_holdings_without_writes(self):
         provider = UpstoxMarketDataProvider()
