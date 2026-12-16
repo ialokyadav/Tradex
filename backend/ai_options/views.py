@@ -1592,7 +1592,19 @@ class BrokerPortfolioHistoricalRiskView(APIView):
                     'detail': 'Historical VaR was withheld because the selected provider did not return usable daily history for every exposure symbol. No Yahoo/Upstox fallback was applied.',
                 }, status=status.HTTP_200_OK)
 
-            result = build_historical_portfolio_risk(exposures, return_series, min_observations=60)
+            gross_exposure_total = sum(
+                abs(float(item.get('market_value') or 0))
+                for item in equity.get('positions') or []
+            ) + sum(
+                abs(float((item.get('exposure') or {}).get('delta_notional') or 0))
+                for item in derivatives.get('positions') or []
+            )
+            result = build_historical_portfolio_risk(
+                exposures,
+                return_series,
+                min_observations=60,
+                gross_exposure_total=gross_exposure_total,
+            )
             return Response({
                 **result,
                 'source': market_provider_name,
