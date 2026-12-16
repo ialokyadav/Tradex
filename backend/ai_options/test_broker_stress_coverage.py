@@ -50,6 +50,14 @@ class BrokerStressCoverageTests(SimpleTestCase):
         )
         self.assertEqual(result['status'], 'FUNDS_UNAVAILABLE')
 
+    def test_no_eligible_positions_does_not_show_zero_risk_coverage(self):
+        result = build_broker_stress_coverage(
+            {'status': 'NO_ELIGIBLE_EXPOSURES', 'scenarios': [{'id': 'empty', 'estimated_pnl': 0}]},
+            self.funds,
+        )
+        self.assertEqual(result['status'], 'NO_ELIGIBLE_EXPOSURES')
+        self.assertEqual(result['scenarios'], [])
+
     def test_no_stress_scenarios_returns_explicit_status(self):
         result = build_broker_stress_coverage(
             {'scenarios': []},
