@@ -1310,6 +1310,21 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
   const brokerFundsIsStale = brokerPortfolioMarginRefreshSeconds > 0
     && brokerFundsAgeSeconds !== null
     && brokerFundsAgeSeconds > brokerPortfolioMarginRefreshSeconds * 2;
+  const brokerCashMarginUsed = brokerFundsSnapshot?.funds?.available_to_trade?.cash_available_to_trade?.margin_used?.total;
+  const brokerPledgeMarginUsed = brokerFundsSnapshot?.funds?.available_to_trade?.pledge_available_to_trade?.margin_used?.total;
+  const brokerReportedMarginUsed = brokerCashMarginUsed != null && brokerPledgeMarginUsed != null
+    && Number.isFinite(Number(brokerCashMarginUsed)) && Number.isFinite(Number(brokerPledgeMarginUsed))
+    ? Number(brokerCashMarginUsed) + Number(brokerPledgeMarginUsed)
+    : null;
+  const brokerCalculatedMargin = brokerPortfolioMargin?.margin?.final_margin;
+  const brokerMarginComparisonAvailable = brokerFundsSnapshot?.status === 'AVAILABLE'
+    && brokerPortfolioMargin?.status === 'BROKER_ESTIMATE'
+    && brokerReportedMarginUsed !== null
+    && brokerCalculatedMargin != null
+    && Number.isFinite(Number(brokerCalculatedMargin));
+  const brokerMarginComparisonDifference = brokerMarginComparisonAvailable
+    ? Number(brokerCalculatedMargin) - brokerReportedMarginUsed
+    : null;
   const historyAgeSeconds = historyCheckedAt ? Math.max(0, Math.floor((historyFreshnessNow - historyCheckedAt.getTime()) / 1000)) : null;
   const historyIsStale = historyAgeSeconds !== null && historyAgeSeconds > (historyRefreshSeconds || 300) * 2;
   const contractsAgeSeconds = contractsUpdatedAt ? Math.max(0, Math.floor((contractsFreshnessNow - contractsUpdatedAt.getTime()) / 1000)) : null;
@@ -2256,6 +2271,16 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
           {brokerPortfolioMargin.skipped_positions?.length > 0 && <p className="options-footnote">Excluded positions: {brokerPortfolioMargin.skipped_positions.map(item=>item.instrument+': '+item.reason).join(' · ')}</p>}
           <p className="options-footnote">{brokerPortfolioMargin.disclaimer || brokerPortfolioMargin.detail}</p>
         </>}
+      </section>
+      <section className="options-risk-policy">
+        <div className="options-panel-heading"><div><h3>Broker margin cross-check</h3><p>Compares the official open-position calculator result with the broker-reported account margin already in use. This is a diagnostic comparison, not a reconciliation guarantee.</p></div></div>
+        {brokerMarginComparisonAvailable ? <div className="options-kpis">
+          <div><small>ACCOUNT MARGIN USED</small><b>{money(brokerReportedMarginUsed)}</b></div>
+          <div><small>OPEN-POSITION CALCULATOR</small><b>{money(brokerCalculatedMargin)}</b></div>
+          <div><small>ESTIMATE MINUS REPORTED</small><b className={brokerMarginComparisonDifference >= 0 ? 'positive' : 'negative'}>{money(brokerMarginComparisonDifference)}</b></div>
+          <div><small>AVAILABLE TO TRADE</small><b>{money(brokerFundsSnapshot.funds.available_to_trade.total)}</b></div>
+        </div> : <div className="options-empty">Cross-check is unavailable until both complete Upstox funds data and a complete open-position margin estimate are available. Partial or excluded-position estimates are not compared.</div>}
+        <p className="options-footnote">The calculator covers validated open F&amp;O positions only. Account margin used can also include pending orders, delivery settlement, MTF, other account activity and pledged-margin allocation; differences are expected and must not be interpreted as missing funds or a liquidation signal.</p>
       </section>
       {provider !== 'upstox' && <div className="options-empty">Switch to Upstox to request official broker margin estimates. No Yahoo or estimated substitute is shown.</div>}
       <form className="options-toolbar strategy-inputs" onSubmit={estimateBrokerMargin}>
