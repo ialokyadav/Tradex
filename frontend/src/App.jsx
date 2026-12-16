@@ -122,7 +122,7 @@ function MarketStreamPanel({ provider, user }) {
 
     async function refreshWorkerStatus() {
       try {
-        const response = await fetch(API + '/api/market/stream/status/');
+        const response = await fetch(API + '/api/market/stream/status/', { cache: 'no-store' });
         const data = await response.json();
         if (!active) return;
         setWorker(data);
@@ -169,6 +169,7 @@ function MarketStreamPanel({ provider, user }) {
     STALE: 'WORKER HEARTBEAT STALE',
     DEGRADED: 'WORKER DEGRADED',
     AUTH_REJECTED: 'AUTHENTICATION REJECTED',
+    AUTH_ERROR: 'UPSTREAM AUTH ERROR',
     NOT_RUNNING: 'WORKER NOT RUNNING',
     DISCONNECTED: 'BROWSER DISCONNECTED',
     SIGN_IN_REQUIRED: 'SIGN IN REQUIRED',
