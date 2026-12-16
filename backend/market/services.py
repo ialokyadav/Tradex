@@ -265,7 +265,7 @@ class UpstoxMarketDataProvider:
     def _instruments(self):
         from django.core.cache import cache
 
-        cached = cache.get('tradex_upstox_instrument_keys_v2')
+        cached = cache.get('tradex_upstox_instrument_keys_v3')
         if cached is not None:
             return cached
         try:
@@ -288,6 +288,10 @@ class UpstoxMarketDataProvider:
                 by_symbol['SENSEX'] = key
             elif segment == 'NSE_INDEX':
                 by_symbol[row.get('trading_symbol', '').upper()] = key
+            elif segment in ('NSE_FO', 'BSE_FO', 'MCX_FO', 'NCD_FO') and instrument_type == 'FUT':
+                trading_symbol = str(row.get('trading_symbol') or '').strip().upper()
+                if trading_symbol:
+                    by_symbol[trading_symbol] = key
 
         global_meta = []
         try:
