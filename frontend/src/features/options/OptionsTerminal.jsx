@@ -153,6 +153,7 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
   const [portfolioRiskCheckedAt, setPortfolioRiskCheckedAt] = useState(null);
   const [portfolioRiskFreshnessNow, setPortfolioRiskFreshnessNow] = useState(Date.now());
   const [portfolioRiskRefreshError, setPortfolioRiskRefreshError] = useState('');
+  const [portfolioRiskRefreshing, setPortfolioRiskRefreshing] = useState(false);
   const portfolioRiskRefreshInFlightRef = useRef(false);
   const [brokerHoldingsRiskLoading, setBrokerHoldingsRiskLoading] = useState(false);
   const [brokerPortfolioGreeksLoading, setBrokerPortfolioGreeksLoading] = useState(false);
@@ -601,6 +602,7 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
     if (provider !== 'upstox' || portfolioRiskRefreshInFlightRef.current) return false;
 
     portfolioRiskRefreshInFlightRef.current = true;
+    setPortfolioRiskRefreshing(true);
     if (!silent) setPortfolioRiskRefreshError('');
     try {
       const headers = { Authorization: `Token ${token}` };
@@ -663,6 +665,7 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
       return false;
     } finally {
       portfolioRiskRefreshInFlightRef.current = false;
+      setPortfolioRiskRefreshing(false);
     }
   }
 
@@ -1775,8 +1778,8 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
           <label>Live risk refresh <select value={portfolioRiskRefreshSeconds} onChange={event => setPortfolioRiskRefreshSeconds(Number(event.target.value))}>
             <option value={0}>Off</option><option value={60}>1 min</option><option value={300}>5 min</option><option value={900}>15 min</option>
           </select></label>
-          <button type="button" onClick={() => refreshBrokerRisk()} disabled={provider !== 'upstox' || portfolioRiskRefreshInFlightRef.current}>
-            {portfolioRiskRefreshInFlightRef.current ? 'Refreshing risk…' : 'Refresh combined risk now'}
+          <button type="button" onClick={() => refreshBrokerRisk()} disabled={provider !== 'upstox' || portfolioRiskRefreshing}>
+            {portfolioRiskRefreshing ? 'Refreshing risk…' : 'Refresh combined risk now'}
           </button>
           {portfolioRiskCheckedAt && <small className="options-chain-freshness">{'LAST SUCCESSFUL RISK SYNC · ' + Math.max(0, Math.floor((portfolioRiskFreshnessNow - portfolioRiskCheckedAt.getTime()) / 1000)) + 's ago'}</small>}
         </div>
