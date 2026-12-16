@@ -1953,12 +1953,50 @@ class OptionContractMasterView(APIView):
     authentication_classes = []
 
     def get(self, request):
-        provider = request.query_params.get('provider', 'upstox')
+        provider_name = request.query_params.get('provider', 'upstox')
         expiry = request.query_params.get('expiry')
+        scope = str(request.query_params.get('scope') or '').lower()
         try:
             if expiry:
                 date.fromisoformat(expiry)
-            return Response(get_option_contracts(provider, expiry))
+            if scope == 'margin':
+                if str(provider_name).lower() != 'upstox':
+                    return Response({'detail': 'The supported multi-asset margin contract master is available only through Upstox.'}, status=status.HTTP_400_BAD_REQUEST)
+                contracts = get_provider('upstox').option_contract_master()
+                today = date.today()
+                supported = []
+                for item in contracts:
+                    segment = str(item.get('segment') or '').upper()
+                    kind = str(item.get('instrument_type') or '').upper()
+                    underlying_type = str(item.get('underlying_type') or '').upper()
+                    eligible = (
+                        segment in ('NSE_FO', 'BSE_FO') and underlying_type in ('EQUITY', 'INDEX') and kind in ('CE', 'PE', 'FUT')
+                    ) or (
+                        segment == 'MCX_FO' and underlying_type == 'COM' and kind == 'FUT'
+                    ) or (
+                        segment in ('NCD_FO', 'BCD_FO') and underlying_type == 'CUR' and kind == 'FUT'
+                    )
+                    if not eligible:
+                        continue
+                    try:
+                        if date.fromisoformat(str(item.get('expiry') or '')) < today:
+                            continue
+                        lot_size = Decimal(str(item.get('lot_size')))
+                        if not lot_size.is_finite() or lot_size <= 0:
+                            continue
+                    except (TypeError, ValueError, InvalidOperation, OverflowError):
+                        continue
+                    if expiry and item.get('expiry') != expiry:
+                        continue
+                    supported.append(item)
+                return Response({
+                    'source': 'upstox',
+                    'status': 'AVAILABLE',
+                    'scope': 'EQUITY_INDEX_OPTIONS_FUTURES_AND_CURRENCY_COMMODITY_FUTURES',
+                    'contract_count': len(supported),
+                    'contracts': supported,
+                })
+            return Response(get_option_contracts(provider_name, expiry))
         except (MarketDataError, ValueError) as exc:
             return Response({
                 'detail': str(exc),
