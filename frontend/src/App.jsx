@@ -526,7 +526,7 @@ function App() {
   const [multiChartSymbols, setMultiChartSymbols] = useState(() => {
     try {
       const saved = JSON.parse(localStorage.getItem('tradex_multichart_symbols') || '[]');
-      return Array.isArray(saved) ? saved.filter(value => typeof value === 'string').slice(0, 4) : [];
+      return Array.isArray(saved) ? [...new Set(saved.filter(value => typeof value === 'string'))].slice(0, 4) : [];
     } catch { return []; }
   });
   const [sharedCrosshairTime, setSharedCrosshairTime] = useState(null);
@@ -852,22 +852,23 @@ function App() {
                   setMultiChartSymbols(current => {
                     const next = [...current];
                     next[index] = symbol;
-                    return next.filter(Boolean).slice(0, 4);
+                    return next;
                   });
                   setSharedCrosshairTime(null);
                 }}>
                   <option value="">Select instrument</option>
-                  {stocks.map(stock => <option value={stock.symbol} key={stock.symbol}>{stock.symbol}</option>)}
+                  {stocks.filter(stock => !multiChartSymbols.some((selectedSymbol, selectedIndex) => selectedIndex !== index && selectedSymbol === stock.symbol)).map(stock => <option value={stock.symbol} key={stock.symbol}>{stock.symbol}</option>)}
                 </select>
               </label>)}
             </div>
           </section>
           <div className="multichart-grid">
-            {multiChartSymbols.map((symbol, index) => {
+            {Array.from({ length: 4 }, (_, index) => {
+              const symbol = multiChartSymbols[index] || '';
               const instrument = stocks.find(stock => stock.symbol === symbol);
               return instrument ? <section className="panel multichart-card" key={symbol}>
                 <div className="panel-heading"><div><h3>{instrument.symbol}</h3><p>{instrument.name}</p></div><span className="data-stamp">CHART {index + 1}</span></div>
-                <PriceChart stock={instrument} provider={provider} sharedCrosshairTime={sharedCrosshairTime} onCrosshairTimeChange={setSharedCrosshairTime}/>
+                <PriceChart stock={instrument} provider={provider} lightweight sharedCrosshairTime={sharedCrosshairTime} onCrosshairTimeChange={setSharedCrosshairTime}/>
               </section> : <section className="panel multichart-card" key={'empty-' + index}><div className="empty-state">Select a live instrument for chart {index + 1}.</div></section>;
             })}
           </div>
@@ -894,7 +895,7 @@ function App() {
 
         {page === 'xray' && sectors.length > 0 && <><div className="section-row"><div className="section-caption"><span className="section-number">01</span><div><h2>Tracked-stock sector averages</h2><p>Daily average price change of tracked stocks in each sector</p></div></div><span className="data-stamp">{marketSource === 'upstox' ? 'UPSTOX QUOTES' : 'YAHOO FINANCE QUOTES'}</span></div><div className="xray-grid">{sectors.map((s,i) => <div className="panel xray-card" key={s.name}><div className="xray-card-top"><span className="xray-index">0{i+1}</span><span className={`sector-change ${s.change >= 0 ? 'up' : 'down'}`}>{signed(s.change)}</span></div><h3>{s.name}</h3><div className="xray-strength"><span>Price-movement score</span><b>{s.strength}<small>/100</small></b></div><div className="sector-track large"><i className={s.change >= 0 ? 'positive' : 'negative'} style={{width:`${s.strength}%`}}/></div><p>Tracked names</p><strong>{s.leaders}</strong></div>)}</div><SectorCards sectors={sectors}/></>}
 
-        {!selected && !['journal', 'institutional', 'marketcalendar', 'landing', 'smc'].includes(page) && <section className="panel provider-empty"><div className="empty-state"><b>{marketSource === 'loading' ? 'Connecting to your selected provider…' : 'No market data available'}</b><p>{marketSource === 'unavailable' ? marketError : 'Choose Upstox or Yahoo Finance above. TradeX does not fill missing prices with sample data.'}</p></div></section>}
+        {!selected && !['journal', 'institutional', 'marketcalendar', 'landing', 'smc', 'multichart'].includes(page) && <section className="panel provider-empty"><div className="empty-state"><b>{marketSource === 'loading' ? 'Connecting to your selected provider…' : 'No market data available'}</b><p>{marketSource === 'unavailable' ? marketError : 'Choose Upstox or Yahoo Finance above. TradeX does not fill missing prices with sample data.'}</p></div></section>}
 
         {page === 'institutional' && <InstitutionalActivityPage/>}
         {page === 'marketcalendar' && <MarketCalendarPage/>}
