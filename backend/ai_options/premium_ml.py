@@ -498,10 +498,10 @@ def monitor_premium_drift(provider_name='upstox', minimum_samples=50):
     training_end = _parse_training_timestamp(metadata.get('training_data_end'))
     if training_end is None:
         return {'status': 'BASELINE_UNAVAILABLE', 'model_version': active['version'], 'reason': 'Training snapshot end timestamp is missing.'}
-    snapshots = list(
-        OptionChainSnapshot.objects.filter(provider=provider_name, underlying='NIFTY')
-        .order_by('-captured_at')[:3000]
-    )
+    query = OptionChainSnapshot.objects.filter(provider=provider_name, underlying='NIFTY')
+    if metadata.get('expiry_filter'):
+        query = query.filter(expiry=metadata['expiry_filter'])
+    snapshots = list(query.order_by('-captured_at')[:3000])
     snapshots.reverse()
     samples, _ = build_training_samples(snapshots)
     new_samples = [
