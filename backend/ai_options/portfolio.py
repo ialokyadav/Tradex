@@ -618,7 +618,7 @@ def build_broker_derivatives_exposure(snapshot, provider, max_quote_age_seconds=
 
 
 
-def build_historical_portfolio_risk(exposure_by_symbol, return_series, min_observations=60):
+def build_historical_portfolio_risk(exposure_by_symbol, return_series, min_observations=60, gross_exposure_total=None):
     """Calculate empirical one-day VaR/ES from fully covered, aligned provider returns.
 
     Exposure values are signed currency notionals. Missing symbols or insufficient
@@ -712,7 +712,12 @@ def build_historical_portfolio_risk(exposure_by_symbol, return_series, min_obser
         'from_date': dates[0],
         'to_date': dates[-1],
         'symbols': symbols,
-        'gross_exposure': round(sum(abs(float(value)) for value in exposure_by_symbol.values()), 2),
+        'gross_exposure': round(
+            float(gross_exposure_total)
+            if gross_exposure_total is not None and isfinite(float(gross_exposure_total))
+            else sum(abs(float(value)) for value in exposure_by_symbol.values()),
+            2,
+        ),
         'net_exposure': round(sum(float(value) for value in exposure_by_symbol.values()), 2),
         'average_daily_pnl': round(sum(portfolio_pnl) / len(portfolio_pnl), 2),
         'worst_historical_day_pnl': round(min(portfolio_pnl), 2),
