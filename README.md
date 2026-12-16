@@ -397,6 +397,7 @@ Generate a 32-byte URL-safe key once and store it securely outside the repositor
 Set `TRADEX_BACKUP_KEY` in your local environment, then run these commands from `backend/`:
 
 - `python manage.py backup_tradex` — creates a `.trdx` AES-256-GCM encrypted archive under `backend/backups/` by default. Set `TRADEX_BACKUP_DIR` to choose another directory.
+- `python manage.py verify_tradex_backup /path/to/backup.trdx` — decrypts to a temporary directory and verifies the authentication tag, archive paths and all file checksums without changing the database.
 - `python manage.py restore_tradex /path/to/backup.trdx --yes` — validates the authentication tag, archive paths and SHA-256 manifest, creates a fresh encrypted safety backup, then restores the database and overlays backed-up media/model artifacts.
 
 Backups include the Django database fixture, `MEDIA_ROOT` and local `ai_options/artifacts`. They deliberately exclude `.env` files, private keys, broker credentials, Django API tokens and sessions; users must sign in again after restore. Restore leaves files not present in the archive untouched. The encryption key is never stored in the backup or repository. If the key is lost, the archive cannot be recovered. These are local backups, not offsite protection: copy encrypted `.trdx` files to separate secure storage and verify that copy independently. Automated schedules, retention cleanup and migration-aware cross-version restore are not yet included.
