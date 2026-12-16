@@ -2413,7 +2413,8 @@ class OptionContractMasterView(APIView):
                         if date.fromisoformat(str(item.get('expiry') or '')) < today:
                             continue
                         lot_size = Decimal(str(item.get('lot_size')))
-                        if not lot_size.is_finite() or lot_size <= 0:
+                        freeze_quantity = Decimal(str(item.get('freeze_quantity')))
+                        if not lot_size.is_finite() or lot_size <= 0 or not freeze_quantity.is_finite() or freeze_quantity <= 0:
                             continue
                     except (TypeError, ValueError, InvalidOperation, OverflowError):
                         continue
