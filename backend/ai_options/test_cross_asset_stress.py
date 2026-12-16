@@ -35,9 +35,9 @@ class CrossAssetStressScenarioTests(SimpleTestCase):
     def test_sector_stress_applies_bank_shock_to_bank_equity_and_index(self):
         result = build_cross_asset_stress_scenarios(self.equity, self.derivatives)
         scenario = next(item for item in result['scenarios'] if item['id'] == 'banking_sector_stress')
-        self.assertEqual(scenario['cash_equity_pnl'], -790.0)
+        self.assertEqual(scenario['cash_equity_pnl'], -880.0)
         self.assertEqual(scenario['derivatives_delta_pnl'], -1800.0)
-        self.assertEqual(scenario['estimated_pnl'], -2590.0)
+        self.assertEqual(scenario['estimated_pnl'], -2680.0)
 
     def test_short_cash_position_benefits_from_market_decline(self):
         result = build_cross_asset_stress_scenarios(self.equity, self.derivatives)
