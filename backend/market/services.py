@@ -453,7 +453,7 @@ class UpstoxMarketDataProvider:
         return payload
 
     def option_contracts_for_keys(self, instrument_keys):
-        """Return current NSE/BSE equity/index F&O contract metadata for requested keys.
+        """Return supported NSE/BSE, currency and commodity F&O contract metadata for requested keys.
 
         The official complete instrument master is cached locally for 12 hours.
         No broker order or account mutation is performed.
@@ -463,7 +463,7 @@ class UpstoxMarketDataProvider:
         requested = {str(key).strip() for key in (instrument_keys or []) if str(key).strip()}
         if not requested:
             return {}
-        cached = cache.get('tradex_upstox_supported_fo_master_v1')
+        cached = cache.get('tradex_upstox_supported_fo_master_v2')
         if cached is None:
             try:
                 response = self.session.get(self.instruments_url, timeout=max(self.timeout, 30))
@@ -477,11 +477,11 @@ class UpstoxMarketDataProvider:
             for row in rows:
                 if not isinstance(row, dict):
                     continue
-                if row.get('segment') not in ('NSE_FO', 'BSE_FO'):
+                if row.get('segment') not in ('NSE_FO', 'BSE_FO', 'NCD_FO', 'BCD_FO', 'MCX_FO'):
                     continue
                 if row.get('instrument_type') not in ('CE', 'PE', 'FUT'):
                     continue
-                if row.get('underlying_type') not in ('EQUITY', 'INDEX'):
+                if row.get('underlying_type') not in ('EQUITY', 'INDEX', 'COM', 'CUR', 'IRD'):
                     continue
                 key = str(row.get('instrument_key') or '').strip()
                 if not key:
@@ -512,6 +512,8 @@ class UpstoxMarketDataProvider:
                     'lot_size': row.get('lot_size'),
                     'tick_size': row.get('tick_size'),
                     'freeze_quantity': row.get('freeze_quantity'),
+                    'price_quote_unit': row.get('price_quote_unit'),
+                    'qty_multiplier': row.get('qty_multiplier'),
                 })
             cache.set('tradex_upstox_supported_fo_master_v1', cached, timeout=60 * 60 * 12)
         return {
