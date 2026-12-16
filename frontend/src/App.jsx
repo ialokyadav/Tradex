@@ -11,17 +11,18 @@ import SmartMoneyScanner from './features/smc/SmartMoneyScanner';
 import OptionsTerminal from './features/options/OptionsTerminal';
 import MarketBreadth from './features/market/MarketBreadth';
 import { MarketDataProvider, useMarketData } from './features/market/MarketDataContext';
-import { applyLiveTickToSnapshot } from './features/market/marketDataUtils.js';
+import { applyLiveTickToSnapshot, isFreshMarketTick } from './features/market/marketDataUtils.js';
 import { DASHBOARD_REFRESH_OPTIONS, getDashboardSnapshotFreshness, normalizeDashboardRefreshInterval } from './features/market/dashboardRefreshPolicy.js';
 import { hasFreshWatchlistAlertPrice, shouldTriggerWatchlistAlert, sortWatchlistStocks } from './features/market/watchlistUtils.js';
 import { appendActivityEvent, clearActivityEvents, filterActivityEvents, readActivityEvents } from './features/market/localActivityLog.js';
 
 
 function MarketStreamPanel({ provider, user }) {
-  const { worker, status, ticks, error, freshness, tickAgeSeconds } = useMarketData();
+  const { worker, status, ticks, error, freshness, tickAgeSeconds, freshTickCount } = useMarketData();
   const heartbeatDate = worker?.last_heartbeat_at ? new Date(worker.last_heartbeat_at) : null;
-  const statusLabel = {
-    LIVE: 'LIVE TICKS RECEIVED',
+  const statusLabel = status === 'LIVE'
+    ? (freshness === 'RECENT TICK' ? 'LIVE TICKS RECEIVED' : freshness === 'STALE' ? 'STALE TICKS' : 'WAITING FOR TICKS')
+    : ({
     SUBSCRIBED: 'SUBSCRIBED · WAITING FOR TICKS',
     SUBSCRIBING: 'SUBSCRIBING',
     AUTHENTICATING: 'AUTHENTICATING',
@@ -34,9 +35,9 @@ function MarketStreamPanel({ provider, user }) {
     UNSUPPORTED_PROVIDER: 'UPSTOX ONLY',
     STATUS_UNAVAILABLE: 'STATUS UNAVAILABLE',
     AUTH_FAILED: 'AUTHENTICATION FAILED',
-  }[status] || status;
+  }[status] || status);
 
-  const visibleTicks = Object.values(ticks).slice(0, 20);
+  const visibleTicks = Object.values(ticks).filter(tick => isFreshMarketTick(tick)).slice(0, 20);
   return <section className="panel institution-panel market-stream-panel">
     <div className="panel-heading">
       <div><h3>Upstox live market stream</h3><p>One shared, authenticated V3 feed for TradeX workspaces</p></div>
@@ -57,7 +58,7 @@ function MarketStreamPanel({ provider, user }) {
         {tick.open_interest != null && <small>OI {Number(tick.open_interest).toLocaleString('en-IN')}</small>}
       </div>)}
     </div>}
-    <small className="local-note">Feed freshness: {freshness}{tickAgeSeconds == null ? '' : ' · ' + tickAgeSeconds + 's ago'} · Last heartbeat: {heartbeatDate && Number.isFinite(heartbeatDate.getTime()) ? heartbeatDate.toLocaleTimeString('en-IN') : 'Unavailable'} · Count: {worker?.tick_count ?? 0}. A connected socket is not proof of a recent tick. No market values are fabricated.</small>
+    <small className="local-note">Feed freshness: {freshness}{tickAgeSeconds == null ? '' : ' · ' + tickAgeSeconds + 's ago'} · Fresh instruments: {freshTickCount} · Last heartbeat: {heartbeatDate && Number.isFinite(heartbeatDate.getTime()) ? heartbeatDate.toLocaleTimeString('en-IN') : 'Unavailable'} · Count: {worker?.tick_count ?? 0}. A connected socket is not proof of a recent tick. No market values are fabricated.</small>
   </section>;
 }
 

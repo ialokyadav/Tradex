@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { useMarketData } from './MarketDataContext';
 import './market-breadth.css';
 import { MARKET_WIDGET_REFRESH_OPTIONS, getMarketWidgetFreshness, normalizeMarketWidgetRefreshInterval } from './marketWidgetRefreshPolicy.js';
 
@@ -6,6 +7,7 @@ const API = import.meta.env.VITE_API_BASE || '';
 const fmt = value => value == null ? '—' : Number(value).toLocaleString('en-IN', { maximumFractionDigits: 2 });
 
 export default function MarketBreadth({ provider = 'upstox' }) {
+  const { status: liveFeedStatus, freshness: liveFeedFreshness, freshTickCount } = useMarketData();
   const [breadth, setBreadth] = useState(null);
   const [sectors, setSectors] = useState(null);
   const [health, setHealth] = useState(null);
@@ -125,7 +127,8 @@ export default function MarketBreadth({ provider = 'upstox' }) {
     <section className="breadth-health panel">
       <div><span className={health?.status === 'CONNECTED' ? 'health-dot healthy' : 'health-dot'}/><b>{health?.status || 'CHECKING'}</b><small>{health?.provider || provider} · NIFTY 50 candle probe · {health?.request_latency_ms == null ? 'latency —' : `${fmt(health.request_latency_ms)} ms`}</small></div>
       <div><small>Latest candle · age {health?.last_candle_age_seconds == null ? '—' : `${fmt(health.last_candle_age_seconds)} s`}</small><b>{health?.last_candle_at ? new Date(health.last_candle_at).toLocaleString('en-IN') : '—'}</b></div>
-      <p>{health?.freshness_note || health?.detail || 'Checking selected-provider connection and returned timestamp.'}</p>
+      <div><small>Shared V3 stream · {provider === 'upstox' ? liveFeedFreshness : 'NOT USED'}</small><b>{provider === 'upstox' ? liveFeedStatus + ' · ' + freshTickCount + ' fresh instruments' : 'Yahoo REST snapshots'}</b></div>
+      <p>{health?.freshness_note || health?.detail || 'Checking selected-provider connection and returned timestamp.'} Breadth and sector aggregates remain provider REST snapshots; the shared WebSocket ticks are shown separately and are not used to fabricate aggregate counts.</p>
     </section>
     <section className="breadth-grid">
       {tiles.map(([label, value]) => <article className="panel breadth-stat" key={label}><small>{label}</small><strong>{value == null ? '—' : typeof value === 'number' ? fmt(value) : value}</strong></article>)}

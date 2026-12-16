@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { applyLiveTickToSnapshot, chunkInstrumentKeys, isFreshMarketTick, overlayQuoteWithLiveTick } from './marketDataUtils.js';
+import { applyLiveTickToSnapshot, chunkInstrumentKeys, isFreshMarketTick, overlayQuoteWithLiveTick, summarizeMarketTicks } from './marketDataUtils.js';
 
 test('instrument subscriptions are deduplicated and batched within gateway limit', () => {
   const keys = Array.from({ length: 121 }, (_, index) => 'NSE|KEY' + index).concat('NSE|KEY0');
@@ -60,4 +60,28 @@ test('dashboard prices revert to the real provider snapshot when a live tick bec
   assert.equal(restored.price, 100);
   assert.equal(restored.change, 1.5);
   assert.equal(restored.price_source, 'UPSTOX_REST_SNAPSHOT');
+});
+
+
+test('shared feed freshness is based on browser-received ticks, not worker heartbeat', () => {
+  const now = Date.parse('2026-12-16T10:00:00.000Z');
+  const summary = summarizeMarketTicks({
+    'NSE_EQ|FRESH': { received_at: new Date(now - 1500).toISOString(), ltp: 100 },
+    'NSE_EQ|STALE': { received_at: new Date(now - 45000).toISOString(), ltp: 90 },
+  }, now);
+  assert.equal(summary.freshTickCount, 1);
+  assert.equal(summary.tickAgeSeconds, 1);
+  assert.equal(summary.freshness, 'RECENT TICK');
+  assert.equal(summary.latestBrowserTickAt.getTime(), now - 1500);
+});
+
+test('shared feed summary distinguishes stale, absent and future-dated ticks', () => {
+  const now = Date.parse('2026-12-16T10:00:00.000Z');
+  const stale = summarizeMarketTicks({ old: { received_at: new Date(now - 60000).toISOString() } }, now);
+  const absent = summarizeMarketTicks({}, now);
+  const future = summarizeMarketTicks({ future: { received_at: new Date(now + 10000).toISOString() } }, now);
+  assert.equal(stale.freshness, 'STALE');
+  assert.equal(absent.freshness, 'NO TICK YET');
+  assert.equal(future.freshness, 'NO TICK YET');
+  assert.equal(future.tickAgeSeconds, null);
 });

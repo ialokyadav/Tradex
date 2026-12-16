@@ -1,4 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useMarketData } from '../market/MarketDataContext';
+import { isFreshMarketTick } from '../market/marketDataUtils.js';
 import { Activity, ArrowUpRight, BrainCircuit, RefreshCw } from 'lucide-react';
 import { backtestSMC, createSMCReview, deleteSavedSMCScan, deleteSMCReview, getSavedSMCScans, getSMCAnalysis, getSMCMultiTimeframe, getSMCReviewJournal, saveSMCScan, scanSMC, updateSMCReview, evaluateSMCReviews, uploadSMCReviewEvidence, downloadSMCReviewEvidence, deleteSMCReviewEvidence } from './api';
 import './smc.css';
@@ -29,6 +31,7 @@ function EventList({ title, subtitle, rows, renderRow }) {
 }
 
 export default function SmartMoneyScanner({ provider, stocks = [], onOpenChart }) {
+  const { ticks, status: liveFeedStatus, freshness: liveFeedFreshness } = useMarketData();
   const [symbol, setSymbol] = useState(stocks[0]?.symbol || '');
   const [interval, setInterval] = useState('15min');
   const [scanFilters, setScanFilters] = useState({ bias: 'any', min_score: '0', min_relative_volume: '', require_fresh_ob: false });
@@ -82,6 +85,9 @@ export default function SmartMoneyScanner({ provider, stocks = [], onOpenChart }
 
 
   const symbols = useMemo(() => stocks.map(item => item.symbol).filter(Boolean), [stocks]);
+  const selectedStock = useMemo(() => stocks.find(item => item.symbol === symbol) || null, [stocks, symbol]);
+  const selectedLiveTick = provider === 'upstox' && selectedStock?.instrument_key ? ticks[selectedStock.instrument_key] : null;
+  const selectedTickIsFresh = isFreshMarketTick(selectedLiveTick) && Number.isFinite(Number(selectedLiveTick?.ltp)) && Number(selectedLiveTick.ltp) > 0;
   const scanUniverse = useMemo(() => scanSymbolsInput.trim() ? scanSymbolsInput.split(',').map(item => item.trim().toUpperCase()).filter(Boolean) : symbols, [scanSymbolsInput, symbols]);
 
   useEffect(() => {
@@ -487,6 +493,7 @@ export default function SmartMoneyScanner({ provider, stocks = [], onOpenChart }
         <span className="breadth-dot green"/> Source: <b>{provider === 'upstox' ? 'Upstox' : 'Yahoo Finance'}</b>
         <span>·</span><span>{scan?.count ?? 0} symbols analysed</span>
         <span>·</span><span>Scores are confluence rankings, not win probabilities</span>
+        <span>·</span><span>{selectedTickIsFresh ? 'LIVE LTP ' + money(selectedLiveTick.ltp) + (selectedLiveTick.exchange_timestamp ? ' · ' + new Date(selectedLiveTick.exchange_timestamp).toLocaleTimeString('en-IN') : '') : provider === 'upstox' ? 'Shared feed ' + liveFeedStatus + ' · ' + liveFeedFreshness + ' · SMC signals remain candle-based' : 'Yahoo REST candle analysis'}</span>
       </div>
       <div className="smc-scan-controls">
         <label>Bias <select className="select-dark" value={scanFilters.bias} onChange={event => setScanFilters({...scanFilters,bias:event.target.value})}><option value="any">Any</option><option value="bullish">Bullish</option><option value="bearish">Bearish</option><option value="neutral">Neutral</option></select></label>

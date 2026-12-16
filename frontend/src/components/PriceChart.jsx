@@ -1,4 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { useMarketData } from '../features/market/MarketDataContext';
+import { isFreshMarketTick } from '../features/market/marketDataUtils.js';
 
 function candleTimeKey(candle) {
   const value = candle?.time ?? candle?.timestamp ?? candle?.ts;
@@ -63,6 +65,10 @@ function sessionVwapSeries(candles) {
 }
 
 export default function PriceChart({ stock, provider, linkedRange, onLinkedRangeChange, syncCrosshairTime, onSyncCrosshairTimeChange }) {
+  const { ticks } = useMarketData();
+  const liveTick = provider === 'upstox' && stock.instrument_key ? ticks[stock.instrument_key] : null;
+  const liveTickFresh = isFreshMarketTick(liveTick) && Number.isFinite(Number(liveTick?.ltp)) && Number(liveTick.ltp) > 0;
+  const liveTickPrice = liveTickFresh ? Number(liveTick.ltp) : null;
   const [localRange, setLocalRange] = useState('15m');
   const range = linkedRange || localRange;
   const setRange = value => { setLocalRange(value); onLinkedRangeChange?.(value); };
@@ -334,7 +340,7 @@ export default function PriceChart({ stock, provider, linkedRange, onLinkedRange
     ...manualLevels.map(level => Number(level.price)),
     ...drawings.flatMap(item => [Number(item.startPrice), Number(item.endPrice)]),
     ...reviewAnnotations.map(annotation => Number(annotation.price)),
-    ...(stock.price_source === 'UPSTOX_V3_LIVE' ? [Number(stock.price)] : []),
+    ...(liveTickPrice != null ? [liveTickPrice] : stock.price_source === 'UPSTOX_V3_LIVE' ? [Number(stock.price)] : []),
   ].filter(Number.isFinite);
   const ema20 = emaSeries(candles, indicatorSettings.emaFast);
   const ema50 = emaSeries(candles, indicatorSettings.emaSlow);
@@ -351,9 +357,11 @@ export default function PriceChart({ stock, provider, linkedRange, onLinkedRange
   const y = value => top + (max - value) / (max - min) * (h - top - bottom);
   const x = index => left + index * ((w - left - right) / candles.length) + 3;
   const candleW = Math.max(4, (w - left - right) / candles.length * 0.48);
-  const last = stock.price_source === 'UPSTOX_V3_LIVE' && Number.isFinite(Number(stock.price))
-    ? Number(stock.price)
-    : candles[candles.length - 1].close;
+  const last = liveTickPrice != null
+    ? liveTickPrice
+    : stock.price_source === 'UPSTOX_V3_LIVE' && Number.isFinite(Number(stock.price))
+      ? Number(stock.price)
+      : candles[candles.length - 1].close;
   const priceLineY = y(last);
   const labels = Array.from({ length: 5 }, (_, index) => max - (max - min) * index / 4);
 
@@ -540,7 +548,7 @@ export default function PriceChart({ stock, provider, linkedRange, onLinkedRange
         <circle cx={x(visibleCrosshair.index) + candleW / 2} cy={y(visibleCrosshairCandle.close)} r="3" fill="#d5deeb" stroke="#172033" strokeWidth="1"/>
       </>}
     </svg>
-    <div className="chart-foot"><span>{chartSource.toUpperCase()} OHLC DATA · {range} view · {structure?.summary?.trend || 'structure pending'}</span><span>{stock.price_source === 'UPSTOX_V3_LIVE' ? 'Live LTP' : 'Last close'} <b>₹{Number(last).toLocaleString('en-IN', { maximumFractionDigits: 2 })}</b></span></div>
+    <div className="chart-foot"><span>{chartSource.toUpperCase()} OHLC DATA · {range} view · {structure?.summary?.trend || 'structure pending'}</span><span>{liveTickPrice != null ? 'UPSTOX V3 LIVE TICK' : stock.price_source === 'UPSTOX_V3_LIVE' ? 'Live LTP snapshot' : 'Last close'} <b>₹{Number(last).toLocaleString('en-IN', { maximumFractionDigits: 2 })}</b>{liveTickFresh && liveTick?.exchange_timestamp ? ' · ' + new Date(liveTick.exchange_timestamp).toLocaleTimeString('en-IN') : ''}</span></div>
     {(hasMoreCandles || isLoadingOlder) && <div className="chart-pagination"><button onClick={loadOlderCandles} disabled={isLoadingOlder || !hasMoreCandles}>{isLoadingOlder ? 'Loading older candles…' : 'Load older candles'}</button><span>{candles.length.toLocaleString('en-IN')} candles loaded</span></div>}
     {olderCandlesError && <p className="chart-pagination-error">{olderCandlesError}</p>}
   </div>;
