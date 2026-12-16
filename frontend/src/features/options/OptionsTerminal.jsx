@@ -2075,19 +2075,20 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
     </>}
 
     {tab === 'margin' && <>
-      <div className="options-panel-heading"><div><h3>Official Upstox basket margin estimate</h3><p>Uses the broker's read-only margin calculator for hypothetical NIFTY CE/PE legs. Access is restricted to staff or usernames in TRADEX_BROKER_API_ALLOWED_USERS. It does not place or modify orders.</p></div><button type="button" onClick={loadContracts} disabled={contractsLoading || provider !== 'upstox'}>{contractsLoading ? 'Loading contracts…' : 'Refresh contract master'}</button></div>
+      <div className="options-panel-heading"><div><h3>Official Upstox multi-asset margin estimate</h3><p>Uses the broker's read-only margin calculator for supported equity/index options and futures plus currency and commodity futures. Access is restricted to staff or usernames in TRADEX_BROKER_API_ALLOWED_USERS. It does not place or modify orders.</p></div><button type="button" onClick={loadMarginContracts} disabled={marginContractsLoading || provider !== 'upstox'}>{marginContractsLoading ? 'Loading F&O master…' : 'Load / refresh F&O master'}</button></div>
       {provider !== 'upstox' && <div className="options-empty">Switch to Upstox to request official broker margin estimates. No Yahoo or estimated substitute is shown.</div>}
       <form className="options-toolbar strategy-inputs" onSubmit={estimateBrokerMargin}>
+        <label>Search contract <input type="search" value={marginContractSearch} onChange={e=>setMarginContractSearch(e.target.value)} placeholder="Symbol, underlying or segment" /></label>
         <label>Product <select value={marginProduct} onChange={e=>setMarginProduct(e.target.value)}><option value="I">Intraday (I)</option><option value="D">Carry-forward (D)</option></select></label>
         {marginLegs.map((leg,index)=><div className="options-toolbar strategy-inputs" key={index}>
-          <label>Contract <select required value={leg.instrument_key} onChange={e=>updateMarginLeg(index,'instrument_key',e.target.value)}><option value="">Choose NIFTY contract</option>{(contracts?.contracts || []).map(item=><option key={item.instrument_key} value={item.instrument_key}>{item.trading_symbol || item.name} · {item.instrument_type} · lot {item.lot_size}</option>)}</select></label>
+          <label>Contract <select required value={leg.instrument_key} onChange={e=>updateMarginLeg(index,'instrument_key',e.target.value)}><option value="">Choose supported F&amp;O contract</option>{marginContracts.filter(item=>{const query=marginContractSearch.trim().toLowerCase();return !query || [item.trading_symbol,item.underlying_symbol,item.segment,item.instrument_type].some(value=>String(value || '').toLowerCase().includes(query));}).slice(0,500).map(item=><option key={item.instrument_key} value={item.instrument_key}>{item.trading_symbol || item.name} · {item.segment} · {item.instrument_type} · {item.expiry} · lot {item.lot_size}</option>)}</select></label>
           <label>Quantity (units) <input type="number" min="1" step="1" required value={leg.quantity} onChange={e=>updateMarginLeg(index,'quantity',e.target.value)} placeholder="Lot multiple"/></label>
           <label>Transaction <select value={leg.transaction_type} onChange={e=>updateMarginLeg(index,'transaction_type',e.target.value)}><option value="BUY">BUY</option><option value="SELL">SELL</option></select></label>
           <label>Price (optional) <input type="number" min="0.01" step="any" value={leg.price} onChange={e=>updateMarginLeg(index,'price',e.target.value)} placeholder="Broker default"/></label>
           {marginLegs.length > 1 && <button type="button" onClick={()=>setMarginLegs(current=>current.filter((_,i)=>i!==index))}>Remove leg</button>}
         </div>)}
         <button type="button" disabled={marginLegs.length>=20} onClick={()=>setMarginLegs(current=>[...current,{instrument_key:'',quantity:'',transaction_type:'BUY',price:''}])}>Add leg</button>
-        <button type="submit" disabled={marginEstimateLoading || provider !== 'upstox' || contractsLoading}>{marginEstimateLoading ? 'Requesting broker estimate…' : 'Calculate official margin'}</button>
+        <button type="submit" disabled={marginEstimateLoading || provider !== 'upstox' || marginContractsLoading || marginContracts.length === 0}>{marginEstimateLoading ? 'Requesting broker estimate…' : 'Calculate official margin'}</button>
       </form>
       {marginEstimate && <section className="options-risk-policy">
         <div className="options-kpis">
@@ -2095,6 +2096,7 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
           <div><small>FINAL MARGIN</small><b>{money(marginEstimate.margin.final_margin)}</b></div>
           <div><small>LEGS</small><b>{marginEstimate.instrument_count}</b></div>
           <div><small>PRODUCT</small><b>{marginEstimate.product}</b></div>
+          <div><small>EXPIRIES</small><b>{marginEstimate.expiries?.join(', ') || '—'}</b></div>
         </div>
         <div className="options-table-wrap"><table className="options-table"><thead><tr><th>LEG</th><th>SPAN</th><th>EXPOSURE</th><th>NET BUY PREMIUM</th><th>TOTAL</th></tr></thead><tbody>{(marginEstimate.margin.margins || []).map((item,index)=><tr key={index}><td>{index+1}</td><td>{money(item.span_margin)}</td><td>{money(item.exposure_margin)}</td><td>{money(item.net_buy_premium)}</td><td>{money(item.total_margin)}</td></tr>)}</tbody></table></div>
         <p className="options-footnote">{marginEstimate.disclaimer}</p>
