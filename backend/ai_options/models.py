@@ -347,5 +347,5 @@ class PortfolioSectorMapping(models.Model):
     class Meta:
         ordering = ['symbol']
         constraints = [
-            models.UniqueConstraint(fields=['user', 'symbol'], name='uniq_user_portfolio_sector_symbol'),
+            models.UniqueConstraint(fields=['user', 'symbol'], name='uniq_user_sector_symbol'),
         ]
