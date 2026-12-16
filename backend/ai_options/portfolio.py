@@ -616,6 +616,177 @@ def build_broker_derivatives_exposure(snapshot, provider, max_quote_age_seconds=
     }
 
 
+
+
+def build_cross_asset_stress_scenarios(equity_result, derivatives_result):
+    """Estimate first-order cross-asset P&L under explicit sector/underlying shocks.
+
+    Cash equity uses signed broker market value. Derivatives use signed delta
+    notional only. This is a deterministic sensitivity exercise, not VaR,
+    full option repricing, margin, liquidation or a forecast.
+    """
+    from market.data import STOCK_UNIVERSE
+
+    sector_by_symbol = {
+        str(item.get('symbol') or '').strip().upper(): str(item.get('sector') or 'UNCLASSIFIED')
+        for item in STOCK_UNIVERSE
+    }
+    equity_positions = (equity_result or {}).get('positions') or []
+    derivative_positions = (derivatives_result or {}).get('positions') or []
+
+    scenarios = [
+        {
+            'id': 'broad_selloff_5',
+            'name': 'Broad-market selloff',
+            'description': 'Uniform 5% decline across cash equity and derivative underlyings.',
+            'equity_default_shock_pct': -5.0,
+            'derivative_default_shock_pct': -5.0,
+            'sector_shocks_pct': {},
+            'bank_underlying_shock_pct': None,
+            'it_underlying_shock_pct': None,
+        },
+        {
+            'id': 'severe_selloff_10',
+            'name': 'Severe market selloff',
+            'description': 'Uniform 10% decline across cash equity and derivative underlyings.',
+            'equity_default_shock_pct': -10.0,
+            'derivative_default_shock_pct': -10.0,
+            'sector_shocks_pct': {},
+            'bank_underlying_shock_pct': None,
+            'it_underlying_shock_pct': None,
+        },
+        {
+            'id': 'banking_sector_stress',
+            'name': 'Banking-sector stress',
+            'description': 'Bank-sector cash equities and recognized bank underlyings fall 8%; other exposures fall 2%.',
+            'equity_default_shock_pct': -2.0,
+            'derivative_default_shock_pct': -2.0,
+            'sector_shocks_pct': {
+                'PSU Banks': -8.0,
+                'Private Banks': -8.0,
+            },
+            'bank_underlying_shock_pct': -8.0,
+            'it_underlying_shock_pct': None,
+        },
+        {
+            'id': 'it_sector_stress',
+            'name': 'IT-sector correction',
+            'description': 'IT-sector cash equities and recognized IT underlyings fall 8%; other exposures fall 2%.',
+            'equity_default_shock_pct': -2.0,
+            'derivative_default_shock_pct': -2.0,
+            'sector_shocks_pct': {'IT': -8.0},
+            'bank_underlying_shock_pct': None,
+            'it_underlying_shock_pct': -8.0,
+        },
+        {
+            'id': 'relief_rally_5',
+            'name': 'Broad relief rally',
+            'description': 'Uniform 5% rise across cash equity and derivative underlyings.',
+            'equity_default_shock_pct': 5.0,
+            'derivative_default_shock_pct': 5.0,
+            'sector_shocks_pct': {},
+            'bank_underlying_shock_pct': None,
+            'it_underlying_shock_pct': None,
+        },
+    ]
+
+    def finite_number(value):
+        try:
+            number = float(value)
+        except (TypeError, ValueError, OverflowError):
+            return None
+        return number if isfinite(number) else None
+
+    results = []
+    for scenario in scenarios:
+        equity_pnl = 0.0
+        derivative_pnl = 0.0
+        equity_count = 0
+        derivative_count = 0
+        sector_contributions = {}
+
+        for position in equity_positions:
+            market_value = finite_number(position.get('market_value'))
+            if market_value is None:
+                continue
+            sector = str(position.get('sector') or 'UNCLASSIFIED')
+            shock_pct = scenario['sector_shocks_pct'].get(
+                sector,
+                scenario['equity_default_shock_pct'],
+            )
+            pnl = market_value * shock_pct / 100.0
+            equity_pnl += pnl
+            equity_count += 1
+            sector_contributions[sector] = sector_contributions.get(sector, 0.0) + pnl
+
+        for position in derivative_positions:
+            exposure = position.get('exposure') or {}
+            delta_notional = finite_number(exposure.get('delta_notional'))
+            if delta_notional is None:
+                continue
+            underlying = str(position.get('underlying_symbol') or '').strip().upper()
+            sector = sector_by_symbol.get(underlying, '')
+            shock_pct = scenario['derivative_default_shock_pct']
+            if scenario['bank_underlying_shock_pct'] is not None and (
+                'BANK' in underlying or 'BANK' in sector.upper()
+            ):
+                shock_pct = scenario['bank_underlying_shock_pct']
+            elif scenario['it_underlying_shock_pct'] is not None and sector.upper() == 'IT':
+                shock_pct = scenario['it_underlying_shock_pct']
+            derivative_pnl += delta_notional * shock_pct / 100.0
+            derivative_count += 1
+
+        total_pnl = equity_pnl + derivative_pnl
+        gross = (
+            finite_number((equity_result or {}).get('summary', {}).get('gross_market_value')) or 0.0
+        ) + (
+            finite_number((derivatives_result or {}).get('summary', {}).get('gross_delta_notional')) or 0.0
+        )
+        results.append({
+            'id': scenario['id'],
+            'name': scenario['name'],
+            'description': scenario['description'],
+            'estimated_pnl': round(total_pnl, 2),
+            'cash_equity_pnl': round(equity_pnl, 2),
+            'derivatives_delta_pnl': round(derivative_pnl, 2),
+            'gross_exposure_return_percent': round(total_pnl / gross * 100, 4) if gross > 0 else None,
+            'coverage': {
+                'cash_equity_positions': equity_count,
+                'derivative_positions': derivative_count,
+            },
+            'sector_contributions': [
+                {'sector': sector, 'estimated_pnl': round(value, 2)}
+                for sector, value in sorted(
+                    sector_contributions.items(),
+                    key=lambda pair: abs(pair[1]),
+                    reverse=True,
+                )
+            ],
+            'assumptions': {
+                'equity_default_shock_pct': scenario['equity_default_shock_pct'],
+                'derivative_default_underlying_shock_pct': scenario['derivative_default_shock_pct'],
+                'sector_shocks_pct': scenario['sector_shocks_pct'],
+                'bank_underlying_shock_pct': scenario['bank_underlying_shock_pct'],
+                'it_underlying_shock_pct': scenario['it_underlying_shock_pct'],
+            },
+        })
+
+    available = bool(equity_positions or derivative_positions)
+    return {
+        'status': 'AVAILABLE' if available else 'NO_ELIGIBLE_EXPOSURES',
+        'method': 'Cash-equity P&L = signed broker market value × sector shock. Derivative P&L = current signed delta-notional × underlying price shock. Derivatives are first-order delta-only; option gamma, vega, theta, basis, correlation changes and nonlinear repricing are excluded.',
+        'limitations': [
+            'Scenarios are deterministic sensitivities, not historical or parametric VaR, expected shortfall, probability estimates, margin or liquidation estimates.',
+            'Cash equity marks and derivative delta-notional are different exposure measures; the P&L estimates are combined only as scenario sensitivities.',
+            'Bank and IT derivative shocks are assigned only when the underlying symbol or local static sector metadata identifies the sector; other derivatives receive the default underlying shock.',
+            'Only positions with valid marks and fresh eligible derivative quotes returned by the broker exposure builders are included.',
+        ],
+        'scenarios': results,
+        'worst_scenario': min(results, key=lambda item: item['estimated_pnl']) if results else None,
+        'best_scenario': max(results, key=lambda item: item['estimated_pnl']) if results else None,
+    }
+
+
 def build_cross_asset_exposure(equity_result, derivatives_result):
     """Combine marked cash equity/ETF values with derivative delta-notional exposures."""
     equity_summary = (equity_result or {}).get('summary') or {}
