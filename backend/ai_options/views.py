@@ -406,7 +406,91 @@ def _risk_profile_payload(profile):
         'cooldown_minutes': profile.cooldown_minutes,
         'max_exposure': float(profile.max_exposure) if profile.max_exposure is not None else None,
         'kill_switch_enabled': profile.kill_switch_enabled,
+        'use_broker_daily_pnl': profile.use_broker_daily_pnl,
     }
+
+
+def _broker_daily_pnl_context(user):
+    """Read validated Upstox position P&L for the configured daily loss guardrail."""
+    from django.core.cache import cache
+
+    cache_key = f'tradex_broker_daily_pnl_guardrail_{user.pk}'
+    cached = cache.get(cache_key)
+    if cached is not None:
+        return cached
+
+    try:
+        snapshot = get_provider('upstox').portfolio_snapshot()
+    except MarketDataError as exc:
+        result = {
+            'status': 'UNAVAILABLE',
+            'daily_pnl': None,
+            'open_positions': 0,
+            'position_rows': 0,
+            'detail': str(exc),
+        }
+        cache.set(cache_key, result, timeout=5)
+        return result
+
+    rows = snapshot.get('positions')
+    if not isinstance(rows, list):
+        result = {
+            'status': 'INCOMPLETE',
+            'daily_pnl': None,
+            'open_positions': 0,
+            'position_rows': 0,
+            'detail': 'Upstox returned an invalid positions section.',
+        }
+        cache.set(cache_key, result, timeout=5)
+        return result
+
+    total = Decimal('0')
+    open_positions = 0
+    invalid_rows = []
+    for index, row in enumerate(rows):
+        if not isinstance(row, dict):
+            invalid_rows.append(index)
+            continue
+        try:
+            quantity = Decimal(str(row.get('quantity') or 0))
+            if not quantity.is_finite():
+                raise InvalidOperation
+            if quantity != 0:
+                open_positions += 1
+
+            raw_pnl = row.get('pnl')
+            if raw_pnl not in (None, ''):
+                position_pnl = Decimal(str(raw_pnl))
+            else:
+                realised = Decimal(str(row.get('realised') or 0))
+                unrealised = Decimal(str(row.get('unrealised') or 0))
+                position_pnl = realised + unrealised
+            if not position_pnl.is_finite():
+                raise InvalidOperation
+            total += position_pnl
+        except (InvalidOperation, TypeError, ValueError, OverflowError):
+            invalid_rows.append(index)
+
+    if invalid_rows:
+        result = {
+            'status': 'INCOMPLETE',
+            'daily_pnl': None,
+            'open_positions': open_positions,
+            'position_rows': len(rows),
+            'invalid_rows': invalid_rows[:25],
+            'detail': 'At least one broker position had invalid or missing P&L data. The daily loss guardrail cannot safely evaluate the account.',
+        }
+    else:
+        result = {
+            'status': 'AVAILABLE',
+            'daily_pnl': round(float(total), 2),
+            'open_positions': open_positions,
+            'position_rows': len(rows),
+            'captured_at': snapshot.get('captured_at'),
+            'detail': 'Daily P&L uses Upstox position P&L (realised plus unrealised where the net P&L field is absent).',
+        }
+    cache.set(cache_key, result, timeout=10)
+    return result
 
 
 def _user_risk_context(user, profile, now=None):
@@ -425,8 +509,21 @@ def _user_risk_context(user, profile, now=None):
             total += (trade.exit_premium - trade.entry_premium) * trade.quantity * direction - trade.charges
         return total
 
-    daily_pnl = realized(daily_closed)
+    journal_daily_pnl = realized(daily_closed)
     weekly_pnl = realized(weekly_closed)
+    daily_pnl = journal_daily_pnl
+    daily_pnl_source = 'MANUAL_OPTIONS_JOURNAL'
+    broker_daily_context = {'status': 'DISABLED', 'daily_pnl': None, 'open_positions': 0, 'position_rows': 0}
+    broker_guardrail_blocked = False
+    if profile.use_broker_daily_pnl:
+        broker_daily_context = _broker_daily_pnl_context(user)
+        if broker_daily_context['status'] == 'AVAILABLE':
+            daily_pnl = Decimal(str(broker_daily_context['daily_pnl']))
+            daily_pnl_source = 'UPSTOX_BROKER_POSITIONS'
+        else:
+            daily_pnl = Decimal('0')
+            daily_pnl_source = 'UPSTOX_UNAVAILABLE'
+            broker_guardrail_blocked = True
     latest_trade = trades.order_by('-entry_at').first()
     cooldown_remaining = 0
     if profile.cooldown_minutes and latest_trade:
@@ -436,8 +533,10 @@ def _user_risk_context(user, profile, now=None):
     reasons = []
     if profile.kill_switch_enabled:
         reasons.append('Manual kill switch is enabled; new risk is blocked.')
+    if broker_guardrail_blocked:
+        reasons.append('Broker daily P&L is enabled for the loss guardrail, but Upstox P&L is unavailable or incomplete. New risk is blocked until a valid broker snapshot is available.')
     if profile.max_daily_loss is not None and daily_pnl <= -profile.max_daily_loss:
-        reasons.append('Configured maximum daily realized loss has been reached.')
+        reasons.append('Configured maximum daily loss has been reached using ' + daily_pnl_source + '.')
     if profile.max_weekly_loss is not None and weekly_pnl <= -profile.max_weekly_loss:
         reasons.append('Configured maximum weekly realized loss has been reached.')
     if profile.max_trades_per_day is not None and daily_trades.count() >= profile.max_trades_per_day:
@@ -449,12 +548,15 @@ def _user_risk_context(user, profile, now=None):
         'trading_blocked': bool(reasons),
         'block_reasons': reasons,
         'daily_realized_pnl': round(float(daily_pnl), 2),
+        'journal_daily_realized_pnl': round(float(journal_daily_pnl), 2),
+        'daily_pnl_source': daily_pnl_source,
+        'broker_daily_pnl': broker_daily_context,
         'weekly_realized_pnl': round(float(weekly_pnl), 2),
         'journal_entries_today': daily_trades.count(),
         'max_trades_per_day': profile.max_trades_per_day,
         'cooldown_remaining_seconds': cooldown_remaining,
         'latest_journal_entry_at': latest_trade.entry_at if latest_trade else None,
-        'scope_note': 'Loss caps use closed manual options-journal records only; open/unrealized P&L and trades not entered in this journal are excluded. Trade-count/cooldown guards use manual journal entry timestamps.',
+        'scope_note': 'The daily loss cap uses the Upstox broker positions P&L when the broker guardrail is enabled; otherwise it uses closed manual options-journal records. The weekly loss cap and trade-count/cooldown guards remain based on manual journal records. Broker guardrail fails closed when the Upstox snapshot is incomplete or unavailable.',
     }
 
 
@@ -472,7 +574,7 @@ class RiskSettingsView(APIView):
         profile, _ = UserRiskProfile.objects.get_or_create(user=request.user)
         decimal_fields = {'risk_percent', 'max_daily_loss', 'max_weekly_loss', 'max_exposure'}
         integer_fields = {'default_lot_size', 'max_trades_per_day', 'cooldown_minutes'}
-        boolean_fields = {'kill_switch_enabled'}
+        boolean_fields = {'kill_switch_enabled', 'use_broker_daily_pnl'}
         allowed = decimal_fields | integer_fields | boolean_fields
         unknown = set(request.data.keys()) - allowed
         if unknown:
@@ -2398,7 +2500,7 @@ class PaperSignalEvaluateView(APIView):
 
 RISK_PRESET_DECIMAL_FIELDS = {'risk_percent', 'max_daily_loss', 'max_weekly_loss', 'max_exposure'}
 RISK_PRESET_INTEGER_FIELDS = {'default_lot_size', 'max_trades_per_day', 'cooldown_minutes'}
-RISK_PRESET_BOOLEAN_FIELDS = {'kill_switch_enabled'}
+RISK_PRESET_BOOLEAN_FIELDS = {'kill_switch_enabled', 'use_broker_daily_pnl'}
 RISK_PRESET_FIELDS = RISK_PRESET_DECIMAL_FIELDS | RISK_PRESET_INTEGER_FIELDS | RISK_PRESET_BOOLEAN_FIELDS
 
 
