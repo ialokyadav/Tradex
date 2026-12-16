@@ -2958,7 +2958,7 @@ class CrossAssetSectorAggregationTests(SimpleTestCase):
         }
         derivatives = {
             'status': 'AVAILABLE',
-            'summary': {'gross_delta_notional': 500, 'delta_notional': 500},
+            'summary': {'gross_delta_notional': 700, 'delta_notional': 300},
             'positions': [{
                 'trading_symbol': 'RELIANCE FUT', 'underlying_symbol': 'RELIANCE',
                 'underlying_type': 'EQUITY', 'exposure': {'delta_notional': 500},
