@@ -60,7 +60,7 @@ class BrokerStressCoverageTests(SimpleTestCase):
 
     def test_no_stress_scenarios_returns_explicit_status(self):
         result = build_broker_stress_coverage(
-            {'scenarios': []},
+            {'status': 'AVAILABLE', 'scenarios': []},
             self.funds,
         )
         self.assertEqual(result['status'], 'NO_STRESS_SCENARIOS')
