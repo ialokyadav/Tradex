@@ -68,6 +68,20 @@ export default function PriceChart({ stock, provider }) {
       return { ema20: false, ema50: false, vwap: false, bollinger: false };
     }
   });
+  const [indicatorSettings, setIndicatorSettings] = useState(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem('tradex_chart_indicator_settings') || '{}');
+      return {
+        emaFastPeriod: 20,
+        emaSlowPeriod: 50,
+        bollingerPeriod: 20,
+        bollingerDeviations: 2,
+        ...saved,
+      };
+    } catch {
+      return { emaFastPeriod: 20, emaSlowPeriod: 50, bollingerPeriod: 20, bollingerDeviations: 2 };
+    }
+  });
   const [manualLevels, setManualLevels] = useState(() => {
     try {
       const saved = JSON.parse(localStorage.getItem('tradex_chart_levels_' + stock.symbol) || '[]');
@@ -173,6 +187,10 @@ export default function PriceChart({ stock, provider }) {
   useEffect(() => {
     try { localStorage.setItem('tradex_chart_indicators', JSON.stringify(indicators)); } catch { /* Browser storage may be disabled. */ }
   }, [indicators]);
+  useEffect(() => {
+    try { localStorage.setItem('tradex_chart_indicator_settings', JSON.stringify(indicatorSettings)); }
+    catch { /* Browser storage may be disabled. */ }
+  }, [indicatorSettings]);
   
   useEffect(() => {
     try {
@@ -204,23 +222,46 @@ export default function PriceChart({ stock, provider }) {
     catch { /* Browser storage may be disabled. */ }
   }, [manualDrawings, stock.symbol, drawingsSymbol]);
 
+  function updateIndicatorSetting(key, rawValue, minimum, maximum, integer = true) {
+    const parsed = Number(rawValue);
+    if (!Number.isFinite(parsed) || parsed < minimum || parsed > maximum) return;
+    setIndicatorSettings(current => ({
+      ...current,
+      [key]: integer ? Math.round(parsed) : Math.round(parsed * 10) / 10,
+    }));
+  }
+
   const indicatorButtons = [
-    ['ema20', 'EMA 20'],
-    ['ema50', 'EMA 50'],
+    ['ema20', `EMA ${indicatorSettings.emaFastPeriod}`],
+    ['ema50', `EMA ${indicatorSettings.emaSlowPeriod}`],
     ['vwap', 'VWAP'],
-    ['bollinger', 'BB 20,2'],
+    ['bollinger', `BB ${indicatorSettings.bollingerPeriod},${indicatorSettings.bollingerDeviations}`],
   ].map(([key, label]) => (
     <button key={key} className={'icon-tool ' + (indicators[key] ? 'active' : '')}
       onClick={() => setIndicators(current => ({ ...current, [key]: !current[key] }))}
       title={'Toggle ' + label}>{label}</button>
   ));
 
+  const indicatorSettingsPanel = <details className="chart-indicator-settings">
+    <summary>Params</summary>
+    <div className="chart-indicator-settings-menu">
+      <label>EMA fast<input aria-label="EMA fast period" type="number" min="2" max="200" step="1" value={indicatorSettings.emaFastPeriod}
+        onChange={event => updateIndicatorSetting('emaFastPeriod', event.target.value, 2, 200)}/></label>
+      <label>EMA slow<input aria-label="EMA slow period" type="number" min="2" max="200" step="1" value={indicatorSettings.emaSlowPeriod}
+        onChange={event => updateIndicatorSetting('emaSlowPeriod', event.target.value, 2, 200)}/></label>
+      <label>BB period<input aria-label="Bollinger period" type="number" min="5" max="100" step="1" value={indicatorSettings.bollingerPeriod}
+        onChange={event => updateIndicatorSetting('bollingerPeriod', event.target.value, 5, 100)}/></label>
+      <label>BB deviations<input aria-label="Bollinger deviations" type="number" min="0.5" max="4" step="0.1" value={indicatorSettings.bollingerDeviations}
+        onChange={event => updateIndicatorSetting('bollingerDeviations', event.target.value, 0.5, 4, false)}/></label>
+    </div>
+  </details>;
+
   if (!candles.length) {
     return <div className="chart-wrap">
       <div className="chart-toolbar">
         <div className="symbol-meta"><span className="symbol-mark">{stock.symbol.slice(0, 1)}</span><div><strong>{stock.symbol}</strong><small>{stock.name}</small></div></div>
         <div className="chart-tools">
-          {['5m', '15m', '1H', '4H', '1D'].map(value => <button key={value} onClick={() => setRange(value)} className={'time-btn ' + (range === value ? 'active' : '')}>{value}</button>)}{indicatorButtons}
+          {['5m', '15m', '1H', '4H', '1D'].map(value => <button key={value} onClick={() => setRange(value)} className={'time-btn ' + (range === value ? 'active' : '')}>{value}</button>)}{indicatorButtons}{indicatorSettingsPanel}
         </div>
       </div>
       <div className="empty-state">{chartSource === 'loading' ? 'Loading ' + (provider === 'yahoo' ? 'Yahoo Finance' : 'Upstox') + ' candles…' : 'No candle data returned by ' + (provider === 'yahoo' ? 'Yahoo Finance' : 'Upstox') + '. Switch providers or choose another interval. No sample candles are displayed.'}</div>
@@ -237,10 +278,10 @@ export default function PriceChart({ stock, provider }) {
     ...manualDrawings.flatMap(drawing => [Number(drawing.p1), Number(drawing.p2)]),
     ...reviewAnnotations.map(annotation => Number(annotation.price)),
   ].filter(Number.isFinite);
-  const ema20 = emaSeries(candles, 20);
-  const ema50 = emaSeries(candles, 50);
+  const ema20 = emaSeries(candles, indicatorSettings.emaFastPeriod);
+  const ema50 = emaSeries(candles, indicatorSettings.emaSlowPeriod);
   const vwap = range === '1D' ? candles.map(() => null) : sessionVwapSeries(candles);
-  const bollinger = bollingerSeries(candles);
+  const bollinger = bollingerSeries(candles, indicatorSettings.bollingerPeriod, indicatorSettings.bollingerDeviations);
   const visibleIndicatorValues = [
     ...(indicators.ema20 ? ema20 : []),
     ...(indicators.ema50 ? ema50 : []),
@@ -313,7 +354,7 @@ export default function PriceChart({ stock, provider }) {
     <div className="chart-toolbar">
       <div className="symbol-meta"><span className="symbol-mark">{stock.symbol.slice(0, 1)}</span><div><strong>{stock.symbol}</strong><small>{stock.name}</small></div></div>
       <div className="chart-tools">
-        {['5m', '15m', '1H', '4H', '1D'].map(value => <button key={value} onClick={() => setRange(value)} className={'time-btn ' + (range === value ? 'active' : '')}>{value}</button>)}{indicatorButtons}
+        {['5m', '15m', '1H', '4H', '1D'].map(value => <button key={value} onClick={() => setRange(value)} className={'time-btn ' + (range === value ? 'active' : '')}>{value}</button>)}{indicatorButtons}{indicatorSettingsPanel}
         <button className={'icon-tool ' + (showZones ? 'active' : '')} onClick={() => setShowZones(value => !value)} title="Toggle smart money overlays">OB</button>
         {[
           ['horizontal', 'Level'],
@@ -327,7 +368,7 @@ export default function PriceChart({ stock, provider }) {
           disabled={!manualLevels.length && !manualDrawings.length} title="Clear saved drawings and horizontal levels">Clear</button>
       </div>
     </div>
-    <div className="chart-legend"><span><i className="dot green"/> Bullish candle</span><span><i className="dot red"/> Bearish candle</span><span><i className="legend-zone"/> Order block</span><span><i className="legend-fvg"/> FVG</span><span><i className="legend-break"/> BOS / CHoCH</span>{reviewAnnotations.length > 0 && <span>Saved SMC review levels</span>}{indicators.ema20 && <span>EMA 20</span>}{indicators.ema50 && <span>EMA 50</span>}{indicators.vwap && <span>Session VWAP</span>}{indicators.bollinger && <span>BB (20,2)</span>}</div>
+    <div className="chart-legend"><span><i className="dot green"/> Bullish candle</span><span><i className="dot red"/> Bearish candle</span><span><i className="legend-zone"/> Order block</span><span><i className="legend-fvg"/> FVG</span><span><i className="legend-break"/> BOS / CHoCH</span>{reviewAnnotations.length > 0 && <span>Saved SMC review levels</span>}{indicators.ema20 && <span>EMA {indicatorSettings.emaFastPeriod}</span>}{indicators.ema50 && <span>EMA {indicatorSettings.emaSlowPeriod}</span>}{indicators.vwap && <span>Session VWAP</span>}{indicators.bollinger && <span>BB ({indicatorSettings.bollingerPeriod},{indicatorSettings.bollingerDeviations})</span>}</div>
     {drawingTool !== 'none' && <div className="chart-foot"><span>{drawingAnchor ? 'SECOND POINT · Click another candle/price point to finish the ' + drawingTool + '.' : drawingTool === 'horizontal' ? 'LEVEL TOOL · Click once inside the price area.' : drawingTool.toUpperCase() + ' TOOL · Click two points inside the price area.'}</span></div>}
     {crosshairCandle && <div className="chart-foot"><span>{crosshairCandle.time || 'Selected candle'} · O {Number(crosshairCandle.open).toFixed(2)} H {Number(crosshairCandle.high).toFixed(2)} L {Number(crosshairCandle.low).toFixed(2)} C {Number(crosshairCandle.close).toFixed(2)} · Cursor ₹{crosshair.price.toFixed(2)}</span></div>}
     <svg className="price-svg" viewBox={'0 0 ' + w + ' ' + h} role="img" aria-label={stock.symbol + ' candlestick chart'}
