@@ -1067,6 +1067,17 @@ class UpstoxV3FundsAndMarginAdapterTests(SimpleTestCase):
         with self.assertRaisesMessage(MarketDataError, 'UPSTOX_ACCESS_TOKEN is not configured'):
             provider.funds_and_margin_v3()
 
+    def test_funds_v3_explains_documented_maintenance_window(self):
+        from requests import HTTPError
+        provider = UpstoxMarketDataProvider()
+        provider.access_token = 'test-token'
+        response = Mock()
+        response.status_code = 423
+        response.raise_for_status.side_effect = HTTPError(response=response)
+        provider.session.get = Mock(return_value=response)
+        with self.assertRaisesMessage(MarketDataError, '12:00 AM–5:30 AM IST'):
+            provider.funds_and_margin_v3()
+
     def test_funds_v3_rejects_malformed_breakdown(self):
         provider = UpstoxMarketDataProvider()
         provider.access_token = 'test-token'
