@@ -1352,7 +1352,8 @@ class EncryptedTradeXBackupTests(SimpleTestCase):
             payload = bytearray(encrypted.read_bytes())
             payload[24] ^= 0x01
             encrypted.write_bytes(payload)
-            with self.assertRaises(Exception):
+            from cryptography.exceptions import InvalidTag
+            with self.assertRaises(InvalidTag):
                 _decrypt_file(encrypted, restored, key)
             self.assertFalse(restored.exists())
 
