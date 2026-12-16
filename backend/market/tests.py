@@ -1062,7 +1062,7 @@ class UpstoxFODerivativesAdapterTests(SimpleTestCase):
     def tearDown(self):
         cache.clear()
 
-    def test_option_contract_master_filters_supported_equity_and_index_derivatives(self):
+    def test_option_contract_master_filters_supported_equity_index_currency_and_commodity_derivatives(self):
         import gzip
         import json
         provider = UpstoxMarketDataProvider()
@@ -1085,16 +1085,28 @@ class UpstoxFODerivativesAdapterTests(SimpleTestCase):
                 'underlying_type': 'COM', 'underlying_key': 'MCX_COM|GOLD',
                 'underlying_symbol': 'GOLD', 'expiry': '2027-01-28',
             },
+            {
+                'segment': 'NCD_FO', 'instrument_type': 'FUT', 'instrument_key': 'NCD_FO|USDINR',
+                'underlying_type': 'CUR', 'underlying_key': 'NSE_CUR|USDINR',
+                'underlying_symbol': 'USDINR', 'expiry': '2027-01-28',
+            },
+            {
+                'segment': 'BCD_FO', 'instrument_type': 'FUT', 'instrument_key': 'BCD_FO|EURINR',
+                'underlying_type': 'CUR', 'underlying_key': 'BSE_CUR|EURINR',
+                'underlying_symbol': 'EURINR', 'expiry': '2027-01-28',
+            },
         ]
         response = Mock()
         response.content = gzip.compress(json.dumps(rows).encode())
         response.raise_for_status = Mock()
         provider.session.get = Mock(return_value=response)
 
-        result = provider.option_contracts_for_keys(['NSE_FO|OPT1', 'NSE_FO|FUT1', 'MCX_FO|GOLD'])
+        result = provider.option_contracts_for_keys(['NSE_FO|OPT1', 'NSE_FO|FUT1', 'MCX_FO|GOLD', 'NCD_FO|USDINR', 'BCD_FO|EURINR'])
 
-        self.assertEqual(set(result), {'NSE_FO|OPT1', 'NSE_FO|FUT1'})
+        self.assertEqual(set(result), {'NSE_FO|OPT1', 'NSE_FO|FUT1', 'MCX_FO|GOLD', 'NCD_FO|USDINR', 'BCD_FO|EURINR'})
         self.assertEqual(result['NSE_FO|OPT1']['expiry'], '2027-01-28')
+        self.assertEqual(result['MCX_FO|GOLD']['underlying_type'], 'COM')
+        self.assertEqual(result['NCD_FO|USDINR']['underlying_type'], 'CUR')
         provider.session.get.assert_called_once()
 
     def test_option_greeks_are_requested_in_batches_of_fifty(self):
