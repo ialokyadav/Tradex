@@ -117,3 +117,5 @@
 @media(max-width:760px){.activity-heading{align-items:stretch;flex-direction:column}.activity-filters{align-items:stretch;flex-direction:column}.activity-filters .select-dark{width:100%}.activity-event{grid-template-columns:1fr auto;gap:6px}.activity-event-type{grid-column:1}.activity-event-main{grid-column:1/-1}.activity-event time{grid-column:2;grid-row:1}.activity-actions{justify-content:flex-start}}
 
 .options-chain-freshness{color:#8da3ba;font:700 8px 'DM Mono',monospace;letter-spacing:.4px;white-space:nowrap}.options-chain-freshness.stale{color:#e0ad60}.options-refresh-warning{margin:8px 0;padding:9px 11px;border:1px solid #6a4b2a;border-radius:6px;background:#241b12;color:#e5b777;font-size:10px}
+
+.options-scanner-freshness{color:#8da3ba;font:700 8px 'DM Mono',monospace;letter-spacing:.4px;white-space:nowrap}.options-scanner-freshness.stale{color:#e0ad60}
