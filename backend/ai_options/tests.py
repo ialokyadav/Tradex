@@ -2404,8 +2404,7 @@ class MultiAssetMarginContractMasterAPITests(TestCase):
             {'instrument_key': 'NSE_FO|GSEC', 'trading_symbol': 'GSEC FUT', 'segment': 'NSE_FO', 'underlying_type': 'IRD', 'instrument_type': 'FUT', 'expiry': (today + timedelta(days=30)).isoformat(), 'lot_size': 1},
             {'instrument_key': 'MCX_FO|OLD', 'trading_symbol': 'OLD FUT', 'segment': 'MCX_FO', 'underlying_type': 'COM', 'instrument_type': 'FUT', 'expiry': (today - timedelta(days=1)).isoformat(), 'lot_size': 1},
         ]
-        client = APIClient()
-        response = client.get('/api/options/contracts/?provider=upstox&scope=margin')
+        response = APIClient().get('/api/options/contracts/?provider=upstox&scope=margin')
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.data['contract_count'], 3)
         self.assertEqual(
@@ -2414,8 +2413,7 @@ class MultiAssetMarginContractMasterAPITests(TestCase):
         )
 
     def test_margin_scope_rejects_yahoo(self):
-        client = APIClient()
-        response = client.get('/api/options/contracts/?provider=yahoo&scope=margin')
+        response = APIClient().get('/api/options/contracts/?provider=yahoo&scope=margin')
         self.assertEqual(response.status_code, 400)
 
 
