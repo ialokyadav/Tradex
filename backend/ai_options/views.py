@@ -1624,6 +1624,141 @@ class OptionTradeDeleteView(APIView):
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
+class BrokerHistoricalTradesView(APIView):
+    """Authenticated read-only Upstox executed-trade history with bounded pagination."""
+    permission_classes = [IsAuthenticated, IsBrokerAccountUser]
+
+    def get(self, request):
+        provider_name = str(request.query_params.get('provider', 'upstox')).lower()
+        if provider_name != 'upstox':
+            return Response({
+                'source': provider_name,
+                'status': 'UNAVAILABLE',
+                'detail': 'Broker executed-trade history is available only from Upstox. Yahoo Finance has no personal broker fills API.',
+            }, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            start_date = date.fromisoformat(str(request.query_params.get('start_date', '')))
+            end_date = date.fromisoformat(str(request.query_params.get('end_date', '')))
+        except ValueError:
+            return Response({'detail': 'Provide start_date and end_date in YYYY-MM-DD format.'}, status=status.HTTP_400_BAD_REQUEST)
+        today = date.today()
+        current_fy_start = date(today.year if today.month >= 4 else today.year - 1, 4, 1)
+        earliest_allowed = date(current_fy_start.year - 2, 4, 1)
+        if start_date > end_date or end_date > today or start_date < earliest_allowed:
+            return Response({
+                'detail': f'Date range must be ordered, not future-dated, and within the last three financial years (from {earliest_allowed.isoformat()}).',
+            }, status=status.HTTP_400_BAD_REQUEST)
+        segment = str(request.query_params.get('segment', '')).upper().strip()
+        if segment and segment not in ('EQ', 'FO', 'COM', 'CD', 'MF'):
+            return Response({'detail': 'segment must be EQ, FO, COM, CD or MF.'}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            page_number = int(request.query_params.get('page_number', '1'))
+            page_size = int(request.query_params.get('page_size', '100'))
+        except (TypeError, ValueError):
+            return Response({'detail': 'page_number and page_size must be integers.'}, status=status.HTTP_400_BAD_REQUEST)
+        if page_number < 1 or page_number > 10000 or page_size < 1 or page_size > 500:
+            return Response({'detail': 'page_number must be 1–10000 and page_size must be 1–500.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            result = get_provider('upstox').historical_trades(
+                start_date=start_date.isoformat(),
+                end_date=end_date.isoformat(),
+                segment=segment or None,
+                page_number=page_number,
+                page_size=page_size,
+            )
+            raw_trades = result.get('trades') or []
+            if not isinstance(raw_trades, list):
+                raise MarketDataError('Upstox historical-trades data is not a list.')
+            trades = []
+            skipped = []
+            for index, item in enumerate(raw_trades):
+                if not isinstance(item, dict):
+                    skipped.append({'row': index, 'reason': 'Malformed trade row.'})
+                    continue
+                try:
+                    trade_date = date.fromisoformat(str(item.get('trade_date') or ''))
+                    quantity_decimal = Decimal(str(item.get('quantity')))
+                    price_decimal = Decimal(str(item.get('price')))
+                    if not quantity_decimal.is_finite() or quantity_decimal != quantity_decimal.to_integral_value() or quantity_decimal <= 0:
+                        raise InvalidOperation
+                    if not price_decimal.is_finite() or price_decimal <= 0:
+                        raise InvalidOperation
+                    quantity = int(quantity_decimal)
+                    price = float(price_decimal)
+                    if not math.isfinite(price):
+                        raise InvalidOperation
+                    transaction_type = str(item.get('transaction_type') or '').upper()
+                    if transaction_type not in ('BUY', 'SELL'):
+                        raise InvalidOperation
+                    amount = None
+                    if item.get('amount') not in (None, ''):
+                        amount_decimal = Decimal(str(item['amount']))
+                        if not amount_decimal.is_finite():
+                            raise InvalidOperation
+                        amount = float(amount_decimal)
+                        if not math.isfinite(amount):
+                            raise InvalidOperation
+                    strike = None
+                    if item.get('strike_price') not in (None, ''):
+                        strike_decimal = Decimal(str(item['strike_price']))
+                        if not strike_decimal.is_finite():
+                            raise InvalidOperation
+                        strike = float(strike_decimal)
+                        if not math.isfinite(strike):
+                            raise InvalidOperation
+                    expiry = str(item.get('expiry') or '').strip() or None
+                    if expiry:
+                        expiry = date.fromisoformat(expiry).isoformat()
+                except (InvalidOperation, TypeError, ValueError, OverflowError):
+                    skipped.append({'row': index, 'trade_id': str(item.get('trade_id') or ''), 'reason': 'Trade date, quantity, price, side or optional numeric fields failed validation.'})
+                    continue
+                trades.append({
+                    'trade_id': str(item.get('trade_id') or ''),
+                    'trade_date': trade_date.isoformat(),
+                    'exchange': str(item.get('exchange') or ''),
+                    'segment': str(item.get('segment') or segment),
+                    'transaction_type': transaction_type,
+                    'quantity': quantity,
+                    'price': price,
+                    'amount': amount,
+                    'scrip_name': str(item.get('scrip_name') or ''),
+                    'symbol': str(item.get('symbol') or ''),
+                    'option_type': str(item.get('option_type') or ''),
+                    'strike_price': strike,
+                    'expiry': expiry,
+                    'isin': str(item.get('isin') or ''),
+                    'instrument_token': str(item.get('instrument_token') or ''),
+                })
+            metadata = result.get('metadata') or {}
+            page = metadata.get('page') if isinstance(metadata, dict) else {}
+            if not isinstance(page, dict):
+                page = {}
+            pagination = {
+                'page_number': int(page.get('page_number') or page_number),
+                'page_size': int(page.get('page_size') or page_size),
+                'total_records': page.get('total_records'),
+                'total_pages': page.get('total_pages'),
+            }
+            return Response({
+                'source': 'upstox',
+                'status': 'PARTIAL' if skipped else 'AVAILABLE',
+                'query': {
+                    'start_date': start_date.isoformat(),
+                    'end_date': end_date.isoformat(),
+                    'segment': segment or 'ALL',
+                },
+                'pagination': pagination,
+                'trade_count': len(trades),
+                'trades': trades,
+                'skipped_rows': skipped,
+                'disclaimer': 'These are broker-reported executed trade fills. Partial executions may appear as separate trades. This endpoint does not calculate realised P&L, charges or tax lots and does not place or modify orders.',
+            })
+        except MarketDataError as exc:
+            return Response({'source': 'upstox', 'status': 'UNAVAILABLE', 'detail': str(exc)},
+                            status=status.HTTP_503_SERVICE_UNAVAILABLE)
+
+
 class BrokerPortfolioFundsView(APIView):
     """Authenticated read-only account funds and margin breakdown from Upstox V3."""
     permission_classes = [IsAuthenticated, IsBrokerAccountUser]
