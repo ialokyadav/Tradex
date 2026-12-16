@@ -157,7 +157,12 @@ export default function PriceChart({ stock, provider, sharedCrosshairTime = null
             }
           })
           .catch(() => {
-            if (alive) { setCandles([]); setChartSource('unavailable'); }
+            if (alive && !historyExpandedRef.current) {
+              setCandles([]);
+              setNextBefore(null);
+              setHasMoreCandles(false);
+              setChartSource('unavailable');
+            }
           });
       }
       const token = localStorage.getItem('tradex_token');
