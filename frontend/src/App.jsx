@@ -135,7 +135,7 @@ function MarketStreamPanel({ provider, user }) {
         upstreamAvailable = ['CONNECTED', 'DEGRADED'].includes(data.status);
         if (upstreamAvailable) connect(allowedInstruments);
         else {
-          if (socket && socket.readyState < WebSocket.CLOSING) socket.close(1012, 'Upstream worker unavailable');
+          if (socket && socket.readyState < WebSocket.CLOSING) socket.close(4001, 'Upstream worker unavailable');
           else if (!connecting) setSocketState(data.status || 'NOT_RUNNING');
         }
       } catch (err) {
