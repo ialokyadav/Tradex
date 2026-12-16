@@ -2333,12 +2333,12 @@ class MultiAssetMarginContractMasterAPITests(TestCase):
     def test_margin_scope_returns_only_live_supported_contract_types(self, get_provider_mock):
         today = date.today()
         get_provider_mock.return_value.option_contract_master.return_value = [
-            {'instrument_key': 'NSE_FO|NIFTYCE', 'trading_symbol': 'NIFTY CE', 'segment': 'NSE_FO', 'underlying_type': 'INDEX', 'instrument_type': 'CE', 'expiry': (today + timedelta(days=7)).isoformat(), 'lot_size': 25},, 'freeze_quantity': 100
-            {'instrument_key': 'MCX_FO|GOLD', 'trading_symbol': 'GOLD FUT', 'segment': 'MCX_FO', 'underlying_type': 'COM', 'instrument_type': 'FUT', 'expiry': (today + timedelta(days=14)).isoformat(), 'lot_size': 1},, 'freeze_quantity': 100
-            {'instrument_key': 'NCD_FO|USDINR', 'trading_symbol': 'USDINR FUT', 'segment': 'NCD_FO', 'underlying_type': 'CUR', 'instrument_type': 'FUT', 'expiry': (today + timedelta(days=21)).isoformat(), 'lot_size': 1},, 'freeze_quantity': 100
-            {'instrument_key': 'MCX_FO|GOLDCE', 'trading_symbol': 'GOLD CE', 'segment': 'MCX_FO', 'underlying_type': 'COM', 'instrument_type': 'CE', 'expiry': (today + timedelta(days=14)).isoformat(), 'lot_size': 1},
-            {'instrument_key': 'NSE_FO|GSEC', 'trading_symbol': 'GSEC FUT', 'segment': 'NSE_FO', 'underlying_type': 'IRD', 'instrument_type': 'FUT', 'expiry': (today + timedelta(days=30)).isoformat(), 'lot_size': 1},
-            {'instrument_key': 'MCX_FO|OLD', 'trading_symbol': 'OLD FUT', 'segment': 'MCX_FO', 'underlying_type': 'COM', 'instrument_type': 'FUT', 'expiry': (today - timedelta(days=1)).isoformat(), 'lot_size': 1},
+            {'instrument_key': 'NSE_FO|NIFTYCE', 'trading_symbol': 'NIFTY CE', 'segment': 'NSE_FO', 'underlying_type': 'INDEX', 'instrument_type': 'CE', 'expiry': (today + timedelta(days=7)).isoformat(), 'lot_size': 25, 'freeze_quantity': 100},
+            {'instrument_key': 'MCX_FO|GOLD', 'trading_symbol': 'GOLD FUT', 'segment': 'MCX_FO', 'underlying_type': 'COM', 'instrument_type': 'FUT', 'expiry': (today + timedelta(days=14)).isoformat(), 'lot_size': 1, 'freeze_quantity': 100},
+            {'instrument_key': 'NCD_FO|USDINR', 'trading_symbol': 'USDINR FUT', 'segment': 'NCD_FO', 'underlying_type': 'CUR', 'instrument_type': 'FUT', 'expiry': (today + timedelta(days=21)).isoformat(), 'lot_size': 1, 'freeze_quantity': 100},
+            {'instrument_key': 'MCX_FO|GOLDCE', 'trading_symbol': 'GOLD CE', 'segment': 'MCX_FO', 'underlying_type': 'COM', 'instrument_type': 'CE', 'expiry': (today + timedelta(days=14)).isoformat(), 'lot_size': 1, 'freeze_quantity': 100},
+            {'instrument_key': 'NSE_FO|GSEC', 'trading_symbol': 'GSEC FUT', 'segment': 'NSE_FO', 'underlying_type': 'IRD', 'instrument_type': 'FUT', 'expiry': (today + timedelta(days=30)).isoformat(), 'lot_size': 1, 'freeze_quantity': 100},
+            {'instrument_key': 'MCX_FO|OLD', 'trading_symbol': 'OLD FUT', 'segment': 'MCX_FO', 'underlying_type': 'COM', 'instrument_type': 'FUT', 'expiry': (today - timedelta(days=1)).isoformat(), 'lot_size': 1, 'freeze_quantity': 100},
         ]
         response = APIClient().get('/api/options/contracts/?provider=upstox&scope=margin')
         self.assertEqual(response.status_code, 200)
