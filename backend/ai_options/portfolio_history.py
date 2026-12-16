@@ -193,11 +193,13 @@ def broker_equity_historical_var():
         for item in current.get('positions') or []:
             try:
                 price = float(item.get('last_price'))
-                if item.get('instrument_key') and item.get('history_var_eligible', True) and isfinite(price) and price > 0:
+                if item.get('instrument_key') and isfinite(price) and price > 0:
                     current_prices[str(item['instrument_key'])] = {
                         'price': price,
                         'quote_unit': str(item.get('price_quote_unit') or '').strip(),
                         'asset_class': item.get('asset_class') or '',
+                        'history_var_eligible': item.get('history_var_eligible', True),
+                        'history_exclusion_reason': item.get('history_exclusion_reason') or '',
                     }
             except (TypeError, ValueError, OverflowError):
                 continue
@@ -225,6 +227,9 @@ def broker_equity_historical_var():
             prior_gross += exposure
             current_mark = current_prices.get(key)
             if current_mark is None:
+                continue
+            if not current_mark['history_var_eligible']:
+                interval_history_exclusions.append({'instrument': item.get('trading_symbol') or key, 'reason': current_mark['history_exclusion_reason'] or 'Current contract mark is not eligible for historical VaR.'})
                 continue
             old_quote_unit = str(item.get('price_quote_unit') or '').strip()
             if asset_class in ('COMMODITY_FUTURE', 'CURRENCY_FUTURE') and (not old_quote_unit or current_mark['quote_unit'] != old_quote_unit or current_mark['asset_class'] != asset_class):
