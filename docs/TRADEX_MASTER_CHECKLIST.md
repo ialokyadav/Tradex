@@ -60,7 +60,7 @@ Legend:
 - [x] Timestamp-aware NSE session context: current/previous session high-low, 15-minute opening range and sweeps of previous-session extremes where provider timestamps support it.
 - [~] Broader time-of-day windows for non-NSE sessions and richer multi-session profiles remain pending.
 - [x] Cost-aware OB-retest backtest accepts explicit round-trip spread, per-side slippage, per-unit fees, point value, risk budget and quantity step; reports gross/net R and P&L.
-- [~] Historical bid/ask, queue position, actual fills, liquidity, partial fills, corporate actions and survivorship bias remain unmodeled; costs are user-entered assumptions.
+- [~] Historical bid/ask, queue position, liquidity, partial-fill execution simulation, corporate actions and survivorship bias remain unmodeled; actual Upstox fills are now viewable from the broker's historical-trades API, while costs remain user-entered assumptions.
 - [x] User-scoped SMC event alerts, trigger history and opt-in email delivery use the shared alert subsystem.
 - [x] Add authenticated user-scoped SMC review journal with provider-derived event snapshots, thesis, invalidation condition, tags, outcome, review status and notes.
 - [x] Add a separate market-follow-through measure from the next 2–50 provider candles after capture; report favourable/adverse/flat against the saved directional bias without changing the manual outcome.
@@ -104,7 +104,7 @@ Legend:
 - [~] Separate volatility forecasting, confidence intervals, calibration, regime detection and model-drift monitoring remain pending.
 - [x] User-scoped paper-signal ledger stores CE/PE recommendation snapshots and tracks subsequent NIFTY underlying direction over a configurable candle horizon.
 - [x] Track distinct post-signal fresh V3 option bid snapshots for the same instrument key against the captured entry ask; calculate premium mark-change percentage and positive/negative/flat status after the configured observation horizon.
-- [~] Premium tracking is an indicative bid-vs-ask mark comparison, not execution/fills, net P&L or realized returns; charges, quantity, slippage and prediction attribution to journal fills remain pending.
+- [~] Premium tracking remains an indicative bid-vs-ask mark comparison, not execution/fills, net P&L or realised returns. Read-only Upstox executed fills are available in Broker Fills; linking fills into the journal and computing charge/slippage-aware realised P&L and prediction attribution remain pending.
 - [x] Recommendation requires fresh Upstox V3 Full Market Quotes snapshots (default max age 60 seconds), positive/non-crossed bid/ask, configured spread ceiling, displayed depth, traded volume and OI.
 - [x] Recommendation requires all five option Greeks (IV, delta, gamma, theta, vega) to be present and within valid ranges; missing or invalid fields force NO TRADE.
 - [x] UI displays exchange snapshot timestamp/age, spread, depth, volume/OI and all five Greeks; option-chain retrieval time is not substituted for quote freshness.
@@ -211,3 +211,5 @@ This branch is a substantial enterprise-grade private trading workstation founda
 - [x] Add authenticated Upstox Fund and Margin V3 account snapshot with cash and pledged available-to-trade balances, margin-used breakdown, realised/unrealised loss, unsettled profit and unavailable pledged collateral; validate numeric fields, retain unknown values as unavailable (never zero-fill), and report the documented 12:00 AM–5:30 AM IST maintenance window.
 
 - [x] Add a broker margin cross-check that compares only a complete Upstox open-F&O calculator estimate with broker-reported cash plus pledged margin-used totals; partial estimates are withheld and the UI explains why account-used margin can differ (orders, delivery, MTF and account activity).
+
+- [x] Add a read-only Broker Fills workspace backed by Upstox historical trades across EQ/FO/COM/CD/MF, with 3-financial-year date validation, segment filters, pagination, per-row validation and explicit no-P&L/no-tax-lot limitations.
