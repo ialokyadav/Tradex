@@ -117,6 +117,8 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
   const [riskContext, setRiskContext] = useState(null);
   const [brokerFundsMargin, setBrokerFundsMargin] = useState(null);
   const [brokerFundsMarginLoading, setBrokerFundsMarginLoading] = useState(false);
+  const [brokerStressCoverage, setBrokerStressCoverage] = useState(null);
+  const [brokerStressCoverageLoading, setBrokerStressCoverageLoading] = useState(false);
   const [riskPolicySaving, setRiskPolicySaving] = useState(false);
   const [riskPresets, setRiskPresets] = useState([]);
   const [riskPresetName, setRiskPresetName] = useState('');
@@ -1013,6 +1015,22 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
     finally { setMultiAssetMarginLoading(false); }
   }
 
+  async function loadBrokerStressCoverage() {
+    const token = localStorage.getItem('tradex_token');
+    if (!token) { setError('Sign in to compare portfolio stress with your available funds.'); return; }
+    if (provider !== 'upstox') { setError('Switch to Upstox to calculate broker stress coverage.'); return; }
+    setBrokerStressCoverageLoading(true); setBrokerStressCoverage(null); setError('');
+    try {
+      const response = await fetch(\`\${API}/api/options/portfolio/broker/stress-coverage/\`, {
+        headers: { Authorization: \`Token \${token}\` },
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Broker stress coverage unavailable.');
+      setBrokerStressCoverage(data);
+    } catch (err) { setError(err.message); }
+    finally { setBrokerStressCoverageLoading(false); }
+  }
+
   async function loadBrokerFundsMargin() {
     const token = localStorage.getItem('tradex_token');
     if (!token) { setError('Sign in to view your Upstox account funds and margin.'); return; }
@@ -1687,6 +1705,23 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
           <p className="options-footnote">{brokerFundsMargin.method} {brokerFundsMargin.limitations?.join(' ')}</p>
           <p className="options-footnote">Captured {brokerFundsMargin.captured_at ? new Date(brokerFundsMargin.captured_at).toLocaleTimeString('en-IN') : '—'} · {brokerFundsMargin.source?.toUpperCase()}.</p>
         </> : <div className="options-empty">{brokerFundsMargin.detail || 'Funds and margin data is incomplete.'}{brokerFundsMargin.missing_fields?.length ? <p>Missing: {brokerFundsMargin.missing_fields.join(', ')}</p> : null}</div> : <div className="options-empty">Refresh to retrieve the actual Upstox funds and margin snapshot. This does not place or modify orders.</div>}
+      </section>
+
+      <section className="options-risk-policy">
+        <div className="options-panel-heading"><div><h3>Stress loss vs available funds</h3><p>Compare deterministic cross-asset stress losses with the current Upstox available-to-trade balance. This is a coverage indicator, not a margin-call or liquidation prediction.</p></div><button type="button" onClick={loadBrokerStressCoverage} disabled={brokerStressCoverageLoading || provider !== 'upstox'}>{brokerStressCoverageLoading ? 'Calculating…' : 'Run stress coverage'}</button></div>
+        {brokerStressCoverage && brokerStressCoverage.status === 'AVAILABLE' ? <>
+          <div className="options-kpis">
+            <div><small>AVAILABLE TO TRADE</small><b>{money(brokerStressCoverage.available_to_trade)}</b></div>
+            <div><small>WORST TESTED LOSS</small><b className="negative">{money(brokerStressCoverage.worst_scenario?.stress_loss)}</b></div>
+            <div><small>INDICATIVE REMAINING BUFFER</small><b className={brokerStressCoverage.worst_scenario?.indicative_remaining_buffer >= 0 ? 'positive' : 'negative'}>{money(brokerStressCoverage.worst_scenario?.indicative_remaining_buffer)}</b></div>
+            <div><small>WORST SCENARIO</small><b>{brokerStressCoverage.worst_scenario?.name || '—'}</b></div>
+          </div>
+          <div className="options-table-wrap"><table className="options-table"><thead><tr><th>SCENARIO</th><th>ESTIMATED LOSS</th><th>LOSS / AVAILABLE</th><th>INDICATIVE BUFFER</th><th>STATUS</th></tr></thead><tbody>
+            {brokerStressCoverage.scenarios.map(item=><tr key={item.id}><td>{item.name}</td><td>{money(item.stress_loss)}</td><td>{item.loss_to_available_percent == null ? '—' : fmt(item.loss_to_available_percent)+'%'}</td><td className={item.indicative_remaining_buffer >= 0 ? 'positive' : 'negative'}>{money(item.indicative_remaining_buffer)}</td><td>{item.status}</td></tr>)}
+          </tbody></table></div>
+          <p className="options-footnote">{brokerStressCoverage.method} {brokerStressCoverage.limitations?.join(' ')}</p>
+          <p className="options-footnote">Captured {brokerStressCoverage.captured_at ? new Date(brokerStressCoverage.captured_at).toLocaleTimeString('en-IN') : '—'} · {brokerStressCoverage.disclaimer}</p>
+        </> : brokerStressCoverage ? <div className="options-empty">{brokerStressCoverage.detail || 'Stress coverage is unavailable because funds or portfolio stress inputs are incomplete.'}</div> : <div className="options-empty">Run the calculation to compare your actual broker funds with the tested cross-asset scenarios.</div>}
       </section>
 
       <section className="options-risk-policy">
