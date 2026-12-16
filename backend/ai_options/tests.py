@@ -2945,6 +2945,7 @@ class BrokerPortfolioHistoryTests(SimpleTestCase):
                 self.assertEqual(result['observations'], 1)
                 interval = result['recent_intervals'][0]
                 self.assertEqual(interval['positions_marked'], 3)
+                self.assertAlmostEqual(interval['gross_normalized_return_percent'], 1.1424, places=4)
                 self.assertEqual(interval['asset_class_positions'], {
                     'CASH_EQUITY_ETF': 1,
                     'COMMODITY_FUTURE': 1,
