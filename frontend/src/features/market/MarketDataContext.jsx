@@ -2,7 +2,7 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 
 const MarketDataContext = createContext(null);
 const API = import.meta.env.VITE_API_BASE || '';
-import { chunkInstrumentKeys } from './marketDataUtils.js';
+import { chunkInstrumentKeys, isFreshMarketTick } from './marketDataUtils.js';
 
 export function MarketDataProvider({ provider, user, children }) {
   const [worker, setWorker] = useState(null);
@@ -133,9 +133,15 @@ export function MarketDataProvider({ provider, user, children }) {
 
   const getTick = useCallback(instrumentKey => instrumentKey ? ticks[instrumentKey] || null : null, [ticks]);
   const value = useMemo(() => {
-    const lastTickAt = worker?.last_tick_at ? new Date(worker.last_tick_at) : null;
-    const tickAgeSeconds = lastTickAt && Number.isFinite(lastTickAt.getTime())
-      ? Math.max(0, Math.floor((Date.now() - lastTickAt.getTime()) / 1000)) : null;
+    const now = Date.now();
+    const tickRows = Object.values(ticks);
+    const freshTickCount = tickRows.filter(tick => isFreshMarketTick(tick, now)).length;
+    const latestBrowserTick = tickRows.reduce((latest, tick) => {
+      const timestamp = tick?.received_at ? new Date(tick.received_at).getTime() : NaN;
+      return Number.isFinite(timestamp) && (!latest || timestamp > latest.getTime()) ? new Date(timestamp) : latest;
+    }, null);
+    const tickAgeSeconds = latestBrowserTick
+      ? Math.max(0, Math.floor((now - latestBrowserTick.getTime()) / 1000)) : null;
     return {
       provider,
       worker,
@@ -143,9 +149,11 @@ export function MarketDataProvider({ provider, user, children }) {
       ticks,
       getTick,
       error,
+      freshTickCount,
+      latestBrowserTickAt: latestBrowserTick,
       tickAgeSeconds,
-      freshness: tickAgeSeconds == null ? 'NO TICK YET' : tickAgeSeconds <= 30 ? 'RECENT TICK' : 'STALE',
-      isLive: connectionStatus === 'LIVE' && tickAgeSeconds != null && tickAgeSeconds <= 30,
+      freshness: freshTickCount > 0 ? 'RECENT TICK' : tickAgeSeconds == null ? 'NO TICK YET' : 'STALE',
+      isLive: connectionStatus === 'LIVE' && freshTickCount > 0,
     };
   }, [provider, worker, connectionStatus, ticks, getTick, error]);
 
