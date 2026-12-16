@@ -76,6 +76,7 @@ Legend:
 - [x] Chain normalization, ATM strike, PCR, OI totals, highest OI strikes and max pain.
 - [x] Successful Upstox chain reads are stored as append-only snapshots with a 15-minute duplicate guard.
 - [x] Chain-history endpoint and UI for archived chain and selected contract history; history starts at the first local capture and does not backfill old exchange data.
+- [x] Options History has a persisted Off/1/5/15-minute refresh policy; while the history workspace is open, it requests a fresh Upstox chain before reloading the append-only archive, validates the response shape, prevents overlapping captures, preserves the last good archive on failure and rejects responses for superseded filters. Yahoo explicitly reports archived Upstox history as unsupported.
 - [x] Upstox option-contract master with CE/PE, expiry, strike, lot size, tick size, freeze quantity and validation.
 - [x] Contract Master has a separate persisted Off/1h/6h/12h/24h refresh policy, active only while its workspace is open; refreshes are Upstox-only, validate required contract fields and duplicate instrument keys, preserve the last valid snapshot on failure, and show data age/stale status. Yahoo explicitly reports unsupported contract data.
 - [x] Broker-returned Greeks where present and Black–Scholes–Merton Greek calculator.
