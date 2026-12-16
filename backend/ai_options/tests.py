@@ -2418,6 +2418,96 @@ class BrokerPortfolioMarginEstimateAPITests(TestCase):
         self.assertEqual(response.status_code, 403)
 
 
+class BrokerHistoricalTradesAPITests(TestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(
+            username='broker-trade-history', password='test-password-123', is_staff=True,
+        )
+        self.client = APIClient()
+        self.client.force_authenticate(user=self.user)
+        today = date.today()
+        self.end_date = today.isoformat()
+        fy_start = date(today.year if today.month >= 4 else today.year - 1, 4, 1)
+        self.start_date = fy_start.isoformat()
+
+    @patch('ai_options.views.get_provider')
+    def test_returns_validated_executed_fills_and_pagination(self, get_provider_mock):
+        get_provider_mock.return_value.historical_trades.return_value = {
+            'trades': [
+                {
+                    'trade_id': 'FILL-1', 'trade_date': self.end_date,
+                    'exchange': 'NFO', 'segment': 'FO', 'transaction_type': 'SELL',
+                    'quantity': 25, 'price': 120.5, 'amount': 3012.5,
+                    'scrip_name': 'NIFTY', 'symbol': 'NIFTY', 'option_type': 'CE',
+                    'strike_price': '25000', 'expiry': self.end_date,
+                    'isin': '', 'instrument_token': '',
+                },
+                {
+                    'trade_id': 'BROKEN', 'trade_date': self.end_date,
+                    'transaction_type': 'BUY', 'quantity': 0, 'price': 100,
+                },
+            ],
+            'metadata': {'page': {'page_number': 2, 'page_size': 100, 'total_records': 150, 'total_pages': 2}},
+        }
+
+        response = self.client.get(
+            f'/api/options/portfolio/broker/trades/?start_date={self.start_date}&end_date={self.end_date}&segment=FO&page_number=2&page_size=100'
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['status'], 'PARTIAL')
+        self.assertEqual(response.data['trade_count'], 1)
+        self.assertEqual(response.data['trades'][0]['trade_id'], 'FILL-1')
+        self.assertEqual(response.data['trades'][0]['transaction_type'], 'SELL')
+        self.assertEqual(response.data['pagination']['total_pages'], 2)
+        self.assertEqual(len(response.data['skipped_rows']), 1)
+        get_provider_mock.return_value.historical_trades.assert_called_once_with(
+            start_date=self.start_date,
+            end_date=self.end_date,
+            segment='FO',
+            page_number=2,
+            page_size=100,
+        )
+
+    @patch('ai_options.views.get_provider')
+    def test_rejects_date_ranges_outside_last_three_financial_years(self, get_provider_mock):
+        today = date.today()
+        fy_start = date(today.year if today.month >= 4 else today.year - 1, 4, 1)
+        too_old = date(fy_start.year - 3, 3, 31).isoformat()
+        response = self.client.get(
+            f'/api/options/portfolio/broker/trades/?start_date={too_old}&end_date={self.end_date}'
+        )
+        self.assertEqual(response.status_code, 400)
+        get_provider_mock.assert_not_called()
+
+    @patch('ai_options.views.get_provider')
+    def test_rejects_invalid_segment_and_oversized_page(self, get_provider_mock):
+        invalid_segment = self.client.get(
+            f'/api/options/portfolio/broker/trades/?start_date={self.start_date}&end_date={self.end_date}&segment=BAD'
+        )
+        oversized_page = self.client.get(
+            f'/api/options/portfolio/broker/trades/?start_date={self.start_date}&end_date={self.end_date}&page_size=501'
+        )
+        self.assertEqual(invalid_segment.status_code, 400)
+        self.assertEqual(oversized_page.status_code, 400)
+        get_provider_mock.assert_not_called()
+
+    @patch('ai_options.views.get_provider')
+    def test_yahoo_is_not_used_as_a_broker_fills_fallback(self, get_provider_mock):
+        response = self.client.get('/api/options/portfolio/broker/trades/?provider=yahoo')
+        self.assertEqual(response.status_code, 400)
+        get_provider_mock.assert_not_called()
+
+    def test_requires_authentication_and_broker_account_allowlist(self):
+        self.client.force_authenticate(user=None)
+        response = self.client.get('/api/options/portfolio/broker/trades/')
+        self.assertEqual(response.status_code, 401)
+        user = get_user_model().objects.create_user(username='untrusted-trade-history', password='test-password-123')
+        self.client.force_authenticate(user=user)
+        response = self.client.get('/api/options/portfolio/broker/trades/')
+        self.assertEqual(response.status_code, 403)
+
+
 class BrokerPortfolioFundsAPITests(TestCase):
     def setUp(self):
         self.user = get_user_model().objects.create_user(
