@@ -768,11 +768,20 @@ def build_cross_asset_exposure(equity_result, derivatives_result):
     for item in derivative_positions:
         value = float((item.get('exposure') or {}).get('delta_notional') or 0)
         underlying_type = str(item.get('underlying_type') or '').upper()
-        is_index = 'INDEX' in underlying_type or _normalized_sector_symbol(item.get('underlying_symbol')) in (
+        segment = str(item.get('segment') or '').upper()
+        if underlying_type == 'COM' or segment == 'MCX_FO':
+            asset_class = 'COMMODITY_DERIVATIVES'
+        elif underlying_type == 'CUR' or segment in ('NCD_FO', 'BCD_FO'):
+            asset_class = 'CURRENCY_DERIVATIVES'
+        elif underlying_type == 'IRD':
+            asset_class = 'INTEREST_RATE_DERIVATIVES'
+        elif 'INDEX' in underlying_type or _normalized_sector_symbol(item.get('underlying_symbol')) in (
             'NIFTY', 'NIFTY50', 'NIFTYBANK', 'BANKNIFTY', 'NIFTYIT',
             'NIFTYFINANCIALSERVICES', 'FINNIFTY', 'SENSEX',
-        )
-        asset_class = 'INDEX_DERIVATIVES' if is_index else 'EQUITY_DERIVATIVES'
+        ):
+            asset_class = 'INDEX_DERIVATIVES'
+        else:
+            asset_class = 'EQUITY_DERIVATIVES'
         buckets.append({
             'asset_class': asset_class,
             'instrument': item.get('trading_symbol'),
