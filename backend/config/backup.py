@@ -53,7 +53,7 @@ def _backup_key():
     try:
         key = base64.urlsafe_b64decode(encoded.encode('ascii'))
     except (binascii.Error, ValueError, UnicodeEncodeError) as exc:
-        raise RuntimeError('TRADEX_BACKUP_KEY must be a URL-safe base64 32-byte key.') from exc
+        raise RuntimeError('TRADEX_BACKUP_KEY must be URL-safe base64 and decode to exactly 32 bytes.') from exc
     if len(key) != 32:
         raise RuntimeError('TRADEX_BACKUP_KEY must decode to exactly 32 bytes.')
     return key
