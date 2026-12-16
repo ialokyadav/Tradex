@@ -340,13 +340,13 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
       const response = await fetch(`${API}/api/options/contracts/?${query}`);
       const data = await response.json();
       if (!response.ok) throw new Error(data.detail || 'Upstox contract master unavailable.');
-      if (!data || !Array.isArray(data.contracts) || !data.source || !String(data.source).toLowerCase().includes('upstox')) {
+      if (!data || !Array.isArray(data.contracts) || data.contracts.length === 0 || !data.source || !String(data.source).toLowerCase().includes('upstox')) {
         throw new Error('Contract master integrity check failed: expected an Upstox-sourced contract list.');
       }
       const keys = new Set();
       for (const item of data.contracts) {
         const valid = item && typeof item.instrument_key === 'string' && item.instrument_key.trim()
-          && typeof item.expiry === 'string' && /^\\d{4}-\\d{2}-\\d{2}$/.test(item.expiry)
+          && typeof item.expiry === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(item.expiry)
           && ['CE', 'PE'].includes(String(item.instrument_type).toUpperCase())
           && Number.isFinite(Number(item.strike_price)) && Number(item.strike_price) >= 0
           && Number.isFinite(Number(item.lot_size)) && Number(item.lot_size) > 0
