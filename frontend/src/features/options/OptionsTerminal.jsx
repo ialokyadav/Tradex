@@ -86,6 +86,16 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
   const [payoff, setPayoff] = useState(null);
   const [payoffRisk, setPayoffRisk] = useState(null);
   const [expiryData, setExpiryData] = useState(null);
+  const [expiryRefreshSeconds, setExpiryRefreshSeconds] = useState(() => {
+    try { return normalizeMarketWidgetRefreshInterval(localStorage.getItem('tradex_options_expiry_refresh_seconds'), provider); }
+    catch { return normalizeMarketWidgetRefreshInterval(null, provider); }
+  });
+  const [expiryUpdatedAt, setExpiryUpdatedAt] = useState(null);
+  const [expiryFreshnessNow, setExpiryFreshnessNow] = useState(Date.now());
+  const [expiryRefreshError, setExpiryRefreshError] = useState('');
+  const [expiryRefreshing, setExpiryRefreshing] = useState(false);
+  const [expiryLoading, setExpiryLoading] = useState(false);
+  const expiryRefreshInFlightRef = useRef(false);
   const [riskResult, setRiskResult] = useState(null);
   const [alerts, setAlerts] = useState([]);
   const [alertEvents, setAlertEvents] = useState([]);
@@ -923,7 +933,30 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
     return () => window.clearInterval(timer);
   }, [scannerUpdatedAt]);
 
+  useEffect(() => {
+    setExpiryRefreshSeconds(current => normalizeMarketWidgetRefreshInterval(current, provider));
+  }, [provider]);
+
+  useEffect(() => {
+    try { localStorage.setItem('tradex_options_expiry_refresh_seconds', String(expiryRefreshSeconds)); }
+    catch { /* Browser storage may be disabled. */ }
+  }, [expiryRefreshSeconds]);
+
+  useEffect(() => {
+    if (tab !== 'expiry' || expiryRefreshSeconds === 0 || !expiryData) return undefined;
+    const interval = normalizeMarketWidgetRefreshInterval(expiryRefreshSeconds, provider);
+    const timer = window.setInterval(() => loadExpiry({ silent: true }), interval * 1000);
+    return () => window.clearInterval(timer);
+  }, [tab, provider, expiry, expiryRefreshSeconds, expiryData, loadExpiry]);
+
+  useEffect(() => {
+    if (!expiryUpdatedAt) return undefined;
+    const timer = window.setInterval(() => setExpiryFreshnessNow(Date.now()), 10000);
+    return () => window.clearInterval(timer);
+  }, [expiryUpdatedAt]);
+
   const chainFreshness = getMarketWidgetFreshness(chainUpdatedAt, chainFreshnessNow, provider, Boolean(chain));
+  const expiryFreshness = getMarketWidgetFreshness(expiryUpdatedAt, expiryFreshnessNow, provider, Boolean(expiryData));
   const scannerFreshness = getMarketWidgetFreshness(scannerUpdatedAt, scannerFreshnessNow, provider, Boolean(scannerData));
 
   async function trainModel() {
@@ -937,10 +970,30 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
     finally { setTraining(false); }
   }
 
-  async function loadExpiry() {
-    setExpiryData(null); setError('');
-    try { const query = new URLSearchParams({ provider }); if (expiry) query.set('expiry', expiry); const response = await fetch(`${API}/api/options/expiry/?${query}`); const data = await response.json(); if (!response.ok) throw new Error(data.detail || 'Expiry analytics unavailable.'); setExpiryData(data); } catch (err) { setError(err.message); }
-  }
+  const loadExpiry = useCallback(async ({ silent = false } = {}) => {
+    if (expiryRefreshInFlightRef.current) return;
+    expiryRefreshInFlightRef.current = true;
+    if (silent) setExpiryRefreshing(true);
+    else { setExpiryLoading(true); setError(''); }
+    setExpiryRefreshError('');
+    try {
+      const query = new URLSearchParams({ provider });
+      if (expiry) query.set('expiry', expiry);
+      const response = await fetch(`${API}/api/options/expiry/?${query}`);
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Expiry analytics unavailable.');
+      setExpiryData(data);
+      setExpiryUpdatedAt(new Date());
+      setExpiryFreshnessNow(Date.now());
+    } catch (err) {
+      setExpiryRefreshError(err.message || 'Expiry analytics refresh failed.');
+      if (!expiryData) setError(err.message || 'Expiry analytics unavailable.');
+    } finally {
+      expiryRefreshInFlightRef.current = false;
+      if (silent) setExpiryRefreshing(false);
+      else setExpiryLoading(false);
+    }
+  }, [provider, expiry, expiryData]);
 
   async function loadAlerts() {
     const token = localStorage.getItem('tradex_token');
@@ -1253,6 +1306,7 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
 
     {error && <div className="options-error">{error}</div>}
     {tab === 'chain' && chainRefreshError && chain && <div className="options-refresh-warning">Refresh failed; showing last successful option-chain snapshot. {chainRefreshError}</div>}
+    {tab === 'expiry' && expiryRefreshError && expiryData && <div className="options-refresh-warning">Refresh failed; showing the last successful expiry analytics. {expiryRefreshError}</div>}
     {tab === 'scanner' && scannerRefreshError && scannerData && <div className="options-refresh-warning">Refresh failed; showing the last successful scanner results. {scannerRefreshError}</div>}
     {loading && <div className="options-empty">Loading data from {provider === 'upstox' ? 'Upstox' : 'Yahoo Finance'}…</div>}
 
@@ -1420,7 +1474,12 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
     </>}
 
     {tab === 'expiry' && <>
-      <div className="options-toolbar"><label>Expiry <input value={expiry} onChange={e => setExpiry(e.target.value)} placeholder="YYYY-MM-DD (blank = nearest)" /></label><button onClick={loadExpiry}>Load expiry analytics</button></div>
+      <div className="options-toolbar">
+        <label>Expiry <input value={expiry} onChange={e => setExpiry(e.target.value)} placeholder="YYYY-MM-DD (blank = nearest)" /></label>
+        <label>Auto refresh <select value={expiryRefreshSeconds} onChange={e => setExpiryRefreshSeconds(normalizeMarketWidgetRefreshInterval(e.target.value, provider))}>{MARKET_WIDGET_REFRESH_OPTIONS.map(value => <option key={value} value={value} disabled={provider === 'yahoo' && value > 0 && value < 300}>{value === 0 ? 'Off' : value / 60 + ' min'}</option>)}</select></label>
+        <button onClick={() => loadExpiry()} disabled={expiryLoading || expiryRefreshing}>{expiryLoading || expiryRefreshing ? 'Refreshing…' : 'Load expiry analytics'}</button>
+        {expiryUpdatedAt && <small className={'options-chain-freshness ' + (expiryFreshness.isStale ? 'stale' : '')}>{expiryFreshness.isStale ? 'STALE' : 'UPDATED'} · {expiryFreshness.ageSeconds ?? '—'}s</small>}
+      </div>
       {expiryData ? <>
         <div className="options-kpis">
           <div><small>DAYS TO EXPIRY</small><b>{expiryData.days_to_expiry}</b></div>
@@ -1431,7 +1490,7 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
           <div><small>OBSERVED IV PERCENTILE</small><b>{expiryData.iv_percentile == null ? '—' : fmt(expiryData.iv_percentile)+'%'}</b></div>
         </div>
         <p className="options-footnote">{expiryData.iv_history_observations} archived observations across {expiryData.iv_history_dates} dates · {expiryData.iv_rank_status}. These are statistics from TradeX's captured expiry archive, not a 52-week IV Rank. {expiryData.method}</p>
-      </> : <div className="options-empty">Load expiry analytics to inspect current ATM volatility and the captured-history sufficiency status. The archive requires at least 20 observations across 3 dates before showing a range score.</div>}
+      </> : <div className="options-empty">{expiryLoading ? 'Loading expiry analytics from the selected provider…' : 'Load expiry analytics to inspect current ATM volatility and the captured-history sufficiency status. The archive requires at least 20 observations across 3 dates before showing a range score.'}</div>}
     </>}
 
     {tab === 'portfolio' && <>
