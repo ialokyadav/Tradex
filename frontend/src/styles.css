@@ -119,3 +119,5 @@
 .options-chain-freshness{color:#8da3ba;font:700 8px 'DM Mono',monospace;letter-spacing:.4px;white-space:nowrap}.options-chain-freshness.stale{color:#e0ad60}.options-refresh-warning{margin:8px 0;padding:9px 11px;border:1px solid #6a4b2a;border-radius:6px;background:#241b12;color:#e5b777;font-size:10px}
 
 .options-scanner-freshness{color:#8da3ba;font:700 8px 'DM Mono',monospace;letter-spacing:.4px;white-space:nowrap}.options-scanner-freshness.stale{color:#e0ad60}
+
+.options-expiry-freshness{color:#8da3ba;font:700 8px 'DM Mono',monospace;letter-spacing:.4px;white-space:nowrap}.options-expiry-freshness.stale{color:#e0ad60}
