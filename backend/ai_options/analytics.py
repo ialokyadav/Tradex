@@ -48,7 +48,7 @@ def strategy_payoff(legs, expiry_spot):
     pnl = 0.0
     for leg in legs:
         kind, side = str(leg.get('type', '')).upper(), str(leg.get('side', '')).upper()
-        strike = _finite_number(leg['strike'], 'strike')
+        strike = _finite_number(leg.get('strike', 0) or 0, 'strike')
         premium = _finite_number(leg['premium'], 'premium')
         raw_quantity = _finite_number(leg['quantity'], 'quantity')
         if not raw_quantity.is_integer():
@@ -281,10 +281,10 @@ def calculate_option_charges(legs, schedule):
 def strategy_risk_profile(legs):
     """Calculate expiry max P/L and break-evens from validated option and equity legs.
 
-    The curve is piecewise linear between strikes. Above the highest strike,
-    only net call quantity contributes to the terminal slope. Naked short calls
-    therefore have explicitly unlimited loss; net long calls have unlimited
-    upside. Amounts are before charges, margin and execution costs.
+    The curve is piecewise linear between option strikes. Above the highest strike,
+    signed equity quantity plus net call quantity determines the terminal slope,
+    correctly identifying covered calls, protective puts and naked short calls.
+    Amounts are before charges, margin and execution costs.
     """
     if not isinstance(legs, list) or not legs or len(legs) > 8:
         raise ValueError('Provide between one and eight strategy legs.')
