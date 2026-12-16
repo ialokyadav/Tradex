@@ -1665,6 +1665,131 @@ class BrokerPortfolioSectorMappingDetailView(APIView):
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
+def _broker_funds_margin_payload(raw):
+    """Validate and normalize the Upstox V3 account funds/margin response."""
+    if not isinstance(raw, dict):
+        return {'status': 'INCOMPLETE', 'detail': 'Upstox returned an invalid funds/margin object.'}
+
+    def number(*path):
+        current = raw
+        for key in path:
+            if not isinstance(current, dict):
+                return None
+            current = current.get(key)
+        if current in (None, ''):
+            return None
+        try:
+            parsed = float(current)
+        except (TypeError, ValueError, OverflowError):
+            return None
+        return parsed if math.isfinite(parsed) else None
+
+    cash = ('available_to_trade', 'cash_available_to_trade')
+    pledge = ('available_to_trade', 'pledge_available_to_trade')
+    cash_used = cash + ('margin_used',)
+    pledge_used = pledge + ('margin_used',)
+    required = {
+        'available_to_trade_total': number('available_to_trade', 'total'),
+        'cash_available_to_trade': number(*cash, 'total'),
+        'pledge_available_to_trade': number(*pledge, 'total'),
+        'cash_margin_used': number(*cash_used, 'total'),
+        'pledge_margin_used': number(*pledge_used, 'total'),
+    }
+    missing = [key for key, value in required.items() if value is None]
+    if missing:
+        return {
+            'status': 'INCOMPLETE',
+            'detail': 'Upstox V3 funds/margin response is missing valid required totals: ' + ', '.join(missing),
+            'missing_fields': missing,
+        }
+
+    def optional(path):
+        return number(*path)
+
+    cash_delivery = cash_used + ('delivery_margin',)
+    pledge_delivery = pledge_used + ('delivery_margin',)
+    unsettled = ('unavailable_to_trade', 'cash_unavailable_to_trade', 'unsettled_profit')
+    return {
+        'status': 'AVAILABLE',
+        'available_to_trade': {
+            **required,
+            'total_margin_used': round(required['cash_margin_used'] + required['pledge_margin_used'], 2),
+            'cash': {
+                'opening_balance': optional(cash + ('cash', 'opening_balance')),
+                'added_today': optional(cash + ('cash', 'added_today')),
+                'withdrawn_today': optional(cash + ('cash', 'withdrawn_today')),
+                'amount_from_stock_sale': optional(cash + ('cash', 'amount_from_stock_sale')),
+                'unpaid_charges': optional(cash + ('cash', 'unpaid_charges')),
+            },
+            'cash_margin': {
+                'span_exposure': optional(cash_used + ('span_exposure',)),
+                'var_elm': optional(cash_used + ('cash_margin_var_elm',)),
+                'premium_present': optional(cash_used + ('premium_present',)),
+                'mtf': optional(cash_used + ('mtf',)),
+                'delivery_total': optional(cash_delivery + ('total',)),
+                'delivery_equity': optional(cash_delivery + ('equity',)),
+                'delivery_fo_settlement': optional(cash_delivery + ('fo_settlement',)),
+                'realised_loss': optional(cash_used + ('loss', 'realised')),
+                'unrealised_loss': optional(cash_used + ('loss', 'unrealised')),
+                'total_loss': optional(cash_used + ('loss', 'total')),
+            },
+            'pledge': {
+                'margin_from_pledge_total': optional(pledge + ('margin_from_pledge', 'total')),
+                'margin_from_pledge_equity': optional(pledge + ('margin_from_pledge', 'equity')),
+                'margin_from_pledge_mutual_funds': optional(pledge + ('margin_from_pledge', 'mutual_funds')),
+                'margin_used_span_exposure': optional(pledge_used + ('span_exposure',)),
+                'margin_used_var_elm': optional(pledge_used + ('cash_margin_var_elm',)),
+                'margin_used_premium_present': optional(pledge_used + ('premium_present',)),
+                'margin_used_mtf': optional(pledge_used + ('mtf',)),
+                'delivery_total': optional(pledge_delivery + ('total',)),
+            },
+        },
+        'unavailable_to_trade': {
+            'unsettled_profit_today': optional(unsettled + ('todays_profit',)),
+            'unsettled_profit_previous_days': optional(unsettled + ('previous_days',)),
+            'pledge_equity': optional(('unavailable_to_trade', 'pledge_unavailable_to_trade', 'equity')),
+            'pledge_mutual_funds': optional(('unavailable_to_trade', 'pledge_unavailable_to_trade', 'mutual_funds')),
+        },
+        'method': 'Values are read directly from Upstox Get Fund and Margin V3. Cash and pledged margin are reported separately; unavailable-to-trade balances are not added to available funds.',
+        'limitations': [
+            'This is a broker-reported account funds/margin snapshot, not an estimate of liquidation value or a guarantee that every displayed balance is immediately withdrawable.',
+            'Upstox documents a daily funds-service maintenance window from 00:00 to 05:30 IST; the endpoint may be unavailable during that period.',
+        ],
+    }
+
+
+class BrokerFundsMarginView(APIView):
+    """Read-only Upstox V3 account funds and margin snapshot."""
+    permission_classes = [IsAuthenticated, IsBrokerAccountUser]
+
+    def get(self, request):
+        from django.core.cache import cache
+
+        cache_key = f'tradex_upstox_funds_margin_{request.user.pk}'
+        cached = cache.get(cache_key)
+        if cached is not None:
+            return Response(cached)
+        try:
+            raw = get_provider('upstox').funds_and_margin()
+            result = _broker_funds_margin_payload(raw)
+            result.update({
+                'source': 'upstox_v3',
+                'captured_at': timezone.now().isoformat(),
+                'disclaimer': 'Read-only account information. No orders are placed, modified or cancelled.',
+            })
+            cache.set(cache_key, result, timeout=10)
+            return Response(result)
+        except MarketDataError as exc:
+            result = {
+                'status': 'UNAVAILABLE',
+                'source': 'upstox_v3',
+                'detail': str(exc),
+                'disclaimer': 'Read-only account information. No orders are placed, modified or cancelled.',
+            }
+            cache.set(cache_key, result, timeout=5)
+            return Response(result, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+
+
 class BrokerPortfolioHistoricalRiskView(APIView):
     """Historical one-day VaR/ES for the actual Upstox account, using the selected market-data provider."""
     permission_classes = [IsAuthenticated, IsBrokerAccountUser]
