@@ -168,12 +168,14 @@ def broker_equity_historical_var():
     Each return marks the previous session's signed quantities against today's
     broker marks. Only common instrument keys are used; days with large gaps or
     less than 80% gross-notional mark coverage are skipped. The scope includes
-    supported cash equities/ETFs and NSE/BSE equity/index F&O only.
+    supported cash equities/ETFs, equity/index F&O and matched currency/commodity
+    futures whose provider quote units are present and unchanged between sessions.
     """
     snapshots = _load_snapshots()
     returns = []
     intervals = []
     skipped_intervals = 0
+    all_history_exclusions = []
     for previous, current in zip(snapshots, snapshots[1:]):
         try:
             previous_day = date.fromisoformat(previous['session_date'])
@@ -205,7 +207,7 @@ def broker_equity_historical_var():
         pnl = 0.0
         common_count = 0
         class_counts = {}
-        history_exclusions = []
+        interval_history_exclusions = []
         for item in previous_positions:
             try:
                 key = str(item.get('instrument_key') or '')
@@ -218,14 +220,14 @@ def broker_equity_historical_var():
             except (TypeError, ValueError, OverflowError):
                 continue
             if not item.get('history_var_eligible', True):
-                history_exclusions.append({'instrument': item.get('trading_symbol') or key, 'reason': item.get('history_exclusion_reason') or 'Position is not eligible for historical VaR.'})
+                interval_history_exclusions.append({'instrument': item.get('trading_symbol') or key, 'reason': item.get('history_exclusion_reason') or 'Position is not eligible for historical VaR.'})
                 continue
             prior_gross += exposure
             current_mark = current_prices.get(key)
             if current_mark is None:
                 continue
             old_quote_unit = str(item.get('price_quote_unit') or '').strip()
-            if asset_class in ('COMMODITY_FUTURE', 'CURRENCY_FUTURE') and (not old_quote_unit or current_mark['quote_unit'] != old_quote_unit):
+            if asset_class in ('COMMODITY_FUTURE', 'CURRENCY_FUTURE') and (not old_quote_unit or current_mark['quote_unit'] != old_quote_unit or current_mark['asset_class'] != asset_class):
                 history_exclusions.append({'instrument': item.get('trading_symbol') or key, 'reason': 'Contract quote unit is missing or changed between snapshots; the mark-to-market interval is excluded.'})
                 continue
             covered_gross += exposure
@@ -233,6 +235,7 @@ def broker_equity_historical_var():
             common_count += 1
             class_counts[asset_class] = class_counts.get(asset_class, 0) + 1
 
+        all_history_exclusions.extend(interval_history_exclusions)
         coverage = covered_gross / prior_gross if prior_gross > 0 else 0.0
         if prior_gross <= 0 or coverage < MIN_COVERAGE_RATIO or common_count == 0:
             skipped_intervals += 1
@@ -272,11 +275,11 @@ def broker_equity_historical_var():
         'maximum_calendar_gap_days': MAX_SESSION_GAP_DAYS,
         'historical_var': metrics,
         'recent_intervals': intervals[-10:],
-        'recent_history_exclusions': history_exclusions[-20:] if 'history_exclusions' in locals() else [],
+        'recent_history_exclusions': all_history_exclusions[-20:],
         'limitations': [
-            'This includes supported NSE/BSE cash-equity/ETF holdings and matched equity/index F&O contracts only; cash balance, leverage, external deposits/withdrawals, commodity/currency/debt instruments and account NAV are excluded.',
+            'This includes supported cash-equity/ETF holdings, matched equity/index F&O and matched currency/commodity futures only when contract quote units are present and unchanged; cash balance, leverage, external deposits/withdrawals, interest-rate/debt instruments and account NAV are excluded.',
             'Returns mark prior-session signed quantities using instruments present in both snapshots. Commodity/currency contracts with missing or changed quote units are excluded. Trades during the interval, missing marks and position changes can make the result incomplete.',
-            'Snapshots are captured only when the broker portfolio risk view is requested. Missing sessions and gaps longer than four calendar days are excluded; 95% requires 60 usable intervals and 99% requires 100.',
+            'Snapshots are captured only when the broker portfolio risk view is requested. Missing sessions and gaps longer than three calendar days are excluded; 95% requires 60 usable intervals and 99% requires 100.',
             'VaR and Expected Shortfall are empirical historical estimates, not forecasts, maximum-loss guarantees, broker margin or liquidation estimates.',
         ],
         'disclaimer': 'Read-only risk analysis. No broker orders are placed, modified or cancelled.',
