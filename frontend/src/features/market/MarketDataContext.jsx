@@ -2,7 +2,7 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 
 const MarketDataContext = createContext(null);
 const API = import.meta.env.VITE_API_BASE || '';
-import { chunkInstrumentKeys, isFreshMarketTick } from './marketDataUtils.js';
+import { chunkInstrumentKeys, summarizeMarketTicks } from './marketDataUtils.js';
 
 export function MarketDataProvider({ provider, user, children }) {
   const [worker, setWorker] = useState(null);
@@ -133,15 +133,7 @@ export function MarketDataProvider({ provider, user, children }) {
 
   const getTick = useCallback(instrumentKey => instrumentKey ? ticks[instrumentKey] || null : null, [ticks]);
   const value = useMemo(() => {
-    const now = Date.now();
-    const tickRows = Object.values(ticks);
-    const freshTickCount = tickRows.filter(tick => isFreshMarketTick(tick, now)).length;
-    const latestBrowserTick = tickRows.reduce((latest, tick) => {
-      const timestamp = tick?.received_at ? new Date(tick.received_at).getTime() : NaN;
-      return Number.isFinite(timestamp) && timestamp <= now + 5000 && (!latest || timestamp > latest.getTime()) ? new Date(timestamp) : latest;
-    }, null);
-    const tickAgeSeconds = latestBrowserTick
-      ? Math.max(0, Math.floor((now - latestBrowserTick.getTime()) / 1000)) : null;
+    const { freshTickCount, latestBrowserTickAt, tickAgeSeconds, freshness } = summarizeMarketTicks(ticks);
     return {
       provider,
       worker,
@@ -150,9 +142,9 @@ export function MarketDataProvider({ provider, user, children }) {
       getTick,
       error,
       freshTickCount,
-      latestBrowserTickAt: latestBrowserTick,
+      latestBrowserTickAt,
       tickAgeSeconds,
-      freshness: freshTickCount > 0 ? 'RECENT TICK' : tickAgeSeconds == null ? 'NO TICK YET' : 'STALE',
+      freshness,
       isLive: connectionStatus === 'LIVE' && freshTickCount > 0,
     };
   }, [provider, worker, connectionStatus, ticks, getTick, error]);
