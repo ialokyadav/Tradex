@@ -2942,6 +2942,8 @@ class CrossAssetSectorAggregationTests(SimpleTestCase):
     def test_equity_symbols_normalize_broker_suffixes(self):
         self.assertEqual(_sector_for_underlying('RELIANCE-EQ'), 'Energy')
         self.assertEqual(_sector_for_underlying('HDFCBANK-EQ'), 'Private Banks')
+        self.assertEqual(_sector_for_underlying('TCS-EQ'), 'IT')
+        self.assertEqual(_sector_for_underlying('M&M-EQ'), 'Auto')
 
     def test_index_underlyings_receive_explicit_index_buckets(self):
         self.assertEqual(_sector_for_underlying('BANKNIFTY', 'INDEX'), 'Index - Banking')
