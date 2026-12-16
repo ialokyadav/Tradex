@@ -564,17 +564,51 @@ class MarketStreamStatusView(APIView):
         from .streaming import STREAM_STATUS_CACHE_KEY
 
         payload = cache.get(STREAM_STATUS_CACHE_KEY) or {}
+        from datetime import datetime, timezone
+
+        def age_seconds(value):
+            if not value:
+                return None
+            try:
+                parsed = datetime.fromisoformat(str(value).replace('Z', '+00:00'))
+                if parsed.tzinfo is None:
+                    parsed = parsed.replace(tzinfo=timezone.utc)
+                return max(0, int((datetime.now(timezone.utc) - parsed.astimezone(timezone.utc)).total_seconds()))
+            except (TypeError, ValueError):
+                return None
+
+        tick_age = age_seconds(payload.get('last_tick_at'))
+        heartbeat_age = age_seconds(payload.get('last_heartbeat_at'))
+        connection_age = age_seconds(payload.get('connected_at'))
+        freshness_ages = [value for value in (tick_age, heartbeat_age, connection_age) if value is not None]
+        worker_age = min(freshness_ages) if freshness_ages else None
+        worker_status = payload.get('status', 'NOT_RUNNING')
+        if worker_status in ('CONNECTED', 'DEGRADED') and (worker_age is None or worker_age > 60):
+            worker_status = 'STALE'
         return Response({
             'provider': 'upstox',
-            'status': payload.get('status', 'NOT_RUNNING'),
+            'status': worker_status,
             'mode': payload.get('mode'),
             'instrument_keys': list(getattr(settings, 'TRADEX_STREAM_INSTRUMENT_KEYS', [])),
             'last_tick_at': payload.get('last_tick_at'),
+            'last_message_at': payload.get('last_message_at'),
             'last_heartbeat_at': payload.get('last_heartbeat_at'),
+            'last_tick_age_seconds': tick_age,
+            'last_heartbeat_age_seconds': heartbeat_age,
+            'worker_age_seconds': worker_age,
+            'stale_after_seconds': 60,
             'tick_count': payload.get('tick_count', 0),
+            'message_count': payload.get('message_count', 0),
+            'decode_error_count': payload.get('decode_error_count', 0),
+            'publish_error_count': payload.get('publish_error_count', 0),
+            'empty_packet_count': payload.get('empty_packet_count', 0),
+            'connection_count': payload.get('connection_count', 0),
+            'reconnect_count': payload.get('reconnect_count', 0),
             'reconnect_attempt': payload.get('reconnect_attempt', 0),
+            'next_retry_seconds': payload.get('next_retry_seconds'),
+            'last_connection_duration_seconds': payload.get('last_connection_duration_seconds'),
             'last_error': payload.get('last_error'),
             'worker_detail': payload,
             'execution': 'DISABLED_READ_ONLY_FEED',
-            'note': 'Status reflects the TradeX worker heartbeat, not an exchange-provided market-status feed. A connected socket may have no new ticks outside active trading.',
+            'note': 'Status uses the worker heartbeat/tick timestamps. A connected socket may have no new ticks outside active trading; stale heartbeats are reported separately.',
         })
