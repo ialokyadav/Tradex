@@ -582,6 +582,7 @@ def build_broker_derivatives_exposure(snapshot, provider, max_quote_age_seconds=
             'trading_symbol': symbol,
             'underlying_key': underlying_key,
             'underlying_symbol': underlying_symbol,
+            'history_symbol': symbol if kind == 'FUT' else underlying_symbol,
             'underlying_type': contract.get('underlying_type'),
             'segment': contract.get('segment'),
             'instrument_type': kind,
