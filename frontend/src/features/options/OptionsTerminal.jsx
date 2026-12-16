@@ -155,6 +155,8 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
   const [portfolioRiskRefreshError, setPortfolioRiskRefreshError] = useState('');
   const [portfolioRiskRefreshing, setPortfolioRiskRefreshing] = useState(false);
   const portfolioRiskRefreshInFlightRef = useRef(false);
+  const portfolioRiskProviderRef = useRef(provider);
+  portfolioRiskProviderRef.current = provider;
   const [brokerHoldingsRiskLoading, setBrokerHoldingsRiskLoading] = useState(false);
   const [brokerPortfolioGreeksLoading, setBrokerPortfolioGreeksLoading] = useState(false);
   const [brokerPortfolioStress, setBrokerPortfolioStress] = useState(null);
@@ -594,6 +596,7 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
   }
 
   async function refreshBrokerRisk({ silent = false } = {}) {
+    const requestProvider = provider;
     const token = localStorage.getItem('tradex_token');
     if (!token) {
       setPortfolioRiskRefreshError('Sign in to sync live broker risk.');
@@ -614,6 +617,7 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
         aggregateResponse.json(),
         greeksResponse.json(),
       ]);
+      if (portfolioRiskProviderRef.current !== requestProvider || requestProvider !== 'upstox') return false;
       const failures = [];
       if (!aggregateResponse.ok) failures.push(aggregateData.detail || 'Cross-asset risk unavailable.');
       else if (!['AVAILABLE', 'PARTIAL'].includes(aggregateData.status)) failures.push(aggregateData.detail || 'Cross-asset risk snapshot is not available.');
@@ -645,6 +649,7 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
             }),
           });
           const stressData = await stressResponse.json();
+          if (portfolioRiskProviderRef.current !== requestProvider) return false;
           if (stressResponse.ok) setBrokerPortfolioStress(stressData);
           else failures.push(stressData.detail || 'Fresh portfolio stress scenarios unavailable.');
         } else {
