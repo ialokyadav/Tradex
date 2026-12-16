@@ -131,6 +131,15 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
   const [brokerTradeSegment, setBrokerTradeSegment] = useState('FO');
   const [brokerTradePage, setBrokerTradePage] = useState(1);
   const [brokerTradePageSize, setBrokerTradePageSize] = useState(100);
+  const [localBrokerFills, setLocalBrokerFills] = useState(null);
+  const [localBrokerFillsLoading, setLocalBrokerFillsLoading] = useState(false);
+  const [brokerFillsImporting, setBrokerFillsImporting] = useState(false);
+  const [brokerFillsLinking, setBrokerFillsLinking] = useState(false);
+  const [brokerFillsMessage, setBrokerFillsMessage] = useState('');
+  const [brokerFillsError, setBrokerFillsError] = useState('');
+  const [selectedBrokerFillIds, setSelectedBrokerFillIds] = useState([]);
+  const [brokerFillJournalTradeId, setBrokerFillJournalTradeId] = useState('');
+  const [brokerFillLinkRole, setBrokerFillLinkRole] = useState('ENTRY');
   const [chargeSchedule, setChargeSchedule] = useState({ brokerage_per_order: '0', exchange_transaction_percent: '0', stt_percent: '0', gst_percent: '0', sebi_per_crore: '0', stamp_duty_percent: '0' });
   const [greeksSurface, setGreeksSurface] = useState(null);
   const [strategyPresets, setStrategyPresets] = useState([]);
@@ -692,6 +701,99 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
       if (!response.ok && response.status !== 204) throw new Error('Unable to delete journal trade.');
       await loadOptionJournal();
     } catch (err) { setError(err.message); }
+  }
+
+  async function loadBrokerTradeHistory(page = 1) {
+    const token = localStorage.getItem('tradex_token');
+    if (!token) { setBrokerTradeHistoryError('Sign in to view your Upstox executed fills.'); return; }
+    if (provider !== 'upstox') { setBrokerTradeHistoryError('Executed broker fills are available only through Upstox.'); return; }
+    setBrokerTradeHistoryLoading(true);
+    setBrokerTradeHistoryError('');
+    try {
+      const query = new URLSearchParams({
+        start_date: brokerTradeStartDate,
+        end_date: brokerTradeEndDate,
+        segment: brokerTradeSegment,
+        page_number: String(page),
+        page_size: String(brokerTradePageSize),
+      });
+      const response = await fetch(`${API}/api/options/portfolio/broker/trades/?${query}`, {
+        headers: { Authorization: `Token ${token}` },
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Unable to load Upstox executed fills.');
+      setBrokerTradeHistory(data);
+      setBrokerTradePage(page);
+    } catch (err) { setBrokerTradeHistoryError(err.message); }
+    finally { setBrokerTradeHistoryLoading(false); }
+  }
+
+  async function loadLocalBrokerFills() {
+    const token = localStorage.getItem('tradex_token');
+    if (!token) { setBrokerFillsError('Sign in to view locally imported broker fills.'); return; }
+    setLocalBrokerFillsLoading(true);
+    setBrokerFillsError('');
+    try {
+      const response = await fetch(`${API}/api/options/portfolio/broker/fills/?limit=500`, {
+        headers: { Authorization: `Token ${token}` },
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Unable to load local broker fills.');
+      setLocalBrokerFills(data);
+    } catch (err) { setBrokerFillsError(err.message); }
+    finally { setLocalBrokerFillsLoading(false); }
+  }
+
+  async function importBrokerTradeHistoryPage() {
+    const token = localStorage.getItem('tradex_token');
+    if (!token || !brokerTradeHistory) return;
+    setBrokerFillsImporting(true);
+    setBrokerFillsError('');
+    setBrokerFillsMessage('');
+    try {
+      const query = new URLSearchParams({
+        start_date: brokerTradeStartDate,
+        end_date: brokerTradeEndDate,
+        segment: brokerTradeSegment,
+        page_number: String(brokerTradePage),
+        page_size: String(brokerTradePageSize),
+      });
+      const response = await fetch(`${API}/api/options/portfolio/broker/fills/import/?${query}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Token ${token}` },
+        body: JSON.stringify({}),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Unable to import broker fills.');
+      setBrokerFillsMessage(`Imported ${data.created} new fills; refreshed ${data.updated} existing fills. ${data.skipped_rows?.length || 0} rows skipped.`);
+      await loadLocalBrokerFills();
+    } catch (err) { setBrokerFillsError(err.message); }
+    finally { setBrokerFillsImporting(false); }
+  }
+
+  async function linkSelectedBrokerFills() {
+    const token = localStorage.getItem('tradex_token');
+    if (!token || !selectedBrokerFillIds.length || !brokerFillJournalTradeId) return;
+    setBrokerFillsLinking(true);
+    setBrokerFillsError('');
+    setBrokerFillsMessage('');
+    try {
+      const response = await fetch(`${API}/api/options/portfolio/broker/fills/link/`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Token ${token}` },
+        body: JSON.stringify({
+          journal_trade_id: Number(brokerFillJournalTradeId),
+          role: brokerFillLinkRole,
+          fill_ids: selectedBrokerFillIds,
+        }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Unable to link selected fills.');
+      setBrokerFillsMessage(data.detail || 'Broker fills linked to journal trade.');
+      setSelectedBrokerFillIds([]);
+      await Promise.all([loadLocalBrokerFills(), loadOptionJournal()]);
+    } catch (err) { setBrokerFillsError(err.message); }
+    finally { setBrokerFillsLinking(false); }
   }
 
   async function loadBrokerPortfolio() {
@@ -1684,6 +1786,7 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
     if (tab === 'history' && provider === 'upstox') refreshHistory();
     if (tab === 'strategy') loadStrategyPresets();
     if (tab === 'journal') { loadOptionJournal(); loadStrategyPresets(); loadPaperSignals(); }
+    if (tab === 'fills' && provider === 'upstox') { loadLocalBrokerFills(); loadOptionJournal(); }
     if (tab === 'paper') loadPaperSignals();
     if (tab === 'contracts' && provider === 'upstox') loadContracts();
   }, [tab, provider]);
