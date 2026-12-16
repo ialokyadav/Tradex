@@ -87,7 +87,7 @@ export default function SmartMoneyScanner({ provider, stocks = [], onOpenChart }
   const symbols = useMemo(() => stocks.map(item => item.symbol).filter(Boolean), [stocks]);
   const selectedStock = useMemo(() => stocks.find(item => item.symbol === symbol) || null, [stocks, symbol]);
   const selectedLiveTick = provider === 'upstox' && selectedStock?.instrument_key ? ticks[selectedStock.instrument_key] : null;
-  const selectedTickIsFresh = isFreshMarketTick(selectedLiveTick);
+  const selectedTickIsFresh = isFreshMarketTick(selectedLiveTick) && Number.isFinite(Number(selectedLiveTick?.ltp)) && Number(selectedLiveTick.ltp) > 0;
   const scanUniverse = useMemo(() => scanSymbolsInput.trim() ? scanSymbolsInput.split(',').map(item => item.trim().toUpperCase()).filter(Boolean) : symbols, [scanSymbolsInput, symbols]);
 
   useEffect(() => {
