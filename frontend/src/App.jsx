@@ -917,7 +917,7 @@ function App() {
                   <td>{alert.operator === 'ABOVE' ? '≥' : '≤'} {money(alert.threshold)}</td>
                   <td>{alert.provider.toUpperCase()}</td>
                   <td>{alert.last_value ? money(alert.last_value) : '—'}</td>
-                  <td><span className={`side-pill ${alert.is_active ? 'bullish' : 'neutral'}`}>{alert.is_active ? 'ACTIVE' : 'PAUSED'}</span></td>
+                  <td><span className={`side-pill ${alert.is_active ? 'bullish' : 'neutral'}`}>{alert.is_active ? 'ACTIVE' : alert.triggered_at ? 'TRIGGERED' : 'INACTIVE'}</span></td>
                   <td><button className="row-save saved" title="Delete price alert" aria-label={`Delete ${alert.symbol} price alert`} onClick={() => deleteWatchlistAlert(alert.id)}><X size={15}/></button></td>
                 </tr>)}
               </tbody></table></div> : <div className="empty-state">{user ? 'No saved price alerts for the symbols in this watchlist.' : 'Sign in to create and manage account-synced price alerts.'}</div>}
