@@ -27,7 +27,7 @@ class BrokerDailyPnLGuardrailTests(TestCase):
         cache.clear()
 
     @patch('ai_options.views.get_provider')
-    def test_sums_upstox_net_position_pnl(self, get_provider):
+    def test_sums_upstox_realised_and_unrealised_day_pnl(self, get_provider):
         provider = Mock()
         provider.portfolio_snapshot.return_value = {
             'captured_at': '2026-12-16T10:00:00+05:30',
