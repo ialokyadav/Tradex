@@ -184,7 +184,7 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
   const [alerts, setAlerts] = useState([]);
   const [alertEvents, setAlertEvents] = useState([]);
   const [journalData, setJournalData] = useState(null);
-  const [journalForm, setJournalForm] = useState({ expiry: '', strike: '', option_type: 'CE', side: 'BUY', quantity: '1', entry_premium: '', charges: '0', strategy_id: '', setup: '', entry_notes: '', tags: '', paper_signal_id: '' });
+  const [journalForm, setJournalForm] = useState({ underlying: 'NIFTY', expiry: '', strike: '', option_type: 'CE', side: 'BUY', quantity: '1', entry_premium: '', charges: '0', strategy_id: '', setup: '', entry_notes: '', tags: '', paper_signal_id: '' });
   const [journalReviewDrafts, setJournalReviewDrafts] = useState({});
   const [journalEvidenceFiles, setJournalEvidenceFiles] = useState({});
   const [journalEvidenceBusy, setJournalEvidenceBusy] = useState({});
@@ -600,7 +600,7 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.detail || 'Unable to save journal trade.');
-      setJournalForm({ expiry: '', strike: '', option_type: 'CE', side: 'BUY', quantity: '1', entry_premium: '', charges: '0', strategy_id: '', setup: '', entry_notes: '', tags: '', paper_signal_id: '' });
+      setJournalForm({ underlying: 'NIFTY', expiry: '', strike: '', option_type: 'CE', side: 'BUY', quantity: '1', entry_premium: '', charges: '0', strategy_id: '', setup: '', entry_notes: '', tags: '', paper_signal_id: '' });
       await loadOptionJournal();
     } catch (err) { setError(err.message); }
   }
@@ -2527,6 +2527,7 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
     </>}
     {tab === 'journal' && <>
       <form className="options-toolbar strategy-inputs" onSubmit={createOptionTrade}>
+        <label>Underlying <input maxLength={24} required value={journalForm.underlying} onChange={e=>setJournalForm({...journalForm,underlying:e.target.value.toUpperCase()})} placeholder="NIFTY, BANKNIFTY, RELIANCE"/></label>
         <label>Expiry <input type="date" required value={journalForm.expiry} onChange={e=>setJournalForm({...journalForm,expiry:e.target.value})}/></label>
         <label>Strike <input type="number" min="0.01" step="any" required value={journalForm.strike} onChange={e=>setJournalForm({...journalForm,strike:e.target.value})}/></label>
         <label>Type <select value={journalForm.option_type} onChange={e=>setJournalForm({...journalForm,option_type:e.target.value})}><option>CE</option><option>PE</option></select></label>
@@ -2538,7 +2539,7 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
         <label>Setup notes <input value={journalForm.setup} onChange={e=>setJournalForm({...journalForm,setup:e.target.value})} placeholder="e.g. 15m BOS / opening-range sweep"/></label>
         <label>Entry notes <input value={journalForm.entry_notes} onChange={e=>setJournalForm({...journalForm,entry_notes:e.target.value})}/></label>
         <label>Tags (comma separated) <input value={journalForm.tags} onChange={e=>setJournalForm({...journalForm,tags:e.target.value})} placeholder="breakout, vwap, disciplined"/></label>
-        <label>Link paper signal <select value={journalForm.paper_signal_id} onChange={e=>setJournalForm({...journalForm,paper_signal_id:e.target.value})}><option value="">No linked signal</option>{paperSignals.map(signal=><option key={signal.id} value={signal.id}>{signal.signal} · {signal.strike ?? '—'} · {signal.outcome} · {new Date(signal.created_at).toLocaleString('en-IN')}</option>)}</select></label>
+        <label>Link paper signal <select value={journalForm.paper_signal_id} onChange={e=>setJournalForm({...journalForm,paper_signal_id:e.target.value})}><option value="">No linked signal</option>{paperSignals.map(signal=><option key={signal.id} value={signal.id}>{signal.underlying || 'NIFTY'} {signal.signal} · {signal.strike ?? '—'} · {signal.outcome} · {new Date(signal.created_at).toLocaleString('en-IN')}</option>)}</select></label>
         <button type="submit">Save open trade</button>
       </form>
       {journalData && <>
@@ -2567,7 +2568,7 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
           <button onClick={()=>deleteOptionTrade(trade.id)}>Delete</button>
         </div>) : <div className="options-empty">No options trades saved yet.</div>}
       </>}
-      {!journalData && <div className="options-empty">Sign in to create and review your NIFTY options journal.</div>}
+      {!journalData && <div className="options-empty">Sign in to create and review your equity/index options journal.</div>}
     </>}
 
     {tab === 'alerts' && <>
