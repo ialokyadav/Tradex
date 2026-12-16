@@ -233,7 +233,7 @@ def broker_equity_historical_var():
                 continue
             old_quote_unit = str(item.get('price_quote_unit') or '').strip()
             if asset_class in ('COMMODITY_FUTURE', 'CURRENCY_FUTURE') and (not old_quote_unit or current_mark['quote_unit'] != old_quote_unit or current_mark['asset_class'] != asset_class):
-                history_exclusions.append({'instrument': item.get('trading_symbol') or key, 'reason': 'Contract quote unit is missing or changed between snapshots; the mark-to-market interval is excluded.'})
+                interval_history_exclusions.append({'instrument': item.get('trading_symbol') or key, 'reason': 'Contract quote unit is missing or changed between snapshots; the mark-to-market interval is excluded.'})
                 continue
             covered_gross += exposure
             pnl += quantity * (current_mark['price'] - old_price)
