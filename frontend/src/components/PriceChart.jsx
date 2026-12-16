@@ -69,15 +69,21 @@ export default function PriceChart({ stock, provider }) {
     }
   });
   const [manualLevels, setManualLevels] = useState(() => {
-    try { return JSON.parse(localStorage.getItem('tradex_chart_levels_' + stock.symbol) || '[]'); }
-    catch { return []; }
+    try {
+      const saved = JSON.parse(localStorage.getItem('tradex_chart_levels_' + stock.symbol) || '[]');
+      return Array.isArray(saved) ? saved : [];
+    } catch { return []; }
   });
+  const [levelsSymbol, setLevelsSymbol] = useState(stock.symbol);
   const [drawingTool, setDrawingTool] = useState('none');
   const [drawingAnchor, setDrawingAnchor] = useState(null);
   const [manualDrawings, setManualDrawings] = useState(() => {
-    try { return JSON.parse(localStorage.getItem('tradex_chart_drawings_' + stock.symbol) || '[]'); }
-    catch { return []; }
+    try {
+      const saved = JSON.parse(localStorage.getItem('tradex_chart_drawings_' + stock.symbol) || '[]');
+      return Array.isArray(saved) ? saved : [];
+    } catch { return []; }
   });
+  const [drawingsSymbol, setDrawingsSymbol] = useState(stock.symbol);
   const [reviewAnnotations, setReviewAnnotations] = useState([]);
   const [crosshair, setCrosshair] = useState(null);
   const API = import.meta.env.VITE_API_BASE || '';
@@ -170,26 +176,33 @@ export default function PriceChart({ stock, provider }) {
   
   useEffect(() => {
     try {
-      setManualLevels(JSON.parse(localStorage.getItem('tradex_chart_levels_' + stock.symbol) || '[]'));
+      const savedLevels = JSON.parse(localStorage.getItem('tradex_chart_levels_' + stock.symbol) || '[]');
+      setManualLevels(Array.isArray(savedLevels) ? savedLevels : []);
     } catch {
       setManualLevels([]);
     }
-    try { setManualDrawings(JSON.parse(localStorage.getItem('tradex_chart_drawings_' + stock.symbol) || '[]')); }
-    catch { setManualDrawings([]); }
+    setLevelsSymbol(stock.symbol);
+    try {
+      const savedDrawings = JSON.parse(localStorage.getItem('tradex_chart_drawings_' + stock.symbol) || '[]');
+      setManualDrawings(Array.isArray(savedDrawings) ? savedDrawings : []);
+    } catch { setManualDrawings([]); }
+    setDrawingsSymbol(stock.symbol);
     setCrosshair(null);
     setDrawingTool('none');
     setDrawingAnchor(null);
   }, [stock.symbol]);
 
   useEffect(() => {
+    if (levelsSymbol !== stock.symbol) return;
     try { localStorage.setItem('tradex_chart_levels_' + stock.symbol, JSON.stringify(manualLevels)); }
     catch { /* Browser storage may be disabled. */ }
-  }, [manualLevels, stock.symbol]);
+  }, [manualLevels, stock.symbol, levelsSymbol]);
 
   useEffect(() => {
+    if (drawingsSymbol !== stock.symbol) return;
     try { localStorage.setItem('tradex_chart_drawings_' + stock.symbol, JSON.stringify(manualDrawings)); }
     catch { /* Browser storage may be disabled. */ }
-  }, [manualDrawings, stock.symbol]);
+  }, [manualDrawings, stock.symbol, drawingsSymbol]);
 
   const indicatorButtons = [
     ['ema20', 'EMA 20'],
