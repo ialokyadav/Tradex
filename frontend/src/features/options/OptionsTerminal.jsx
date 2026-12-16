@@ -128,6 +128,20 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
   const [brokerTradeSegment, setBrokerTradeSegment] = useState('FO');
   const [brokerTradePage, setBrokerTradePage] = useState(1);
   const [brokerTradePageSize, setBrokerTradePageSize] = useState(100);
+  const [brokerRealizedPnL, setBrokerRealizedPnL] = useState(null);
+  const [brokerRealizedPnLLoading, setBrokerRealizedPnLLoading] = useState(false);
+  const [brokerRealizedPnLError, setBrokerRealizedPnLError] = useState('');
+  const [brokerPnLStartDate, setBrokerPnLStartDate] = useState(() => {
+    const now = new Date();
+    return `${now.getFullYear() - (now.getMonth() < 3 ? 1 : 0)}-04-01`;
+  });
+  const [brokerPnLEndDate, setBrokerPnLEndDate] = useState(() => {
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  });
+  const [brokerPnLSegment, setBrokerPnLSegment] = useState('FO');
+  const [brokerPnLPage, setBrokerPnLPage] = useState(1);
+  const [brokerPnLPageSize, setBrokerPnLPageSize] = useState(100);
   const [chargeSchedule, setChargeSchedule] = useState({ brokerage_per_order: '0', exchange_transaction_percent: '0', stt_percent: '0', gst_percent: '0', sebi_per_crore: '0', stamp_duty_percent: '0' });
   const [greeksSurface, setGreeksSurface] = useState(null);
   const [strategyPresets, setStrategyPresets] = useState([]);
@@ -380,6 +394,38 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
     } catch (err) { setError(err.message); }
     finally { setMarginEstimateLoading(false); }
   }
+
+  const loadBrokerRealizedPnL = useCallback(async (page = 1) => {
+    const token = localStorage.getItem('tradex_token');
+    if (!token) { setBrokerRealizedPnLError('Sign in to view your Upstox realised P&L.'); return; }
+    if (provider !== 'upstox') { setBrokerRealizedPnLError('Broker realised P&L is available only from Upstox.'); return; }
+    if (!brokerPnLStartDate || !brokerPnLEndDate || brokerPnLStartDate > brokerPnLEndDate) {
+      setBrokerRealizedPnLError('Choose a valid start and end date.');
+      return;
+    }
+    setBrokerRealizedPnLLoading(true);
+    setBrokerRealizedPnLError('');
+    try {
+      const query = new URLSearchParams({
+        start_date: brokerPnLStartDate,
+        end_date: brokerPnLEndDate,
+        segment: brokerPnLSegment,
+        page_number: String(page),
+        page_size: String(brokerPnLPageSize),
+      });
+      const response = await fetch(`${API}/api/options/portfolio/broker/realized-pnl/?${query.toString()}`, {
+        headers: { Authorization: `Token ${token}` },
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Upstox realised P&L report unavailable.');
+      setBrokerRealizedPnL(data);
+      setBrokerPnLPage(data.summary?.page_number || page);
+    } catch (err) {
+      setBrokerRealizedPnLError(err.message || 'Upstox realised P&L report unavailable.');
+    } finally {
+      setBrokerRealizedPnLLoading(false);
+    }
+  }, [provider, brokerPnLStartDate, brokerPnLEndDate, brokerPnLSegment, brokerPnLPageSize]);
 
   const loadBrokerTradeHistory = useCallback(async (page = 1) => {
     const token = localStorage.getItem('tradex_token');
