@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Activity, ArrowDownRight, ArrowUpRight, BarChart3, Bell, BookOpen, Bookmark,
-  ChevronDown, CircleHelp, Clock3, Crosshair, LayoutDashboard, LogIn, Menu, Search,
+  ChevronDown, CircleHelp, Clock3, Crosshair, Grid2X2, LayoutDashboard, LogIn, Menu, Search,
   Settings2, ShieldCheck, SlidersHorizontal, Sparkles, X, Zap, Home, TrendingUp,
   Users, BrainCircuit, CalendarDays
 } from 'lucide-react';
@@ -170,6 +170,7 @@ const API = import.meta.env.VITE_API_BASE || '';
 const navItems = [
   { id: 'landing', label: 'Website home', icon: Home, group: 'WEBSITE' },
   { id: 'overview', label: 'Overview', icon: LayoutDashboard, group: 'WORKSPACE' },
+  { id: 'multichart', label: 'Multi-chart workspace', icon: Grid2X2, group: 'WORKSPACE' },
   { id: 'marketbreadth', label: 'Market Breadth', icon: BarChart3, group: 'WORKSPACE' },
   { id: 'marketcalendar', label: 'Market Calendar', icon: CalendarDays, group: 'WORKSPACE' },
   { id: 'orderblocks', label: 'Order blocks', icon: Crosshair, group: 'WORKSPACE' },
@@ -522,6 +523,13 @@ function App() {
   const [indices, setIndices] = useState([]);
   const [sectors, setSectors] = useState([]);
   const [selected, setSelected] = useState(null);
+  const [multiChartSymbols, setMultiChartSymbols] = useState(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem('tradex_multichart_symbols') || '[]');
+      return Array.isArray(saved) ? [...new Set(saved.filter(value => typeof value === 'string'))].slice(0, 4) : [];
+    } catch { return []; }
+  });
+  const [sharedCrosshairTime, setSharedCrosshairTime] = useState(null);
   const [watchlist, setWatchlist] = useState(() => JSON.parse(localStorage.getItem('tradex_watchlist') || '[]'));
   const [watchlistSort, setWatchlistSort] = useState(() => localStorage.getItem('tradex_watchlist_sort') || 'saved');
   const [watchlistColumns, setWatchlistColumns] = useState(() => {
@@ -555,6 +563,15 @@ function App() {
   useEffect(() => {
     localStorage.setItem('tradex_provider', provider);
   }, [provider]);
+
+  useEffect(() => {
+    if (!multiChartSymbols.length && stocks.length) setMultiChartSymbols(stocks.slice(0, 4).map(stock => stock.symbol));
+  }, [stocks, multiChartSymbols.length]);
+
+  useEffect(() => {
+    try { localStorage.setItem('tradex_multichart_symbols', JSON.stringify(multiChartSymbols)); }
+    catch { /* Browser storage may be disabled. */ }
+  }, [multiChartSymbols]);
 
   useEffect(() => {
     let alive = true;
@@ -821,6 +838,42 @@ function App() {
         {page !== 'journal' && page !== 'institutional' && page !== 'marketcalendar' && <div className={`data-notice ${marketSource === 'unavailable' ? 'sample' : 'connected'}`}><span>{marketSource === 'loading' ? 'CONNECTING' : marketSource === 'unavailable' ? 'PROVIDER UNAVAILABLE' : provider === 'yahoo' ? 'YAHOO FINANCE DATA' : 'UPSTOX DATA'}</span>{marketSource === 'loading' ? `Connecting to ${provider === 'yahoo' ? 'Yahoo Finance' : 'Upstox'}.` : marketSource === 'unavailable' ? `${marketError} Switch providers above to try the other source. TradeX will not show sample or fabricated market prices.` : provider === 'yahoo' ? 'Quotes and OHLC candles are sourced from Yahoo Finance; intraday data may be delayed, limited or rate-limited. Order-book depth is not available from this provider.' : 'Quotes, OHLC candles and available market depth are sourced from Upstox. Price-action and strength labels are calculated heuristics.'}</div>}
         {page !== 'journal' && page !== 'institutional' && page !== 'marketcalendar' && indices.length > 0 && <div className="index-strip">{indices.map(item => <StatCard key={item.symbol} item={item}/>)}</div>}
 
+        {page === 'multichart' && <>
+          <div className="section-row">
+            <div className="section-caption"><span className="section-number">01</span><div><h2>Four-chart comparison</h2><p>Independent instruments · synchronized time crosshair · shared {provider === 'upstox' ? 'Upstox' : 'Yahoo Finance'} feed selection</p></div></div>
+            <span className="data-stamp">TIME-SYNC ENABLED</span>
+          </div>
+          <section className="panel multichart-controls">
+            <div className="panel-heading"><div><h3>Chart instruments</h3><p>Choose up to four tracked instruments. Each chart keeps its own timeframe and indicator settings.</p></div><button className="secondary-btn" onClick={() => setSharedCrosshairTime(null)}>Clear crosshair</button></div>
+            <div className="multichart-selectors">
+              {Array.from({ length: 4 }, (_, index) => <label key={index}>Chart {index + 1}
+                <select value={multiChartSymbols[index] || ''} onChange={event => {
+                  const symbol = event.target.value;
+                  setMultiChartSymbols(current => {
+                    const next = [...current];
+                    next[index] = symbol;
+                    return next;
+                  });
+                  setSharedCrosshairTime(null);
+                }}>
+                  <option value="">Select instrument</option>
+                  {stocks.filter(stock => !multiChartSymbols.some((selectedSymbol, selectedIndex) => selectedIndex !== index && selectedSymbol === stock.symbol)).map(stock => <option value={stock.symbol} key={stock.symbol}>{stock.symbol}</option>)}
+                </select>
+              </label>)}
+            </div>
+          </section>
+          <div className="multichart-grid">
+            {Array.from({ length: 4 }, (_, index) => {
+              const symbol = multiChartSymbols[index] || '';
+              const instrument = stocks.find(stock => stock.symbol === symbol);
+              return instrument ? <section className="panel multichart-card" key={symbol}>
+                <div className="panel-heading"><div><h3>{instrument.symbol}</h3><p>{instrument.name}</p></div><span className="data-stamp">CHART {index + 1}</span></div>
+                <PriceChart stock={instrument} provider={provider} lightweight sharedCrosshairTime={sharedCrosshairTime} onCrosshairTimeChange={setSharedCrosshairTime}/>
+              </section> : <section className="panel multichart-card" key={'empty-' + index}><div className="empty-state">Select a live instrument for chart {index + 1}.</div></section>;
+            })}
+          </div>
+          <p className="local-note">Move the cursor over any chart to synchronize the candle time across the other charts. Horizontal price levels remain independent because instruments have different price scales. Missing provider candles remain empty; TradeX never substitutes sample data.</p>
+        </>}
         {page === 'overview' && <MarketStreamPanel provider={provider} user={user}/>}
         {page === 'overview' && selected && <>
           <div className="section-row"><div className="section-caption"><span className="section-number">01</span><div><h2>Market structure</h2><p>Tracked names ranked by daily price movement</p></div></div><div className="market-breadth"><span className="breadth-dot green"/>{positiveCount} advancing <i/> <span className="breadth-dot red"/>{stocks.length - positiveCount} declining</div></div>
@@ -842,7 +895,7 @@ function App() {
 
         {page === 'xray' && sectors.length > 0 && <><div className="section-row"><div className="section-caption"><span className="section-number">01</span><div><h2>Tracked-stock sector averages</h2><p>Daily average price change of tracked stocks in each sector</p></div></div><span className="data-stamp">{marketSource === 'upstox' ? 'UPSTOX QUOTES' : 'YAHOO FINANCE QUOTES'}</span></div><div className="xray-grid">{sectors.map((s,i) => <div className="panel xray-card" key={s.name}><div className="xray-card-top"><span className="xray-index">0{i+1}</span><span className={`sector-change ${s.change >= 0 ? 'up' : 'down'}`}>{signed(s.change)}</span></div><h3>{s.name}</h3><div className="xray-strength"><span>Price-movement score</span><b>{s.strength}<small>/100</small></b></div><div className="sector-track large"><i className={s.change >= 0 ? 'positive' : 'negative'} style={{width:`${s.strength}%`}}/></div><p>Tracked names</p><strong>{s.leaders}</strong></div>)}</div><SectorCards sectors={sectors}/></>}
 
-        {!selected && !['journal', 'institutional', 'marketcalendar', 'landing', 'smc'].includes(page) && <section className="panel provider-empty"><div className="empty-state"><b>{marketSource === 'loading' ? 'Connecting to your selected provider…' : 'No market data available'}</b><p>{marketSource === 'unavailable' ? marketError : 'Choose Upstox or Yahoo Finance above. TradeX does not fill missing prices with sample data.'}</p></div></section>}
+        {!selected && !['journal', 'institutional', 'marketcalendar', 'landing', 'smc', 'multichart'].includes(page) && <section className="panel provider-empty"><div className="empty-state"><b>{marketSource === 'loading' ? 'Connecting to your selected provider…' : 'No market data available'}</b><p>{marketSource === 'unavailable' ? marketError : 'Choose Upstox or Yahoo Finance above. TradeX does not fill missing prices with sample data.'}</p></div></section>}
 
         {page === 'institutional' && <InstitutionalActivityPage/>}
         {page === 'marketcalendar' && <MarketCalendarPage/>}

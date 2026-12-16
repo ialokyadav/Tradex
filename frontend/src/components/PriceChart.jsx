@@ -53,7 +53,7 @@ function sessionVwapSeries(candles) {
   });
 }
 
-export default function PriceChart({ stock, provider }) {
+export default function PriceChart({ stock, provider, sharedCrosshairTime = null, onCrosshairTimeChange, lightweight = false }) {
   const [range, setRange] = useState('15m');
   const [showZones, setShowZones] = useState(true);
   const [candles, setCandles] = useState([]);
@@ -112,6 +112,26 @@ export default function PriceChart({ stock, provider }) {
 
     setReviewAnnotations([]);
     const refresh = () => {
+      if (lightweight) {
+        return fetch(API + '/api/market/candles/' + encodeURIComponent(stock.symbol) + '/?interval=' + interval + '&outputsize=180&provider=' + encodeURIComponent(provider))
+          .then(response => {
+            if (!response.ok) throw new Error('No candle feed');
+            return response.json();
+          })
+          .then(payload => {
+            if (!alive) return;
+            if (payload.candles?.length > 5) {
+              setCandles(payload.candles);
+              setChartSource(payload.source || provider);
+            } else {
+              setCandles([]);
+              setChartSource('unavailable');
+            }
+          })
+          .catch(() => {
+            if (alive) { setCandles([]); setChartSource('unavailable'); }
+          });
+      }
       const token = localStorage.getItem('tradex_token');
       const reviewRequest = token
         ? fetch(API + '/api/smc/review-journal/?symbol=' + encodeURIComponent(stock.symbol) + '&limit=100', {
@@ -182,7 +202,7 @@ export default function PriceChart({ stock, provider }) {
       alive = false;
       clearInterval(timer);
     };
-  }, [stock.symbol, range, provider, API]);
+  }, [stock.symbol, range, provider, API, lightweight]);
   
   useEffect(() => {
     try { localStorage.setItem('tradex_chart_indicators', JSON.stringify(indicators)); } catch { /* Browser storage may be disabled. */ }
@@ -304,12 +324,14 @@ export default function PriceChart({ stock, provider }) {
     const localY = (event.clientY - rect.top) / rect.height * h;
     if (localX < left || localX > w - right || localY < top || localY > h - bottom) {
       setCrosshair(null);
+      onCrosshairTimeChange?.(null);
       return;
     }
     const step = (w - left - right) / candles.length;
     const index = Math.max(0, Math.min(candles.length - 1, Math.round((localX - left - 3) / step)));
     const price = max - (localY - top) / (h - top - bottom) * (max - min);
     setCrosshair({ x: localX, y: localY, index, price });
+    onCrosshairTimeChange?.(candles[index]?.time ?? null);
   }
 
   function handleChartClick(event) {
@@ -348,6 +370,28 @@ export default function PriceChart({ stock, provider }) {
   }
 
   const crosshairCandle = crosshair ? candles[crosshair.index] : null;
+  const sharedTimeValue = sharedCrosshairTime == null ? null : (() => {
+    const numeric = Number(sharedCrosshairTime);
+    if (Number.isFinite(numeric) && String(sharedCrosshairTime).trim() !== '') return numeric < 1e12 ? numeric * 1000 : numeric;
+    const parsed = Date.parse(sharedCrosshairTime);
+    return Number.isFinite(parsed) ? parsed : null;
+  })();
+  const sharedCrosshairIndex = sharedTimeValue == null ? -1 : candles.reduce((bestIndex, candle, index) => {
+    const raw = candle.time ?? candle.timestamp;
+    const numeric = Number(raw);
+    const candleTime = Number.isFinite(numeric) && String(raw).trim() !== ''
+      ? (numeric < 1e12 ? numeric * 1000 : numeric)
+      : Date.parse(raw);
+    if (!Number.isFinite(candleTime)) return bestIndex;
+    if (bestIndex < 0) return index;
+    const bestRaw = candles[bestIndex].time ?? candles[bestIndex].timestamp;
+    const bestNumeric = Number(bestRaw);
+    const bestTime = Number.isFinite(bestNumeric) && String(bestRaw).trim() !== ''
+      ? (bestNumeric < 1e12 ? bestNumeric * 1000 : bestNumeric)
+      : Date.parse(bestRaw);
+    return Math.abs(candleTime - sharedTimeValue) < Math.abs(bestTime - sharedTimeValue) ? index : bestIndex;
+  }, -1);
+  const sharedCrosshairCandle = sharedCrosshairIndex >= 0 ? candles[sharedCrosshairIndex] : null;
 
 
   return <div className="chart-wrap">
@@ -371,8 +415,9 @@ export default function PriceChart({ stock, provider }) {
     <div className="chart-legend"><span><i className="dot green"/> Bullish candle</span><span><i className="dot red"/> Bearish candle</span><span><i className="legend-zone"/> Order block</span><span><i className="legend-fvg"/> FVG</span><span><i className="legend-break"/> BOS / CHoCH</span>{reviewAnnotations.length > 0 && <span>Saved SMC review levels</span>}{indicators.ema20 && <span>EMA {indicatorSettings.emaFastPeriod}</span>}{indicators.ema50 && <span>EMA {indicatorSettings.emaSlowPeriod}</span>}{indicators.vwap && <span>Session VWAP</span>}{indicators.bollinger && <span>BB ({indicatorSettings.bollingerPeriod},{indicatorSettings.bollingerDeviations})</span>}</div>
     {drawingTool !== 'none' && <div className="chart-foot"><span>{drawingAnchor ? 'SECOND POINT · Click another candle/price point to finish the ' + drawingTool + '.' : drawingTool === 'horizontal' ? 'LEVEL TOOL · Click once inside the price area.' : drawingTool.toUpperCase() + ' TOOL · Click two points inside the price area.'}</span></div>}
     {crosshairCandle && <div className="chart-foot"><span>{crosshairCandle.time || 'Selected candle'} · O {Number(crosshairCandle.open).toFixed(2)} H {Number(crosshairCandle.high).toFixed(2)} L {Number(crosshairCandle.low).toFixed(2)} C {Number(crosshairCandle.close).toFixed(2)} · Cursor ₹{crosshair.price.toFixed(2)}</span></div>}
+    {!crosshair && sharedCrosshairCandle && <div className="chart-foot"><span>SYNC · {sharedCrosshairCandle.time || 'Nearest candle'} · O {Number(sharedCrosshairCandle.open).toFixed(2)} H {Number(sharedCrosshairCandle.high).toFixed(2)} L {Number(sharedCrosshairCandle.low).toFixed(2)} C {Number(sharedCrosshairCandle.close).toFixed(2)}</span></div>}
     <svg className="price-svg" viewBox={'0 0 ' + w + ' ' + h} role="img" aria-label={stock.symbol + ' candlestick chart'}
-      onMouseMove={updateCrosshair} onMouseLeave={() => setCrosshair(null)} onClick={handleChartClick}>
+      onMouseMove={updateCrosshair} onMouseLeave={() => { setCrosshair(null); onCrosshairTimeChange?.(null); }} onClick={handleChartClick}>
       {labels.map((value, index) => <g key={index}><line x1={left} x2={w - right + 4} y1={y(value)} y2={y(value)} stroke="#243040" strokeDasharray="3 5"/><text x={w - right + 9} y={y(value) + 4} fill="#718096" fontSize="10" fontFamily="DM Mono">{value.toFixed(2)}</text></g>)}
       {showZones && <>
         <line x1={left} x2={w - right} y1={y(stock.high)} y2={y(stock.high)} stroke="#d8a44e" strokeDasharray="5 4" opacity=".7"/>
@@ -485,6 +530,7 @@ export default function PriceChart({ stock, provider }) {
         <line x1={left} x2={w - right} y1={y(level.price)} y2={y(level.price)} stroke="#e5a85f" strokeWidth="1.2" strokeDasharray="5 4"/>
         <text x={left + 8} y={y(level.price) - 5} fill="#e5a85f" fontSize="9">USER LEVEL {Number(level.price).toFixed(2)}</text>
       </g>)}
+      {!crosshair && sharedCrosshairIndex >= 0 && <line x1={x(sharedCrosshairIndex)} x2={x(sharedCrosshairIndex)} y1={top} y2={h - bottom} stroke="#d5deeb" strokeDasharray="3 4" opacity=".55"/>}
       {crosshair && <>
         <line x1={crosshair.x} x2={crosshair.x} y1={top} y2={h - bottom} stroke="#d5deeb" strokeDasharray="3 4" opacity=".65"/>
         <line x1={left} x2={w - right} y1={crosshair.y} y2={crosshair.y} stroke="#d5deeb" strokeDasharray="3 4" opacity=".65"/>
