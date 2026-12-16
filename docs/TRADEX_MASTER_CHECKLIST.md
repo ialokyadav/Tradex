@@ -67,7 +67,7 @@ Legend:
 - [x] Add structured entry/invalidation/support/resistance/target/note price annotations to each review and render them as horizontal levels on the matching symbol chart for the signed-in owner.
 - [x] Add private owner-scoped SMC screenshot evidence: PNG/JPEG/WebP validation, 5 MB size and image-dimension limits, up to five attachments per review, authenticated download/delete and file cleanup on review deletion.
 - [x] Add authenticated inline screenshot previews using temporary browser object URLs (no public media URL or unauthenticated image path).
-- [x] Private screenshot evidence is stored under local `MEDIA_ROOT` and served only through authenticated owner-scoped endpoints. Local backup/restore guidance and configurable retention remain useful personal-data safeguards; screenshot OCR/annotation assistance is optional.
+- [x] Private screenshot evidence is stored under local `MEDIA_ROOT` and served only through authenticated owner-scoped endpoints. Encrypted local backups include private media and model artifacts while excluding environment secrets, broker credentials, Django API tokens and sessions; configurable retention and screenshot OCR/annotation assistance remain optional.
 - [~] Live NIFTY CE/PE scanner API and Options Terminal workspace support momentum, high-activity, OI build-up, IV, near-ATM, high/low-IV, OI-unwinding and volume/OI-surge screens; authenticated saved configurations and configurable ranking weights/thresholds are implemented. Scanner browser E2E coverage remains pending.
 
 ## 5. NIFTY options terminal
@@ -167,7 +167,8 @@ Legend:
 - [~] Add user-ownership tests for saved options scanner configurations, journal reviews and paper-signal linking alongside existing SMC/options flows; a complete permission matrix and security regression suite for every user-owned endpoint remain pending.
 - [x] Dependency, secret and Python static-analysis CI scans (pip-audit, npm audit, Gitleaks and Bandit) are implemented and pass on the latest validated PR head.
 - [~] Confirm the user's personal Upstox API permissions, static-IP requirements, market-data entitlements and applicable data-use terms.
-- [~] Document a simple local backup/restore routine for the SQLite database, `.env` secrets and private media; validate migrations before upgrades.
+- [x] AES-256-GCM encrypted local backup/restore commands cover Django database fixtures, private media and local ML artifacts; archives carry SHA-256 file manifests, reject unsafe paths and require an explicit `--yes` restore plus a fresh safety backup. `.env`, broker credentials, Django API tokens and sessions are excluded.
+- [~] Automated backup scheduling, configurable retention, offsite copy verification and migration-aware cross-version restore remain pending.
 - [ ] Complete accessibility, keyboard navigation, responsive behavior and browser compatibility review.
 
 ## 10. Testing and release readiness
@@ -192,7 +193,7 @@ Legend:
 3. Validate MCX/currency futures quotes and historical candles with the owner's Upstox entitlements; add debt derivatives only when supported broker metadata/Greeks are available; extend option stress with validated gamma/vega repricing and investigate a true broker margin/liquidation feed.
 4. SMC screenshot evidence, chart annotations and automated post-event review outcomes; extend execution realism only when historical quote data is available.
 5. Expand paper-signal review into option-premium outcome attribution; add model registry and drift monitoring.
-6. Local notifications, local backup/restore, security review and focused end-to-end workflows.
+6. Local notifications, scheduled/offsite backup retention, security review and focused end-to-end workflows.
 
 ## Current release boundary
 
