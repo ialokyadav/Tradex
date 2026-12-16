@@ -1314,3 +1314,80 @@ class MarketStreamReliabilityTests(SimpleTestCase):
         self.assertGreater(response.data['last_tick_age_seconds'], 60)
         self.assertLess(response.data['last_heartbeat_age_seconds'], 60)
         cache.delete(STREAM_STATUS_CACHE_KEY)
+
+
+class EncryptedTradeXBackupTests(SimpleTestCase):
+    def test_aes_gcm_backup_round_trip(self):
+        import os
+        import tempfile
+        from pathlib import Path
+        from config.backup import _decrypt_file, _encrypt_file
+
+        key = os.urandom(32)
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / 'fixture.tar.gz'
+            encrypted = root / 'backup.trdx'
+            restored = root / 'restored.tar.gz'
+            source.write_bytes(os.urandom(4096))
+            _encrypt_file(source, encrypted, key)
+            _decrypt_file(encrypted, restored, key)
+            self.assertEqual(source.read_bytes(), restored.read_bytes())
+            self.assertEqual(encrypted.stat().st_mode & 0o777, 0o600)
+
+    def test_tampered_backup_fails_authentication(self):
+        import os
+        import tempfile
+        from pathlib import Path
+        from config.backup import _decrypt_file, _encrypt_file
+
+        key = os.urandom(32)
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / 'fixture.tar.gz'
+            encrypted = root / 'backup.trdx'
+            restored = root / 'restored.tar.gz'
+            source.write_bytes(b'private TradeX backup contents')
+            _encrypt_file(source, encrypted, key)
+            payload = bytearray(encrypted.read_bytes())
+            payload[24] ^= 0x01
+            encrypted.write_bytes(payload)
+            with self.assertRaises(Exception):
+                _decrypt_file(encrypted, restored, key)
+            self.assertFalse(restored.exists())
+
+    def test_archive_path_traversal_is_rejected(self):
+        import io
+        import tarfile
+        import tempfile
+        from pathlib import Path
+        from config.backup import _extract_and_verify
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            archive_path = root / 'unsafe.tar.gz'
+            with tarfile.open(archive_path, 'w:gz') as archive:
+                member = tarfile.TarInfo('../outside.txt')
+                member.size = 4
+                archive.addfile(member, io.BytesIO(b'evil'))
+            with self.assertRaisesMessage(ValueError, 'path traversal'):
+                _extract_and_verify(archive_path, root / 'extract')
+
+    def test_sensitive_files_are_excluded_from_backup_walk(self):
+        from config.backup import _is_sensitive_file
+
+        self.assertTrue(_is_sensitive_file('/media/.env'))
+        self.assertTrue(_is_sensitive_file('/media/client.pem'))
+        self.assertTrue(_is_sensitive_file('/media/private.key'))
+        self.assertFalse(_is_sensitive_file('/media/chart.png'))
+
+    def test_backup_key_must_be_a_32_byte_urlsafe_key(self):
+        from unittest.mock import patch
+        from config.backup import _backup_key
+        from cryptography.fernet import Fernet
+
+        with patch.dict(os.environ, {'TRADEX_BACKUP_KEY': Fernet.generate_key().decode()}):
+            self.assertEqual(len(_backup_key()), 32)
+        with patch.dict(os.environ, {'TRADEX_BACKUP_KEY': 'not-a-valid-key'}):
+            with self.assertRaisesMessage(RuntimeError, '32 bytes'):
+                _backup_key()
