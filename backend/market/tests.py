@@ -1237,10 +1237,12 @@ class CandlePaginationAPITests(SimpleTestCase):
     def test_yahoo_empty_older_page_is_not_counted_as_provider_failure(self):
         cache.clear()
         provider = YahooFinanceProvider()
-        provider._history = lambda *args, **kwargs: (None, pd.DataFrame())
+        provider._yf = Mock()
+        provider._yf.return_value.Ticker.return_value.history.return_value = pd.DataFrame()
         candles = provider.candles('SBIN', '15min', 10, before='2026-12-14T10:00:00+05:30')
         self.assertEqual(candles, [])
         self.assertEqual(provider._failure_count, 0)
+        provider._yf.return_value.Ticker.return_value.history.assert_called_once()
 
     @patch('market.views.get_provider')
     def test_candle_endpoint_rejects_invalid_page_size(self, get_provider_mock):
