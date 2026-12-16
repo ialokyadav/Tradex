@@ -158,6 +158,7 @@ class UpstoxMarketDataProvider:
                 'exchange': str(row.get('exchange') or ''),
                 'instrument_type': instrument_type,
                 'underlying_symbol': str(row.get('underlying_symbol') or ''),
+                'underlying_type': str(row.get('underlying_type') or '').upper(),
                 'expiry': expiry,
                 'strike_price': strike_price,
                 'lot_size': lot_size,
