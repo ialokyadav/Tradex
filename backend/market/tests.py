@@ -1088,6 +1088,50 @@ class UpstoxV3FundsAndMarginAdapterTests(SimpleTestCase):
             provider.funds_and_margin_v3()
 
 
+class UpstoxHistoricalTradesAdapterTests(SimpleTestCase):
+    def test_historical_trades_uses_documented_paged_endpoint(self):
+        provider = UpstoxMarketDataProvider()
+        provider.access_token = 'test-token'
+        response = Mock()
+        response.json.return_value = {
+            'status': 'success',
+            'data': [{'trade_id': 'T123', 'quantity': 25, 'price': 100}],
+            'meta_data': {'page': {'page_number': 2, 'page_size': 100, 'total_records': 150, 'total_pages': 2}},
+        }
+        provider.session.get = Mock(return_value=response)
+
+        result = provider.historical_trades('2026-04-01', '2026-12-16', 'FO', 2, 100)
+
+        self.assertEqual(result['trades'][0]['trade_id'], 'T123')
+        self.assertEqual(result['metadata']['page']['total_pages'], 2)
+        provider.session.get.assert_called_once()
+        args, kwargs = provider.session.get.call_args
+        self.assertEqual(args[0], 'https://api.upstox.com/v2/charges/historical-trades')
+        self.assertEqual(kwargs['params'], {
+            'start_date': '2026-04-01',
+            'end_date': '2026-12-16',
+            'page_number': 2,
+            'page_size': 100,
+            'segment': 'FO',
+        })
+        self.assertEqual(kwargs['headers']['Authorization'], 'Bearer test-token')
+
+    def test_historical_trades_requires_token(self):
+        provider = UpstoxMarketDataProvider()
+        provider.access_token = ''
+        with self.assertRaisesMessage(MarketDataError, 'UPSTOX_ACCESS_TOKEN is not configured'):
+            provider.historical_trades('2026-04-01', '2026-04-02')
+
+    def test_historical_trades_rejects_invalid_response(self):
+        provider = UpstoxMarketDataProvider()
+        provider.access_token = 'test-token'
+        response = Mock()
+        response.json.return_value = {'status': 'success', 'data': {}}
+        provider.session.get = Mock(return_value=response)
+        with self.assertRaisesMessage(MarketDataError, 'valid historical-trades page'):
+            provider.historical_trades('2026-04-01', '2026-04-02')
+
+
 class UpstoxPortfolioSnapshotAdapterTests(SimpleTestCase):
     def test_portfolio_snapshot_reads_positions_and_holdings_without_writes(self):
         provider = UpstoxMarketDataProvider()
