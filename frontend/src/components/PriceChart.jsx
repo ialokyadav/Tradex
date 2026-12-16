@@ -72,7 +72,12 @@ export default function PriceChart({ stock, provider }) {
     try { return JSON.parse(localStorage.getItem('tradex_chart_levels_' + stock.symbol) || '[]'); }
     catch { return []; }
   });
-  const [drawingMode, setDrawingMode] = useState(false);
+  const [drawingTool, setDrawingTool] = useState('none');
+  const [drawingAnchor, setDrawingAnchor] = useState(null);
+  const [manualDrawings, setManualDrawings] = useState(() => {
+    try { return JSON.parse(localStorage.getItem('tradex_chart_drawings_' + stock.symbol) || '[]'); }
+    catch { return []; }
+  });
   const [reviewAnnotations, setReviewAnnotations] = useState([]);
   const [crosshair, setCrosshair] = useState(null);
   const API = import.meta.env.VITE_API_BASE || '';
@@ -169,14 +174,22 @@ export default function PriceChart({ stock, provider }) {
     } catch {
       setManualLevels([]);
     }
+    try { setManualDrawings(JSON.parse(localStorage.getItem('tradex_chart_drawings_' + stock.symbol) || '[]')); }
+    catch { setManualDrawings([]); }
     setCrosshair(null);
-    setDrawingMode(false);
+    setDrawingTool('none');
+    setDrawingAnchor(null);
   }, [stock.symbol]);
 
   useEffect(() => {
     try { localStorage.setItem('tradex_chart_levels_' + stock.symbol, JSON.stringify(manualLevels)); }
     catch { /* Browser storage may be disabled. */ }
   }, [manualLevels, stock.symbol]);
+
+  useEffect(() => {
+    try { localStorage.setItem('tradex_chart_drawings_' + stock.symbol, JSON.stringify(manualDrawings)); }
+    catch { /* Browser storage may be disabled. */ }
+  }, [manualDrawings, stock.symbol]);
 
   const indicatorButtons = [
     ['ema20', 'EMA 20'],
@@ -208,6 +221,7 @@ export default function PriceChart({ stock, provider }) {
     ...(structure?.structure_breaks || []).map(event => Number(event.level)),
     ...(structure?.liquidity_sweeps || []).map(event => Number(event.level)),
     ...manualLevels.map(level => Number(level.price)),
+    ...manualDrawings.flatMap(drawing => [Number(drawing.p1), Number(drawing.p2)]),
     ...reviewAnnotations.map(annotation => Number(annotation.price)),
   ].filter(Number.isFinite);
   const ema20 = emaSeries(candles, 20);
@@ -244,18 +258,39 @@ export default function PriceChart({ stock, provider }) {
     setCrosshair({ x: localX, y: localY, index, price });
   }
 
-  function addHorizontalLevel(event) {
-    if (!drawingMode) return;
+  function handleChartClick(event) {
+    if (drawingTool === 'none') return;
     const rect = event.currentTarget.getBoundingClientRect();
     if (!rect.width || !rect.height) return;
+    const localX = (event.clientX - rect.left) / rect.width * w;
     const localY = (event.clientY - rect.top) / rect.height * h;
-    if (localY < top || localY > h - bottom) return;
+    if (localX < left || localX > w - right || localY < top || localY > h - bottom) return;
     const price = max - (localY - top) / (h - top - bottom) * (max - min);
-    setManualLevels(current => [
-      ...current,
-      { id: Date.now(), price: Number(price.toFixed(2)) },
-    ].slice(-20));
-    setDrawingMode(false);
+    const step = (w - left - right) / candles.length;
+    const index = Math.max(0, Math.min(candles.length - 1, Math.round((localX - left - 3) / step)));
+
+    if (drawingTool === 'horizontal') {
+      setManualLevels(current => [...current, { id: Date.now(), price: Number(price.toFixed(2)) }].slice(-30));
+      setDrawingTool('none');
+      setDrawingAnchor(null);
+      return;
+    }
+
+    const point = { index, price: Number(price.toFixed(2)) };
+    if (!drawingAnchor) {
+      setDrawingAnchor(point);
+      return;
+    }
+    setManualDrawings(current => [...current, {
+      id: Date.now(),
+      type: drawingTool,
+      x1: drawingAnchor.index,
+      x2: point.index,
+      p1: drawingAnchor.price,
+      p2: point.price,
+    }].slice(-30));
+    setDrawingTool('none');
+    setDrawingAnchor(null);
   }
 
   const crosshairCandle = crosshair ? candles[crosshair.index] : null;
@@ -267,15 +302,23 @@ export default function PriceChart({ stock, provider }) {
       <div className="chart-tools">
         {['5m', '15m', '1H', '4H', '1D'].map(value => <button key={value} onClick={() => setRange(value)} className={'time-btn ' + (range === value ? 'active' : '')}>{value}</button>)}{indicatorButtons}
         <button className={'icon-tool ' + (showZones ? 'active' : '')} onClick={() => setShowZones(value => !value)} title="Toggle smart money overlays">OB</button>
-        <button className={'icon-tool ' + (drawingMode ? 'active' : '')} onClick={() => setDrawingMode(value => !value)} title="Click the chart to add a horizontal price level">+ Level</button>
-        <button className="icon-tool" onClick={() => setManualLevels([])} disabled={!manualLevels.length} title="Clear saved horizontal levels">Clear</button>
+        {[
+          ['horizontal', 'Level'],
+          ['trendline', 'Trendline'],
+          ['fibonacci', 'Fib'],
+          ['rectangle', 'Rectangle'],
+        ].map(([tool, label]) => <button key={tool} className={'icon-tool ' + (drawingTool === tool ? 'active' : '')}
+          onClick={() => { setDrawingTool(current => current === tool ? 'none' : tool); setDrawingAnchor(null); }}
+          title={tool === 'horizontal' ? 'Click once to add a horizontal price level' : 'Click two chart points to draw ' + label}>{label}</button>)}
+        <button className="icon-tool" onClick={() => { setManualLevels([]); setManualDrawings([]); setDrawingAnchor(null); setDrawingTool('none'); }}
+          disabled={!manualLevels.length && !manualDrawings.length} title="Clear saved drawings and horizontal levels">Clear</button>
       </div>
     </div>
     <div className="chart-legend"><span><i className="dot green"/> Bullish candle</span><span><i className="dot red"/> Bearish candle</span><span><i className="legend-zone"/> Order block</span><span><i className="legend-fvg"/> FVG</span><span><i className="legend-break"/> BOS / CHoCH</span>{reviewAnnotations.length > 0 && <span>Saved SMC review levels</span>}{indicators.ema20 && <span>EMA 20</span>}{indicators.ema50 && <span>EMA 50</span>}{indicators.vwap && <span>Session VWAP</span>}{indicators.bollinger && <span>BB (20,2)</span>}</div>
-    {drawingMode && <div className="chart-foot"><span>DRAWING MODE · Click inside the price area to add a horizontal level.</span></div>}
+    {drawingTool !== 'none' && <div className="chart-foot"><span>{drawingAnchor ? 'SECOND POINT · Click another candle/price point to finish the ' + drawingTool + '.' : drawingTool === 'horizontal' ? 'LEVEL TOOL · Click once inside the price area.' : drawingTool.toUpperCase() + ' TOOL · Click two points inside the price area.'}</span></div>}
     {crosshairCandle && <div className="chart-foot"><span>{crosshairCandle.time || 'Selected candle'} · O {Number(crosshairCandle.open).toFixed(2)} H {Number(crosshairCandle.high).toFixed(2)} L {Number(crosshairCandle.low).toFixed(2)} C {Number(crosshairCandle.close).toFixed(2)} · Cursor ₹{crosshair.price.toFixed(2)}</span></div>}
     <svg className="price-svg" viewBox={'0 0 ' + w + ' ' + h} role="img" aria-label={stock.symbol + ' candlestick chart'}
-      onMouseMove={updateCrosshair} onMouseLeave={() => setCrosshair(null)} onClick={addHorizontalLevel}>
+      onMouseMove={updateCrosshair} onMouseLeave={() => setCrosshair(null)} onClick={handleChartClick}>
       {labels.map((value, index) => <g key={index}><line x1={left} x2={w - right + 4} y1={y(value)} y2={y(value)} stroke="#243040" strokeDasharray="3 5"/><text x={w - right + 9} y={y(value) + 4} fill="#718096" fontSize="10" fontFamily="DM Mono">{value.toFixed(2)}</text></g>)}
       {showZones && <>
         <line x1={left} x2={w - right} y1={y(stock.high)} y2={y(stock.high)} stroke="#d8a44e" strokeDasharray="5 4" opacity=".7"/>
@@ -352,6 +395,37 @@ export default function PriceChart({ stock, provider }) {
           <line x1={left} x2={w - right} y1={y(Number(annotation.price))} y2={y(Number(annotation.price))} stroke={color} strokeWidth="1.4" strokeDasharray="7 4" opacity=".95"/>
           <text x={left + 8} y={y(Number(annotation.price)) - 6} fill={color} fontSize="9">{'REVIEW ' + annotation.kind + ' · ' + Number(annotation.price).toFixed(2) + (annotation.label ? ' · ' + annotation.label : '')}</text>
         </g>;
+      })}
+      {manualDrawings.map(drawing => {
+        const x1 = x(drawing.x1);
+        const x2 = x(drawing.x2);
+        const y1 = y(Number(drawing.p1));
+        const y2 = y(Number(drawing.p2));
+        if (drawing.type === 'trendline') {
+          return <g key={drawing.id}>
+            <line x1={x1} y1={y1} x2={x2} y2={y2} stroke="#79b8ff" strokeWidth="2"/>
+            <circle cx={x1} cy={y1} r="3" fill="#79b8ff"/><circle cx={x2} cy={y2} r="3" fill="#79b8ff"/>
+          </g>;
+        }
+        if (drawing.type === 'rectangle') {
+          return <rect key={drawing.id} x={Math.min(x1, x2)} y={Math.min(y1, y2)}
+            width={Math.max(1, Math.abs(x2 - x1))} height={Math.max(1, Math.abs(y2 - y1))}
+            fill="#79b8ff" fillOpacity=".10" stroke="#79b8ff" strokeWidth="1.2" strokeDasharray="4 3"/>;
+        }
+        if (drawing.type === 'fibonacci') {
+          const ratios = [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1];
+          return <g key={drawing.id}>
+            {ratios.map(ratio => {
+              const price = Number(drawing.p1) + (Number(drawing.p2) - Number(drawing.p1)) * ratio;
+              return <g key={ratio}>
+                <line x1={Math.min(x1, x2)} x2={Math.max(x1, x2)} y1={y(price)} y2={y(price)}
+                  stroke="#c3a4ff" strokeWidth="1" strokeDasharray="4 3" opacity=".9"/>
+                <text x={Math.max(x1, x2) + 4} y={y(price) + 3} fill="#c3a4ff" fontSize="8">{(ratio * 100).toFixed(1)}%</text>
+              </g>;
+            })}
+          </g>;
+        }
+        return null;
       })}
       {manualLevels.map(level => <g key={level.id}>
         <line x1={left} x2={w - right} y1={y(level.price)} y2={y(level.price)} stroke="#e5a85f" strokeWidth="1.2" strokeDasharray="5 4"/>
