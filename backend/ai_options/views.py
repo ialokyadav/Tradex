@@ -31,7 +31,7 @@ from .data import archive_option_chain, enrich_option_chain_quotes, get_option_c
 from .expiry import expiry_analytics
 from .greeks import black_scholes_greeks
 from .ml import train
-from .models import OptionChainSnapshot, OptionTrade, OptionTradeEvidence, PaperSignal, SmartAlert, SmartAlertEvent, UserRiskProfile, RiskPreset, StrategyRiskBudget
+from .models import OptionChainSnapshot, OptionTrade, OptionTradeEvidence, PaperSignal, SmartAlert, SmartAlertEvent, UserRiskProfile, RiskPreset, StrategyRiskBudget, PortfolioSectorMapping
 from .permissions import IsBrokerAccountUser
 from .premium_ml import forecast_chain_premiums, train_premium_forecaster
 from .risk import calculate_position_risk
@@ -1486,7 +1486,11 @@ class BrokerPortfolioHoldingsRiskView(APIView):
             }, status=status.HTTP_400_BAD_REQUEST)
         try:
             snapshot = get_provider('upstox').portfolio_snapshot()
-            result = build_broker_equity_exposure(snapshot)
+            sector_overrides = {
+                item['symbol']: item['sector']
+                for item in PortfolioSectorMapping.objects.filter(user=request.user).values('symbol', 'sector')
+            }
+            result = build_broker_equity_exposure(snapshot, sector_overrides=sector_overrides)
             return Response(result)
         except MarketDataError as exc:
             return Response({
@@ -1496,6 +1500,67 @@ class BrokerPortfolioHoldingsRiskView(APIView):
             }, status=status.HTTP_503_SERVICE_UNAVAILABLE)
         except ValueError as exc:
             return Response({'status': 'UNAVAILABLE', 'detail': str(exc)}, status=status.HTTP_502_BAD_GATEWAY)
+
+
+class BrokerPortfolioSectorMappingListCreateView(APIView):
+    """Manage per-user symbol-to-sector overrides used in portfolio risk views."""
+    permission_classes = [IsAuthenticated]
+
+    @staticmethod
+    def _validated_values(data, current=None):
+        symbol = str(data.get('symbol', (current or {}).get('symbol', ''))).strip().upper()
+        sector = str(data.get('sector', (current or {}).get('sector', ''))).strip()
+        if not re.fullmatch(r'[A-Z0-9&._ -]{1,32}', symbol):
+            raise ValueError('Symbol must contain 1–32 letters, digits, spaces or . _ & - characters.')
+        if not re.fullmatch(r'[A-Za-z0-9&/._ -]{1,64}', sector) or sector.upper() == 'UNCLASSIFIED':
+            raise ValueError('Choose a meaningful sector label between 1 and 64 characters.')
+        return symbol, sector
+
+    def get(self, request):
+        rows = PortfolioSectorMapping.objects.filter(user=request.user)
+        return Response({'count': rows.count(), 'results': list(rows.values('id', 'symbol', 'sector'))})
+
+    def post(self, request):
+        try:
+            symbol, sector = self._validated_values(request.data)
+            item, created = PortfolioSectorMapping.objects.update_or_create(
+                user=request.user,
+                symbol=symbol,
+                defaults={'sector': sector},
+            )
+        except ValueError as exc:
+            return Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        except IntegrityError:
+            return Response({'detail': 'A mapping already exists for this symbol.'}, status=status.HTTP_409_CONFLICT)
+        return Response(
+            {'id': item.id, 'symbol': item.symbol, 'sector': item.sector},
+            status=status.HTTP_201_CREATED if created else status.HTTP_200_OK,
+        )
+
+
+class BrokerPortfolioSectorMappingDetailView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def patch(self, request, mapping_id):
+        item = get_object_or_404(PortfolioSectorMapping, id=mapping_id, user=request.user)
+        try:
+            symbol, sector = BrokerPortfolioSectorMappingListCreateView._validated_values(
+                request.data,
+                {'symbol': item.symbol, 'sector': item.sector},
+            )
+            item.symbol = symbol
+            item.sector = sector
+            item.save(update_fields=['symbol', 'sector', 'updated_at'])
+        except ValueError as exc:
+            return Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        except IntegrityError:
+            return Response({'detail': 'A mapping already exists for this symbol.'}, status=status.HTTP_409_CONFLICT)
+        return Response({'id': item.id, 'symbol': item.symbol, 'sector': item.sector})
+
+    def delete(self, request, mapping_id):
+        item = get_object_or_404(PortfolioSectorMapping, id=mapping_id, user=request.user)
+        item.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 class BrokerPortfolioHistoricalRiskView(APIView):
@@ -1645,14 +1710,18 @@ class BrokerPortfolioAggregateRiskView(APIView):
         try:
             provider = get_provider('upstox')
             snapshot = provider.portfolio_snapshot()
-            equity = build_broker_equity_exposure(snapshot)
+            sector_mappings = list(
+                PortfolioSectorMapping.objects.filter(user=request.user).values('id', 'symbol', 'sector')
+            )
+            sector_overrides = {item['symbol']: item['sector'] for item in sector_mappings}
+            equity = build_broker_equity_exposure(snapshot, sector_overrides=sector_overrides)
             derivatives = build_broker_derivatives_exposure(
                 snapshot,
                 provider,
                 max_quote_age_seconds=os.getenv('TRADEX_OPTIONS_MAX_QUOTE_AGE_SECONDS', '60'),
             )
             combined = build_cross_asset_exposure(equity, derivatives)
-            stress_scenarios = build_cross_asset_stress_scenarios(equity, derivatives)
+            stress_scenarios = build_cross_asset_stress_scenarios(equity, derivatives, sector_overrides=sector_overrides)
             return Response({
                 'status': 'AVAILABLE' if combined['status'] == 'AVAILABLE' else 'PARTIAL',
                 'source': 'upstox',
@@ -1661,6 +1730,7 @@ class BrokerPortfolioAggregateRiskView(APIView):
                 'derivatives': derivatives,
                 'combined': combined,
                 'stress_scenarios': stress_scenarios,
+                'sector_mappings': sector_mappings,
                 'disclaimer': 'Read-only analysis of the current Upstox broker snapshot. No orders are placed, modified or cancelled.',
             })
         except MarketDataError as exc:

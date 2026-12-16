@@ -81,6 +81,10 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
   const [brokerAggregateRiskLoading, setBrokerAggregateRiskLoading] = useState(false);
   const [brokerHistoricalRisk, setBrokerHistoricalRisk] = useState(null);
   const [brokerHistoricalRiskLoading, setBrokerHistoricalRiskLoading] = useState(false);
+  const [brokerSectorMappings, setBrokerSectorMappings] = useState([]);
+  const [brokerSectorMappingSymbol, setBrokerSectorMappingSymbol] = useState('');
+  const [brokerSectorMappingSector, setBrokerSectorMappingSector] = useState('');
+  const [brokerSectorMappingLoading, setBrokerSectorMappingLoading] = useState(false);
   const [brokerHoldingsRiskLoading, setBrokerHoldingsRiskLoading] = useState(false);
   const [brokerPortfolioGreeksLoading, setBrokerPortfolioGreeksLoading] = useState(false);
   const [brokerPortfolioStress, setBrokerPortfolioStress] = useState(null);
@@ -450,6 +454,7 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
       const data = await response.json();
       if (!response.ok) throw new Error(data.detail || 'Combined broker portfolio risk unavailable.');
       setBrokerAggregateRisk(data);
+      setBrokerSectorMappings(data.sector_mappings || []);
     } catch (err) { setError(err.message); }
     finally { setBrokerAggregateRiskLoading(false); }
   }
@@ -468,6 +473,39 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
       setBrokerHistoricalRisk(data);
     } catch (err) { setError(err.message); }
     finally { setBrokerHistoricalRiskLoading(false); }
+  }
+
+  async function saveBrokerSectorMapping() {
+    const token = localStorage.getItem('tradex_token');
+    if (!token) { setError('Sign in to manage your portfolio sector classifications.'); return; }
+    if (provider !== 'upstox') { setError('Switch to Upstox to manage broker portfolio classifications.'); return; }
+    if (!brokerSectorMappingSymbol.trim() || !brokerSectorMappingSector.trim()) { setError('Enter both a symbol and a sector.'); return; }
+    setBrokerSectorMappingLoading(true); setError('');
+    try {
+      const response = await fetch(`${API}/api/options/portfolio/broker/sector-mappings/`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Token ${token}` },
+        body: JSON.stringify({ symbol: brokerSectorMappingSymbol, sector: brokerSectorMappingSector }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Unable to save sector classification.');
+      setBrokerSectorMappingSymbol(''); setBrokerSectorMappingSector('');
+      await loadBrokerAggregateRisk();
+    } catch (err) { setError(err.message); }
+    finally { setBrokerSectorMappingLoading(false); }
+  }
+
+  async function deleteBrokerSectorMapping(mappingId) {
+    const token = localStorage.getItem('tradex_token');
+    if (!token) { setError('Sign in to manage your portfolio sector classifications.'); return; }
+    try {
+      const response = await fetch(`${API}/api/options/portfolio/broker/sector-mappings/${mappingId}/`, {
+        method: 'DELETE',
+        headers: { Authorization: `Token ${token}` },
+      });
+      if (!response.ok && response.status !== 204) throw new Error('Unable to delete sector classification.');
+      await loadBrokerAggregateRisk();
+    } catch (err) { setError(err.message); }
   }
 
   async function loadBrokerHoldingsRisk() {
@@ -1389,6 +1427,15 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
         <h4>Sector concentration</h4>
         {brokerAggregateRisk.equity.sector_breakdown?.length ? <div className="options-table-wrap"><table className="options-table"><thead><tr><th>SECTOR</th><th>INSTRUMENTS</th><th>GROSS VALUE</th><th>NET VALUE</th><th>GROSS WEIGHT</th></tr></thead><tbody>{brokerAggregateRisk.equity.sector_breakdown.map(item=><tr key={item.sector}><td>{item.sector}</td><td>{item.instrument_count}</td><td>{money(item.gross_market_value)}</td><td>{money(item.net_market_value)}</td><td>{item.gross_exposure_weight_percent == null ? '—' : fmt(item.gross_exposure_weight_percent)+'%'}</td></tr>)}</tbody></table></div> : <div className="options-empty">No eligible sector-classified cash equity or ETF holdings were returned.</div>}
         <p className="options-footnote">{brokerAggregateRisk.equity.sector_classification_source}</p>
+        <h4>Personal sector classifications</h4>
+        <div className="options-toolbar">
+          <input aria-label="Instrument symbol" placeholder="Symbol (e.g. TCS)" value={brokerSectorMappingSymbol} onChange={event=>setBrokerSectorMappingSymbol(event.target.value)} />
+          <input aria-label="Sector name" placeholder="Sector (e.g. IT)" value={brokerSectorMappingSector} onChange={event=>setBrokerSectorMappingSector(event.target.value)} />
+          <button type="button" onClick={saveBrokerSectorMapping} disabled={brokerSectorMappingLoading}>{brokerSectorMappingLoading ? 'Saving…' : 'Save classification'}</button>
+        </div>
+        {brokerSectorMappings.length ? <div className="options-table-wrap"><table className="options-table"><thead><tr><th>SYMBOL</th><th>SECTOR</th><th>ACTION</th></tr></thead><tbody>
+          {brokerSectorMappings.map(item=><tr key={item.id}><td>{item.symbol}</td><td>{item.sector}</td><td><button type="button" onClick={()=>deleteBrokerSectorMapping(item.id)}>Remove</button></td></tr>)}
+        </tbody></table></div> : <div className="options-empty">No personal sector overrides yet. Add mappings for broker symbols currently shown as UNCLASSIFIED.</div>}
         <h4>Supported equity/index derivatives (NIFTY and other underlyings)</h4>
         {brokerAggregateRisk.derivatives.positions?.length ? <div className="options-table-wrap"><table className="options-table"><thead><tr><th>CONTRACT</th><th>UNDERLYING</th><th>TYPE</th><th>EXPIRY</th><th>NET QTY</th><th>UNDERLYING MARK</th><th>DELTA</th><th>DELTA NOTIONAL</th><th>GREEKS SOURCE</th></tr></thead><tbody>{brokerAggregateRisk.derivatives.positions.map(item=><tr key={item.instrument_key}><td>{item.trading_symbol}</td><td>{item.underlying_symbol}</td><td>{item.instrument_type}</td><td>{item.expiry || '—'}</td><td>{item.quantity_units}</td><td>{money(item.underlying_price)}</td><td>{item.exposure.delta_units == null || !item.quantity_units ? '—' : fmt(item.exposure.delta_units / item.quantity_units)}</td><td>{money(item.exposure.delta_notional)}</td><td>{item.greeks_source}</td></tr>)}</tbody></table></div> : <div className="options-empty">No supported, fresh NSE/BSE equity/index derivative positions were available.</div>}
         {brokerAggregateRisk.derivatives.skipped_positions?.length > 0 && <p className="options-footnote">Excluded derivative rows: {brokerAggregateRisk.derivatives.skipped_positions.map(item=>item.instrument+': '+item.reason).join(' · ')}</p>}
