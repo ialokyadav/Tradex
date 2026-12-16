@@ -262,8 +262,14 @@ def run_upstox_market_stream(instrument_keys=None, mode='full'):
     last_message_at = None
     current_error = None
     fatal_error = None
-    stable_seconds = max(10.0, float(os.getenv('TRADEX_STREAM_STABLE_CONNECTION_SECONDS', '60')))
-    maximum_backoff = max(1.0, float(os.getenv('TRADEX_STREAM_MAX_RECONNECT_SECONDS', '30')))
+    try:
+        stable_seconds = max(10.0, float(os.getenv('TRADEX_STREAM_STABLE_CONNECTION_SECONDS', '60')))
+    except (TypeError, ValueError):
+        stable_seconds = 60.0
+    try:
+        maximum_backoff = max(1.0, float(os.getenv('TRADEX_STREAM_MAX_RECONNECT_SECONDS', '30')))
+    except (TypeError, ValueError):
+        maximum_backoff = 30.0
     worker_started_at = datetime.now(timezone.utc).isoformat()
     worker_instance_id = uuid.uuid4().hex
 
@@ -417,8 +423,8 @@ def run_upstox_market_stream(instrument_keys=None, mode='full'):
             _set_stream_status(status='STOPPED', stopped_at=datetime.now(timezone.utc).isoformat())
             raise
         except Exception as exc:
-            logger.exception('Upstox market stream loop failed.')
-            current_error = f'{type(exc).__name__}: {exc}'[:240]
+            current_error = f'{type(exc).__name__}: {exc}'.replace(token, '[REDACTED]')[:240]
+            logger.error('Upstox market stream loop failed: %s', current_error)
             _set_stream_status(status='RECONNECTING', last_error=current_error)
 
         if fatal_error:
