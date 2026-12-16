@@ -9,7 +9,7 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from .analytics import detect_order_blocks
+from smc.services import analyze_symbol
 from .institutional import get_institutional_activity
 from .models import JournalEntry, WatchlistItem
 from .serializers import JournalEntrySerializer, WatchlistSerializer
@@ -28,7 +28,7 @@ class OverviewView(APIView):
     authentication_classes = []
     def get(self, request):
         try:
-            provider = get_provider()
+            provider = get_provider(request.query_params.get('provider'))
         except MarketDataError as exc:
             return Response({'detail': str(exc)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
         try:
@@ -41,7 +41,7 @@ class StockListView(APIView):
     authentication_classes = []
     def get(self, request):
         try:
-            data = get_provider().overview()
+            data = get_provider(request.query_params.get('provider')).overview()
         except (MarketDataError, ValueError) as exc:
             return Response({'detail': str(exc)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
         stocks = data.get('stocks', [])
@@ -60,10 +60,10 @@ class CandleView(APIView):
         interval = request.query_params.get('interval', '15min')
         try:
             outputsize = int(request.query_params.get('outputsize', '60'))
-            candles = get_provider().candles(symbol, interval, outputsize)
+            candles = get_provider(request.query_params.get('provider')).candles(symbol, interval, outputsize)
         except (MarketDataError, ValueError) as exc:
             return Response({'detail': str(exc)}, status=status.HTTP_502_BAD_GATEWAY)
-        provider = get_provider()
+        provider = get_provider(request.query_params.get('provider'))
         return Response({'symbol': symbol.upper(), 'interval': interval, 'source': provider.name, 'candles': candles})
 
 class OrderBlockView(APIView):
@@ -71,12 +71,71 @@ class OrderBlockView(APIView):
     authentication_classes = []
     def get(self, request, symbol):
         try:
-            candles = get_provider().candles(symbol, request.query_params.get('interval', '15min'), 100)
-        except (MarketDataError, ValueError) as exc:
+            analysis = analyze_symbol(
+                symbol,
+                request.query_params.get('provider'),
+                request.query_params.get('interval', '15min'),
+                request.query_params.get('outputsize', 180),
+            )
+        except (MarketDataError, ValueError, TypeError) as exc:
             return Response({'detail': str(exc)}, status=status.HTTP_502_BAD_GATEWAY)
-        zones = detect_order_blocks(candles)
-        provider = get_provider()
-        return Response({'symbol': symbol.upper(), 'source': provider.name, 'method': 'opposite-candle + 2-bar impulse heuristic', 'is_educational_heuristic': True, 'zones': zones})
+        return Response({
+            'symbol': symbol.upper(),
+            'source': analysis['provider'],
+            'method': analysis['method'],
+            'is_educational_heuristic': True,
+            'disclaimer': analysis['disclaimer'],
+            'zones': analysis['order_blocks'],
+        })
+
+
+class MarketStructureView(APIView):
+    """Return price-action structure candidates for chart overlays."""
+
+    permission_classes = [AllowAny]
+    authentication_classes = []
+
+    def get(self, request, symbol):
+        interval = request.query_params.get('interval', '15min')
+        try:
+            analysis = analyze_symbol(
+                symbol,
+                request.query_params.get('provider'),
+                interval,
+                request.query_params.get('outputsize', 180),
+            )
+        except (MarketDataError, ValueError, TypeError) as exc:
+            return Response(
+                {'detail': str(exc)},
+                status=status.HTTP_502_BAD_GATEWAY,
+            )
+        return Response({**analysis, 'source': analysis['provider']})
+
+
+class MarketOrderFlowView(APIView):
+    """Expose current displayed bid/ask depth as a non-attributed proxy."""
+
+    permission_classes = [AllowAny]
+    authentication_classes = []
+
+    def get(self, request, symbol):
+        try:
+            provider = get_provider(request.query_params.get('provider'))
+            if not hasattr(provider, 'order_flow'):
+                return Response(
+                    {
+                        'source': provider.name,
+                        'supported': False,
+                        'detail': 'Yahoo Finance does not provide exchange order-book depth. Select Upstox for bid/ask levels.',
+                    },
+                    status=status.HTTP_501_NOT_IMPLEMENTED,
+                )
+            return Response(provider.order_flow(symbol))
+        except (MarketDataError, ValueError) as exc:
+            return Response(
+                {'detail': str(exc)},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
 
 
 class InstitutionalActivityView(APIView):
