@@ -213,3 +213,6 @@ This branch is a substantial enterprise-grade private trading workstation founda
 - [x] Add a broker margin cross-check that compares only a complete Upstox open-F&O calculator estimate with broker-reported cash plus pledged margin-used totals; partial estimates are withheld and the UI explains why account-used margin can differ (orders, delivery, MTF and account activity).
 
 - [x] Add a read-only Broker Fills workspace backed by Upstox historical trades across EQ/FO/COM/CD/MF, with 3-financial-year date validation, segment filters, pagination, per-row validation and explicit no-P&L/no-tax-lot limitations.
+
+
+- [x] Generalize official Upstox margin estimator from NIFTY-only baskets to validated multi-expiry NSE/BSE equity/index options and futures plus MCX commodity and NSE/BSE currency futures; expose searchable F&O contract master, lot/freeze validation and per-leg broker margin results.
