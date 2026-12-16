@@ -1037,6 +1037,46 @@ class UpstoxMalformedMarginResponseTests(SimpleTestCase):
             provider.margin_estimate([])
 
 
+class UpstoxV3FundsAndMarginAdapterTests(SimpleTestCase):
+    def test_funds_v3_uses_documented_endpoint_and_api_version_header(self):
+        provider = UpstoxMarketDataProvider()
+        provider.access_token = 'test-token'
+        response = Mock()
+        response.json.return_value = {
+            'status': 'success',
+            'data': {
+                'available_to_trade': {'total': 5000.0},
+                'unavailable_to_trade': {},
+            },
+        }
+        provider.session.get = Mock(return_value=response)
+
+        result = provider.funds_and_margin_v3()
+
+        self.assertEqual(result['available_to_trade']['total'], 5000.0)
+        provider.session.get.assert_called_once()
+        args, kwargs = provider.session.get.call_args
+        self.assertEqual(args[0], 'https://api.upstox.com/v3/user/get-funds-and-margin')
+        self.assertEqual(kwargs['headers']['Api-Version'], '3.0')
+        self.assertEqual(kwargs['headers']['Authorization'], 'Bearer test-token')
+        response.raise_for_status.assert_called_once()
+
+    def test_funds_v3_requires_token(self):
+        provider = UpstoxMarketDataProvider()
+        provider.access_token = ''
+        with self.assertRaisesMessage(MarketDataError, 'UPSTOX_ACCESS_TOKEN is not configured'):
+            provider.funds_and_margin_v3()
+
+    def test_funds_v3_rejects_malformed_breakdown(self):
+        provider = UpstoxMarketDataProvider()
+        provider.access_token = 'test-token'
+        response = Mock()
+        response.json.return_value = {'status': 'success', 'data': []}
+        provider.session.get = Mock(return_value=response)
+        with self.assertRaisesMessage(MarketDataError, 'valid V3 account-funds breakdown'):
+            provider.funds_and_margin_v3()
+
+
 class UpstoxPortfolioSnapshotAdapterTests(SimpleTestCase):
     def test_portfolio_snapshot_reads_positions_and_holdings_without_writes(self):
         provider = UpstoxMarketDataProvider()
