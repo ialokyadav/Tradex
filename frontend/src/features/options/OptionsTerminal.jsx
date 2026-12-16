@@ -1569,9 +1569,9 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
 
     {tab === 'risk' && <>
       <section className="options-risk-policy">
-        <div className="options-panel-heading"><div><h3>Personal risk policy</h3><p>Limits are enforced by the server. Loss caps use closed trades in your manual options journal.</p></div><button type="button" onClick={loadRiskPolicy}>Refresh policy</button></div>
+        <div className="options-panel-heading"><div><h3>Personal risk policy</h3><p>Limits are enforced by the server. Enable the Upstox broker P&amp;L guardrail to include current open and closed position P&amp;L in your daily loss cap.</p></div><button type="button" onClick={loadRiskPolicy}>Refresh policy</button></div>
         <form className="options-toolbar strategy-inputs" onSubmit={saveRiskPolicy}>
-          {Object.entries(riskPolicy).map(([key,value]) => <label key={key} className={key==='kill_switch_enabled'?'risk-kill-toggle':''}>
+          {Object.entries(riskPolicy).map(([key,value]) => <label key={key} className={['kill_switch_enabled','use_broker_daily_pnl'].includes(key)?'risk-kill-toggle':''}>
             {key.replaceAll('_',' ')}
             {['kill_switch_enabled','use_broker_daily_pnl'].includes(key)
               ? <input type="checkbox" checked={Boolean(value)} onChange={e=>setRiskPolicy({...riskPolicy,[key]:e.target.checked})}/>
