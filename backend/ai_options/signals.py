@@ -226,7 +226,7 @@ def build_recommendation(candles, chain, provider_name='upstox', interval='15min
         'All five option Greeks (IV, delta, gamma, theta and vega) must be present and valid; incomplete Greeks force NO TRADE.',
         'Stop is a mechanical 25% premium-risk level; targets are 1R, 2R and 3R, not model-predicted prices.',
     ]
-    shap = shap_explanation(candles)
+    shap = shap_explanation(candles, provider_name, interval)
     if isinstance(shap, list):
         explanation.extend([
             f'SHAP {item["feature"]}: {item["contribution"]:+.4f}'
