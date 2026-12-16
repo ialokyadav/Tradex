@@ -386,3 +386,18 @@ Read drift history at `GET /api/options/ai/models/drift/`. Run a read-only check
 The optional read-only Upstox V3 worker requires `REDIS_URL`, configured Redis Channels, `UPSTOX_ACCESS_TOKEN`, and the `TRADEX_STREAM_INSTRUMENT_KEYS` allowlist. It resubscribes the full allowlisted key set on every upstream connection, uses exponential reconnect backoff with bounded jitter, and only resets the retry counter after a stable connection. Optional tuning variables are `TRADEX_STREAM_STABLE_CONNECTION_SECONDS` (default 60) and `TRADEX_STREAM_MAX_RECONNECT_SECONDS` (default 30). An upstream 401/403/unauthorized/forbidden error stops the worker with `AUTH_ERROR` rather than retrying a rejected token forever; update the token and restart it.
 
 `GET /api/market/stream/status/` reports worker heartbeat age, tick/message counts, decode/publish errors, reconnect attempts, retry delay and `STALE`/`DEGRADED` state. The browser gateway reconnects with its own bounded backoff and stops retrying a rejected TradeX session. A connected socket does not imply a recent tick; outside exchange hours, heartbeat freshness can remain healthy while tick age increases. This is read-only market data and does not place orders. Live broker credentials, Redis outage recovery, multi-worker orchestration, backpressure and end-to-end load testing still require local validation.
+
+
+### Encrypted local backup and restore
+
+Generate a 32-byte URL-safe key once and store it securely outside the repository:
+
+`python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`
+
+Store the generated key in your local ignored `.env` file or OS secret manager (never commit it), export it as `TRADEX_BACKUP_KEY`, then run these commands from `backend/`:
+
+- `python manage.py backup_tradex` — creates a `.trdx` AES-256-GCM encrypted archive under `backend/backups/` by default. Set `TRADEX_BACKUP_DIR` to choose another directory.
+- `python manage.py verify_tradex_backup /path/to/backup.trdx` — decrypts to a temporary directory and verifies the authentication tag, archive paths and all file checksums without changing the database.
+- `python manage.py restore_tradex /path/to/backup.trdx --yes` — validates the authentication tag, archive paths and SHA-256 manifest, creates a fresh encrypted safety backup, then restores the database and overlays backed-up media/model artifacts.
+
+Backups include the Django database fixture, `MEDIA_ROOT` and local `ai_options/artifacts`. They deliberately exclude `.env` files, private keys, broker credentials, Django API tokens and sessions; users must sign in again after restore. Restore leaves files not present in the archive untouched. The encryption key is never stored in the backup or repository. If the key is lost, the archive cannot be recovered. These are local backups, not offsite protection: copy encrypted `.trdx` files to separate secure storage and verify that copy independently. Automated schedules, retention cleanup and migration-aware cross-version restore are not yet included.

@@ -1314,3 +1314,134 @@ class MarketStreamReliabilityTests(SimpleTestCase):
         self.assertGreater(response.data['last_tick_age_seconds'], 60)
         self.assertLess(response.data['last_heartbeat_age_seconds'], 60)
         cache.delete(STREAM_STATUS_CACHE_KEY)
+
+
+class EncryptedTradeXBackupTests(SimpleTestCase):
+    def test_aes_gcm_backup_round_trip(self):
+        import os
+        import tempfile
+        from pathlib import Path
+        from config.backup import _decrypt_file, _encrypt_file
+
+        key = os.urandom(32)
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / 'fixture.tar.gz'
+            encrypted = root / 'backup.trdx'
+            restored = root / 'restored.tar.gz'
+            source.write_bytes(os.urandom(4096))
+            _encrypt_file(source, encrypted, key)
+            _decrypt_file(encrypted, restored, key)
+            self.assertEqual(source.read_bytes(), restored.read_bytes())
+            self.assertEqual(encrypted.stat().st_mode & 0o777, 0o600)
+
+    def test_tampered_backup_fails_authentication(self):
+        import os
+        import tempfile
+        from pathlib import Path
+        from config.backup import _decrypt_file, _encrypt_file
+
+        key = os.urandom(32)
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / 'fixture.tar.gz'
+            encrypted = root / 'backup.trdx'
+            restored = root / 'restored.tar.gz'
+            source.write_bytes(b'private TradeX backup contents')
+            _encrypt_file(source, encrypted, key)
+            payload = bytearray(encrypted.read_bytes())
+            payload[24] ^= 0x01
+            encrypted.write_bytes(payload)
+            from cryptography.exceptions import InvalidTag
+            with self.assertRaises(InvalidTag):
+                _decrypt_file(encrypted, restored, key)
+            self.assertFalse(restored.exists())
+
+    def test_archive_path_traversal_is_rejected(self):
+        import io
+        import tarfile
+        import tempfile
+        from pathlib import Path
+        from config.backup import _extract_and_verify
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            archive_path = root / 'unsafe.tar.gz'
+            with tarfile.open(archive_path, 'w:gz') as archive:
+                member = tarfile.TarInfo('../outside.txt')
+                member.size = 4
+                archive.addfile(member, io.BytesIO(b'evil'))
+            with self.assertRaisesMessage(ValueError, 'path traversal'):
+                _extract_and_verify(archive_path, root / 'extract')
+
+    def test_backup_verification_checks_manifest_and_encryption(self):
+        import hashlib
+        import json
+        import os
+        import tarfile
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        from cryptography.fernet import Fernet
+        from config.backup import _encrypt_file, verify_backup_file
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            stage = root / 'stage'
+            stage.mkdir()
+            database = stage / 'database.json'
+            database.write_text('[]', encoding='utf-8')
+            manifest = {
+                'format_version': 1,
+                'created_at': '2026-12-17T00:00:00+00:00',
+                'database_engine': 'sqlite3',
+                'media_file_count': 0,
+                'model_artifact_file_count': 0,
+                'files': {
+                    'database.json': {
+                        'sha256': hashlib.sha256(database.read_bytes()).hexdigest(),
+                        'size_bytes': database.stat().st_size,
+                    },
+                },
+            }
+            manifest_path = stage / 'manifest.json'
+            manifest_path.write_text(json.dumps(manifest), encoding='utf-8')
+            archive_path = root / 'backup.tar.gz'
+            with tarfile.open(archive_path, 'w:gz') as archive:
+                archive.add(manifest_path, arcname='manifest.json', recursive=False)
+                archive.add(database, arcname='database.json', recursive=False)
+            key = Fernet.generate_key()
+            encrypted_path = root / 'backup.trdx'
+            _encrypt_file(archive_path, encrypted_path, __import__('base64').urlsafe_b64decode(key))
+            with patch.dict(os.environ, {'TRADEX_BACKUP_KEY': key.decode()}):
+                result = verify_backup_file(encrypted_path)
+            self.assertEqual(result['status'], 'VERIFIED')
+            self.assertEqual(result['file_count'], 1)
+
+    def test_sensitive_files_are_excluded_from_backup_walk(self):
+        from config.backup import _is_sensitive_file
+
+        self.assertTrue(_is_sensitive_file('/media/.env'))
+        self.assertTrue(_is_sensitive_file('/media/client.pem'))
+        self.assertTrue(_is_sensitive_file('/media/private.key'))
+        self.assertTrue(_is_sensitive_file('/media/upstox_access_token.txt'))
+        self.assertTrue(_is_sensitive_file('/media/.env.backup'))
+        self.assertFalse(_is_sensitive_file('/media/chart.png'))
+
+    def test_restore_command_requires_explicit_confirmation(self):
+        from django.core.management import call_command
+        from django.core.management.base import CommandError
+
+        with self.assertRaisesMessage(CommandError, 'Re-run with --yes'):
+            call_command('restore_tradex', 'not-a-real-backup.trdx')
+
+    def test_backup_key_must_be_a_32_byte_urlsafe_key(self):
+        from unittest.mock import patch
+        from config.backup import _backup_key
+        from cryptography.fernet import Fernet
+
+        with patch.dict(os.environ, {'TRADEX_BACKUP_KEY': Fernet.generate_key().decode()}):
+            self.assertEqual(len(_backup_key()), 32)
+        with patch.dict(os.environ, {'TRADEX_BACKUP_KEY': 'not-a-valid-key'}):
+            with self.assertRaisesMessage(RuntimeError, '32 bytes'):
+                _backup_key()

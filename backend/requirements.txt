@@ -12,3 +12,5 @@ channels>=4.2,<5.0
 daphne>=4.1,<5.0
 channels-redis>=4.2,<5.0
 Pillow>=13.0.0,<14.0
+cryptography>=50.0.0,<51.0
+autobahn>=26.10.1,<27.0
