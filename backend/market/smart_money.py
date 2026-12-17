@@ -57,7 +57,7 @@ def _pressure_row(instrument, history, symbol=None):
         }
     if len(history) < 3:
         return {
-            'instrument_key': instrument, 'symbol': instrument.split('|')[-1],
+            'instrument_key': instrument, 'symbol': symbol or instrument.split('|')[-1],
             'status': 'COLLECTING', 'last_tick_age_seconds': round(age, 1),
             'ltp': latest.get('ltp'), 'pressure_score': None,
             'reason': 'Collecting enough live ticks to estimate short-term pressure.',
@@ -90,7 +90,7 @@ def _pressure_row(instrument, history, symbol=None):
         status = 'MIXED'
     return {
         'instrument_key': instrument,
-        'symbol': instrument.split('|')[-1],
+        'symbol': symbol or instrument.split('|')[-1],
         'ltp': latest.get('ltp'),
         'price_change_pct': round(price_change, 4) if price_change is not None else None,
         'volume_delta': volume_delta,
