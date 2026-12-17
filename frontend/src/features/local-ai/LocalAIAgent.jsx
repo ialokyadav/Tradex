@@ -17,6 +17,8 @@ export default function LocalAIAgent({ apiBase = '', provider = 'upstox', user, 
   const [chatHistoryBusy, setChatHistoryBusy] = useState(false);
   const [scanInterval, setScanInterval] = useState('15min');
   const [scanSymbols, setScanSymbols] = useState('');
+  const [selectedModel, setSelectedModel] = useState('');
+  const [modelOptions, setModelOptions] = useState([]);
 
   const token = useMemo(() => localStorage.getItem('tradex_token') || '', [user]);
   const headers = { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Token ' + token } : {}) };
@@ -55,18 +57,20 @@ export default function LocalAIAgent({ apiBase = '', provider = 'upstox', user, 
   async function loadPaperState() {
     if (!user || !token) return;
     try {
-      const [settingsData, positionsData] = await Promise.all([
+      const [settingsData, positionsData, modelData] = await Promise.all([
         privateRequest('/api/local-ai/risk/settings/'),
         privateRequest('/api/local-ai/paper/positions/'),
       ]);
       setRiskSettings({ ...settingsData, paper_capital: settingsData.paper_capital ?? '' });
       setPositions(positionsData.results || []);
+      setSelectedModel(modelData.selected_model || '');
+      setModelOptions(modelData.installed_models || []);
     } catch (err) { setError(err.message); }
   }
 
 
   async function loadChatHistory(selectedId = null) {
-    if (!user || !token) { setMessages([]); setConversationId(null); setConversations([]); return; }
+    if (!user || !token) { setMessages([]); setConversationId(null); setConversations([]); setSelectedModel(''); setModelOptions([]); return; }
     setChatHistoryBusy(true);
     try {
       const suffix = selectedId ? '?conversation_id=' + selectedId : '';
@@ -99,6 +103,18 @@ export default function LocalAIAgent({ apiBase = '', provider = 'upstox', user, 
   }
 
   useEffect(() => { loadChatHistory(); }, [user, token]);
+
+  async function changeLocalModel(model) {
+    const previous = selectedModel;
+    setSelectedModel(model);
+    try {
+      const result = await privateRequest('/api/local-ai/model/', 'POST', { model });
+      setSelectedModel(result.selected_model);
+    } catch (err) {
+      setSelectedModel(previous);
+      setError(err.message);
+    }
+  }
 
   async function saveRiskSettings(event) {
     event.preventDefault();
