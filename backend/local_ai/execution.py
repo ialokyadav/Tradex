@@ -97,7 +97,7 @@ def validate_risk_settings(data, existing=None):
     }
 
 
-def run_paper_cycle(user, scan):
+def run_paper_cycle(user, scan, min_score=70):
     """Mark existing paper positions and optionally open risk-sized equity paper positions."""
     today = timezone.localdate()
     settings, _ = AgentRiskSettings.objects.get_or_create(user=user)
@@ -194,7 +194,7 @@ def run_paper_cycle(user, scan):
             symbol = str(row.get("symbol") or "").upper().strip()
             bias = str(row.get("bias") or "").lower()
             score = float(row.get("score") or 0)
-            if not symbol or bias not in ("bullish", "bearish") or score < 70:
+            if not symbol or bias not in ("bullish", "bearish") or score < float(min_score):
                 continue
             if symbol in active_symbols:
                 skipped.append(f"{symbol}: position already open.")
