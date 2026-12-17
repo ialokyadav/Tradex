@@ -13,6 +13,7 @@ class AgentRiskSettings(models.Model):
     max_trades_per_day = models.PositiveSmallIntegerField(default=5)
     auto_paper_enabled = models.BooleanField(default=False)
     kill_switch_enabled = models.BooleanField(default=False)
+    ollama_model = models.CharField(max_length=80, blank=True, default="")
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
