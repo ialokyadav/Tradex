@@ -19,6 +19,7 @@ export default function LocalAIAgent({ apiBase = '', provider = 'upstox', user, 
   const [scanSymbols, setScanSymbols] = useState('');
   const [selectedModel, setSelectedModel] = useState('');
   const [modelOptions, setModelOptions] = useState([]);
+  const [modelInstalled, setModelInstalled] = useState(false);
 
   const token = useMemo(() => localStorage.getItem('tradex_token') || '', [user]);
   const headers = { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Token ' + token } : {}) };
@@ -65,12 +66,13 @@ export default function LocalAIAgent({ apiBase = '', provider = 'upstox', user, 
       setPositions(positionsData.results || []);
       setSelectedModel(modelData.selected_model || '');
       setModelOptions(modelData.installed_models || []);
+      setModelInstalled(Boolean(modelData.model_installed));
     } catch (err) { setError(err.message); }
   }
 
 
   async function loadChatHistory(selectedId = null) {
-    if (!user || !token) { setMessages([]); setConversationId(null); setConversations([]); setSelectedModel(''); setModelOptions([]); return; }
+    if (!user || !token) { setMessages([]); setConversationId(null); setConversations([]); setSelectedModel(''); setModelOptions([]); setModelInstalled(false); return; }
     setChatHistoryBusy(true);
     try {
       const suffix = selectedId ? '?conversation_id=' + selectedId : '';
@@ -188,7 +190,7 @@ export default function LocalAIAgent({ apiBase = '', provider = 'upstox', user, 
     </section>
 
     <div className="local-ai-status-grid">
-      <div className="local-ai-status-card"><Cpu size={17}/><span>LOCAL MODEL</span><b>{ollama?.model_installed ? 'Installed' : ollama?.available ? 'Model missing' : 'Not connected'}</b><small>{ollama?.configured_model || 'Checking model…'}</small></div>
+      <div className="local-ai-status-card"><Cpu size={17}/><span>LOCAL MODEL</span><b>{!ollama?.available ? 'Not connected' : modelInstalled ? 'Installed' : 'Model missing'}</b><small>{selectedModel || ollama?.configured_model || 'Checking model…'}</small></div>
       <div className="local-ai-status-card"><Activity size={17}/><span>MARKET DATA</span><b>{provider === 'upstox' ? 'Upstox selected' : 'Yahoo Finance selected'}</b><small>No synthetic prices · source errors stay visible</small></div>
       <div className="local-ai-status-card"><ShieldCheck size={17}/><span>EXECUTION</span><b className="warning-text">Paper only</b><small>Automatic live orders are locked</small></div>
     </div>
@@ -253,7 +255,7 @@ export default function LocalAIAgent({ apiBase = '', provider = 'upstox', user, 
       </section>
 
       <section className="panel local-ai-chat-panel">
-        <div className="panel-heading"><div><h3><Bot size={15}/> Local AI assistant</h3><p>Private conversation history · Ollama on this Mac</p></div><div className="local-ai-chat-tools"><select className="local-ai-conversation-select" value={conversationId || ''} onChange={event => selectConversation(event.target.value)} aria-label="Conversation history"><option value="">New conversation</option>{conversations.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}</select><button type="button" className="local-ai-clear-chat" onClick={startNewChat} title="Start a new conversation">New</button><button type="button" className="local-ai-clear-chat" onClick={clearChat} disabled={!conversationId || chatHistoryBusy} title="Delete this conversation"><Trash2 size={13}/> Delete</button></div></div>
+        <div className="panel-heading"><div><h3><Bot size={15}/> Local AI assistant</h3><p>Private conversation history · Ollama on this Mac</p></div><div className="local-ai-chat-tools"><select className="local-ai-model-select" value={selectedModel || ollama?.configured_model || ''} onChange={event => changeLocalModel(event.target.value)} disabled={!modelOptions.length} aria-label="Local AI model">{selectedModel && !modelOptions.includes(selectedModel) && <option value={selectedModel}>{selectedModel} · not installed</option>}{(modelOptions.length ? modelOptions : [selectedModel || ollama?.configured_model || 'qwen2.5:3b']).map(model => <option key={model} value={model}>{model}</option>)}</select><select className="local-ai-conversation-select" value={conversationId || ''} onChange={event => selectConversation(event.target.value)} aria-label="Conversation history"><option value="">New conversation</option>{conversations.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}</select><button type="button" className="local-ai-clear-chat" onClick={startNewChat} title="Start a new conversation">New</button><button type="button" className="local-ai-clear-chat" onClick={clearChat} disabled={!conversationId || chatHistoryBusy} title="Delete this conversation"><Trash2 size={13}/> Delete</button></div></div>
         <div className="local-ai-chat-log">
           {!messages.length && <div className="local-ai-chat-empty">{chatHistoryBusy ? <small>Loading your private conversation…</small> : null}<BrainCircuit size={25}/><b>Ask your market assistant</b><p>Try: “Explain the strongest setups in my latest scan and list their invalidation risks.”</p></div>}
           {messages.map((item, index) => <div key={index} className={'local-ai-message ' + item.role}><span>{item.role === 'user' ? 'YOU' : 'TRADEX AI'}</span><p>{item.content}</p>{item.model && <small>{item.model} · local inference</small>}</div>)}
@@ -264,7 +266,7 @@ export default function LocalAIAgent({ apiBase = '', provider = 'upstox', user, 
           <button type="button" onClick={() => setPrompt('Review my current paper positions, unrealized risk and exposure. Flag any risk-limit concerns.')}>Review paper risk</button>
           <button type="button" onClick={() => setPrompt('Explain what additional confirmation is needed before taking a NIFTY options trade. Do not invent live option data.')}>Options checklist</button>
         </div>
-        <form className="local-ai-chat-form" onSubmit={sendMessage}><input value={prompt} onChange={event => setPrompt(event.target.value)} placeholder="Ask TradeX AI…" maxLength={2000} disabled={!ollama?.model_installed}/><button className="primary-btn" disabled={busy || !prompt.trim() || !ollama?.model_installed}><Send size={15}/></button></form>
+        <form className="local-ai-chat-form" onSubmit={sendMessage}><input value={prompt} onChange={event => setPrompt(event.target.value)} placeholder="Ask TradeX AI…" maxLength={2000} disabled={!modelInstalled}/><button className="primary-btn" disabled={busy || !prompt.trim() || !modelInstalled}><Send size={15}/></button></form>
       </section>
     </div>
     <div className="local-ai-safety"><ShieldCheck size={16}/><div><b>Execution safety lock is active</b><p>This build scans and explains real provider data but does not place broker orders. Upstox Analytics Tokens are read-only; live execution needs a separately authorized order credential, an order adapter, verified instrument mapping, exchange-compliant controls and end-to-end broker tests. No order has been placed.</p></div></div>
