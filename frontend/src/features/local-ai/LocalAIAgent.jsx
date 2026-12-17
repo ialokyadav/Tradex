@@ -26,6 +26,7 @@ export default function LocalAIAgent({ apiBase = '', provider = 'upstox', user, 
   const [optionsBusy, setOptionsBusy] = useState(false);
   const [optionsError, setOptionsError] = useState('');
   const [optionsCapital, setOptionsCapital] = useState('');
+  const [currentOptionsExposure, setCurrentOptionsExposure] = useState('');
   const [optionRisk, setOptionRisk] = useState(null);
   const [optionRiskBusy, setOptionRiskBusy] = useState(false);
   const [optionRiskError, setOptionRiskError] = useState('');
@@ -215,11 +216,16 @@ export default function LocalAIAgent({ apiBase = '', provider = 'upstox', user, 
       if (!contract || !Number.isInteger(Number(contract.lot_size)) || Number(contract.lot_size) <= 0) {
         throw new Error('The selected instrument is missing a valid exchange lot size. Position sizing was blocked.');
       }
+      const riskPolicy = await privateRequest('/api/options/risk/settings/');
+      if (riskPolicy.settings?.max_exposure != null && currentOptionsExposure.trim() === '') {
+        throw new Error('Your saved policy has a maximum exposure limit. Enter your current open options exposure so the calculator can apply it.');
+      }
       const result = await privateRequest('/api/options/risk/calculate/', 'POST', {
         capital,
         entry: Number(optionRecommendation.entry),
         stop_loss: Number(optionRecommendation.stop_loss),
         lot_size: Number(contract.lot_size),
+        exposure: currentOptionsExposure.trim() === '' ? 0 : Number(currentOptionsExposure),
         side: 'BUY',
       });
       setOptionRisk({ ...result, lot_size: Number(contract.lot_size), freeze_quantity: Number(contract.freeze_quantity || 0) });
@@ -407,9 +413,10 @@ export default function LocalAIAgent({ apiBase = '', provider = 'upstox', user, 
           {optionRecommendation.option && <div className="local-ai-option-sizing">
             <div className="local-ai-option-sizing-controls">
               <label>Capital for risk sizing (₹)<input type="number" min="1" step="1000" value={optionsCapital} onChange={event => setOptionsCapital(event.target.value)} placeholder="Enter your capital"/></label>
+              <label>Current open options exposure (₹)<input type="number" min="0" step="1000" value={currentOptionsExposure} onChange={event => setCurrentOptionsExposure(event.target.value)} placeholder="Required if exposure cap is set"/></label>
               <button className="primary-btn" onClick={calculateOptionRiskSize} disabled={optionRiskBusy || !user || !optionsCapital}>{optionRiskBusy ? 'Calculating…' : 'Calculate risk-sized quantity'}</button>
             </div>
-            <small>Uses the live Upstox contract master lot size and your saved options risk policy. Calculation only; no order is placed.</small>
+            <small>Uses the live Upstox contract lot size and your saved options risk policy. Enter existing exposure when you have an exposure cap. Calculation only; no order is placed.</small>
             {optionRiskError && <div className="local-ai-error"><CircleAlert size={13}/>{optionRiskError}</div>}
             {optionRisk && <div className="local-ai-option-risk-result">
               <div><small>QUANTITY</small><b>{optionRisk.quantity_units}</b></div>
