@@ -44,7 +44,7 @@ def ollama_status():
         }
 
 
-def ask_ollama(message, context=None):
+def ask_ollama(message, context=None, history=None):
     config = ollama_config()
     system = (
         "You are TradeX Local AI, a private market research assistant. "
@@ -65,6 +65,11 @@ def ask_ollama(message, context=None):
                 "stream": False,
                 "messages": [
                     {"role": "system", "content": system},
+                    *[
+                        {"role": item["role"], "content": str(item["content"])[:4000]}
+                        for item in (history or [])[-12:]
+                        if item.get("role") in ("user", "assistant") and item.get("content")
+                    ],
                     {"role": "user", "content": user_content},
                 ],
                 "options": {"temperature": 0.1, "num_ctx": 4096},
