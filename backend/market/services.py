@@ -304,7 +304,8 @@ class UpstoxMarketDataProvider:
         payload = self._request(
             f'{self.base_url}/v2/fundamentals/{requests.utils.quote(isin, safe="")}/corporate-actions'
         )
-        rows = payload if isinstance(payload, list) else []
+        rows = payload.get('data', []) if isinstance(payload, dict) else payload
+        rows = rows if isinstance(rows, list) else []
         events = [
             _normalize_upstox_corporate_action(row)
             for row in rows if isinstance(row, dict)
