@@ -1,6 +1,6 @@
 from django.urls import path
 from .views import (
-    CandleView, CorporateActionsView, HealthView, ReadinessView, InstitutionalActivityView, JournalDetailView,
+    CandleView, CorporateActionsView, HealthView, ReadinessView, InstitutionalActivityView, JournalDetailView, JournalView,
     MarketCalendarView, MarketSessionStatusView,
     MarketStreamStatusView,
     MarketBreadthView, MarketInternalsView, ProviderHealthView, SectorHeatmapView,
