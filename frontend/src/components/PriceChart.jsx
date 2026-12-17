@@ -132,6 +132,8 @@ export default function PriceChart({ stock, provider, sharedCrosshairTime = null
     setOlderCandlesError('');
     setChartSource('loading');
     setAdjustmentPolicy(null);
+    if (adjustmentMode === 'adjusted') { setDrawingTool('none'); setDrawingAnchor(null); }
+    setCrosshair(null);
     setStructure(null);
     setOrderBlocks([]);
 
@@ -422,7 +424,7 @@ export default function PriceChart({ stock, provider, sharedCrosshairTime = null
   }
 
   function handleChartClick(event) {
-    if (drawingTool === 'none') return;
+    if (!overlaysEnabled || drawingTool === 'none') return;
     const rect = event.currentTarget.getBoundingClientRect();
     if (!rect.width || !rect.height) return;
     const localX = (event.clientX - rect.left) / rect.width * w;
@@ -501,7 +503,7 @@ export default function PriceChart({ stock, provider, sharedCrosshairTime = null
           disabled={!manualLevels.length && !manualDrawings.length} title="Clear saved drawings and horizontal levels">Clear</button>}
       </div>
     </div>
-    <div className="chart-legend"><span><i className="dot green"/> Bullish candle</span><span><i className="dot red"/> Bearish candle</span><span><i className="legend-zone"/> Order block</span><span><i className="legend-fvg"/> FVG</span><span><i className="legend-break"/> BOS / CHoCH</span>{reviewAnnotations.length > 0 && <span>Saved SMC review levels</span>}{indicators.ema20 && <span>EMA {indicatorSettings.emaFastPeriod}</span>}{indicators.ema50 && <span>EMA {indicatorSettings.emaSlowPeriod}</span>}{indicators.vwap && <span>Session VWAP</span>}{indicators.bollinger && <span>BB ({indicatorSettings.bollingerPeriod},{indicatorSettings.bollingerDeviations})</span>}</div>
+    <div className="chart-legend"><span><i className="dot green"/> Bullish candle</span><span><i className="dot red"/> Bearish candle</span>{overlaysEnabled && <><span><i className="legend-zone"/> Order block</span><span><i className="legend-fvg"/> FVG</span><span><i className="legend-break"/> BOS / CHoCH</span>{reviewAnnotations.length > 0 && <span>Saved SMC review levels</span>}</>}{indicators.ema20 && <span>EMA {indicatorSettings.emaFastPeriod}</span>}{indicators.ema50 && <span>EMA {indicatorSettings.emaSlowPeriod}</span>}{indicators.vwap && <span>Session VWAP</span>}{indicators.bollinger && <span>BB ({indicatorSettings.bollingerPeriod},{indicatorSettings.bollingerDeviations})</span>}</div>
     {drawingTool !== 'none' && <div className="chart-foot"><span>{drawingAnchor ? 'SECOND POINT · Click another candle/price point to finish the ' + drawingTool + '.' : drawingTool === 'horizontal' ? 'LEVEL TOOL · Click once inside the price area.' : drawingTool.toUpperCase() + ' TOOL · Click two points inside the price area.'}</span></div>}
     {crosshairCandle && <div className="chart-foot"><span>{crosshairCandle.time || 'Selected candle'} · O {Number(crosshairCandle.open).toFixed(2)} H {Number(crosshairCandle.high).toFixed(2)} L {Number(crosshairCandle.low).toFixed(2)} C {Number(crosshairCandle.close).toFixed(2)} · Cursor ₹{crosshair.price.toFixed(2)}</span></div>}
     {!crosshair && sharedCrosshairCandle && <div className="chart-foot"><span>SYNC · {sharedCrosshairCandle.time || 'Nearest candle'} · O {Number(sharedCrosshairCandle.open).toFixed(2)} H {Number(sharedCrosshairCandle.high).toFixed(2)} L {Number(sharedCrosshairCandle.low).toFixed(2)} C {Number(sharedCrosshairCandle.close).toFixed(2)}</span></div>}
