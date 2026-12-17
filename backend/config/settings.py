@@ -26,7 +26,7 @@ if not DEBUG and not ALLOWED_HOSTS:
 INSTALLED_APPS = [
     'daphne', 'django.contrib.admin', 'django.contrib.auth', 'django.contrib.contenttypes',
     'django.contrib.sessions', 'django.contrib.messages', 'django.contrib.staticfiles',
-    'corsheaders', 'rest_framework', 'rest_framework.authtoken', 'market', 'smc', 'ai_options',
+    'corsheaders', 'rest_framework', 'rest_framework.authtoken', 'market', 'smc', 'ai_options', 'local_ai',
 ]
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware', 'corsheaders.middleware.CorsMiddleware',
