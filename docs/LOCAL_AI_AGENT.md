@@ -33,6 +33,10 @@ The local AI workspace uses Ollama on the same Mac as the Django API. Market sca
 
 5. Start Django and the Vite frontend as usual. Open **Local AI Agent** in the TradeX sidebar.
 
+## AI scan history
+
+Successful market and watchlist scans are saved to a per-user history, including provider, timeframe, scan scope, scanned symbols, candidate/option results and paper-cycle summary. The Local AI workspace can restore a previous report or delete an individual run. The API returns only the signed-in user's last 30 runs.
+
 ## Persistent chat history
 
 Authenticated chat sessions are stored in the TradeX database and scoped to the signed-in user. The assistant receives up to the last 12 user/assistant messages from the selected conversation; the market context supplied with a request is not stored in chat history. The UI supports switching between recent conversations, starting a new conversation, and deleting the selected conversation. Run `python manage.py migrate` after updating the backend so the local AI risk and chat-history tables are created.

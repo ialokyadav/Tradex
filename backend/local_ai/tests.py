@@ -9,7 +9,7 @@ from django.contrib.auth import get_user_model
 from market.services import MarketDataError
 from market.models import WatchlistItem
 from .services import build_agent_run_report, scan_provider_market
-from .models import AgentRiskSettings, PaperPosition, ChatConversation, ChatMessage
+from .models import AgentRiskSettings, PaperPosition, ChatConversation, ChatMessage, AgentScanRun
 from .execution import run_paper_cycle, validate_risk_settings
 
 
@@ -390,3 +390,64 @@ class LocalAIWatchlistScanTests(TestCase):
             "interval": "2min",
         }, format="json")
         self.assertEqual(response.status_code, 400)
+
+
+class LocalAIScanHistoryTests(TestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(username="scan-history-owner", password="test-password")
+        self.other = get_user_model().objects.create_user(username="scan-history-other", password="test-password")
+        self.client = APIClient()
+        self.client.force_authenticate(user=self.user)
+
+    @patch("local_ai.views.run_paper_cycle")
+    @patch("local_ai.views.scan_provider_market")
+    def test_market_scan_is_saved_and_returned_in_private_history(self, scan, paper):
+        scan.return_value = {
+            "provider": "yahoo",
+            "equities": {"interval": "1h", "results": []},
+            "options": {"results": [], "available": False},
+        }
+        paper.return_value = {"mode": "PAPER_ONLY", "opened": [], "closed": [], "skipped": [], "orders_submitted": 0}
+        response = self.client.post("/api/local-ai/agent/run/", {
+            "provider": "yahoo", "interval": "1h", "symbols": ["TCS"],
+        }, format="json")
+        self.assertEqual(response.status_code, 200)
+        run = AgentScanRun.objects.get(user=self.user)
+        self.assertEqual(run.provider, "yahoo")
+        self.assertEqual(run.interval, "1h")
+        self.assertEqual(run.symbols, ["TCS"])
+        self.assertEqual(response.data["scan_run_id"], run.id)
+        history = self.client.get("/api/local-ai/history/scans/")
+        self.assertEqual(history.status_code, 200)
+        self.assertEqual(history.data["results"][0]["id"], run.id)
+
+    @patch("local_ai.views.run_paper_cycle")
+    @patch("local_ai.views.scan_provider_market")
+    def test_watchlist_scan_is_saved_with_watchlist_scope(self, scan, paper):
+        WatchlistItem.objects.create(user=self.user, symbol="INFY")
+        scan.return_value = {
+            "provider": "upstox",
+            "equities": {"interval": "15min", "results": []},
+            "options": {"results": [], "available": False},
+        }
+        paper.return_value = {"mode": "PAPER_ONLY", "opened": [], "closed": [], "skipped": [], "orders_submitted": 0}
+        response = self.client.post("/api/local-ai/agent/watchlist/", {}, format="json")
+        self.assertEqual(response.status_code, 200)
+        run = AgentScanRun.objects.get(user=self.user)
+        self.assertEqual(run.scan_scope, "USER_WATCHLIST")
+        self.assertEqual(run.symbols, ["INFY"])
+
+    def test_scan_history_isolated_between_users(self):
+        own = AgentScanRun.objects.create(user=self.user, provider="yahoo", symbols=["TCS"], report={"status": "SCAN_COMPLETE"})
+        AgentScanRun.objects.create(user=self.other, provider="upstox", symbols=["INFY"], report={"status": "SCAN_COMPLETE"})
+        response = self.client.get("/api/local-ai/history/scans/")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual([item["id"] for item in response.data["results"]], [own.id])
+
+    def test_user_can_delete_only_their_own_scan_run(self):
+        own = AgentScanRun.objects.create(user=self.user, provider="yahoo")
+        foreign = AgentScanRun.objects.create(user=self.other, provider="upstox")
+        response = self.client.delete(f"/api/local-ai/history/scans/{own.id}/")
+        self.assertEqual(response.status_code, 204)
+        self.assertFalse(AgentScanRun.objects.filter(pk=own.id).exists())
+        self.assertTrue(AgentScanRun.objects.filter(pk=foreign.id).exists())

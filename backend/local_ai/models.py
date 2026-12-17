@@ -79,3 +79,18 @@ class ChatMessage(models.Model):
     class Meta:
         ordering = ["created_at"]
         indexes = [models.Index(fields=["conversation", "created_at"], name="local_ai_msg_time_idx")]
+
+
+class AgentScanRun(models.Model):
+    SCOPES = [("MARKET_SCAN", "Market scan"), ("USER_WATCHLIST", "User watchlist")]
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="local_ai_scan_runs")
+    provider = models.CharField(max_length=12, choices=[("upstox", "Upstox"), ("yahoo", "Yahoo Finance")])
+    interval = models.CharField(max_length=8, default="15min")
+    scan_scope = models.CharField(max_length=20, choices=SCOPES, default="MARKET_SCAN")
+    symbols = models.JSONField(default=list, blank=True)
+    report = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [models.Index(fields=["user", "-created_at"], name="local_ai_scan_user_idx")]
