@@ -100,6 +100,7 @@ export default function LocalAIAgent({ apiBase = '', provider = 'upstox', user, 
       const suffix = '?conversation_id=' + conversationId;
       await privateRequest('/api/local-ai/chat/history/' + suffix, 'DELETE');
       setMessages([]);
+      setConversations(items => items.filter(item => item.id !== conversationId));
       setConversationId(null);
     } catch (err) { setError(err.message); }
   }
