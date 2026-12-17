@@ -6,6 +6,8 @@ from rest_framework.views import APIView
 from market.services import MarketDataError
 from ai_options.risk import calculate_position_risk
 from .services import ollama_status, ask_ollama, scan_provider_market, build_agent_run_report
+from .models import AgentRiskSettings, PaperPosition
+from .execution import risk_settings_payload, position_payload, validate_risk_settings, run_paper_cycle
 
 
 class LocalAIStatusView(APIView):
@@ -79,7 +81,9 @@ class LocalAgentRunView(APIView):
                 request.data.get("symbols"),
                 min(max(int(request.data.get("limit", 25)), 1), 40),
             )
-            return Response(build_agent_run_report(scan))
+            report = build_agent_run_report(scan)
+            report['paper_execution'] = run_paper_cycle(request.user, scan)
+            return Response(report)
         except (MarketDataError, ValueError, TypeError) as exc:
             return Response({"status": "UNAVAILABLE", "detail": str(exc)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
 
@@ -106,3 +110,37 @@ class LocalRiskCheckView(APIView):
             return Response({"detail": f"Missing required field: {exc.args[0]}."}, status=status.HTTP_400_BAD_REQUEST)
         except (TypeError, ValueError, OverflowError) as exc:
             return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
+
+
+class LocalAgentRiskSettingsView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        item, _ = AgentRiskSettings.objects.get_or_create(user=request.user)
+        return Response(risk_settings_payload(item))
+
+    def post(self, request):
+        item, _ = AgentRiskSettings.objects.get_or_create(user=request.user)
+        try:
+            values = validate_risk_settings(request.data, item)
+        except (ValueError, TypeError, InvalidOperation, OverflowError) as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        for key, value in values.items():
+            setattr(item, key, value)
+        item.save()
+        return Response(risk_settings_payload(item))
+
+
+class LocalPaperPositionsView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        rows = PaperPosition.objects.filter(user=request.user).order_by("-opened_at")[:100]
+        open_rows = PaperPosition.objects.filter(user=request.user, status="OPEN")
+        return Response({
+            "count": len(rows),
+            "open_count": open_rows.count(),
+            "results": [position_payload(item) for item in rows],
+            "scope": "Simulated equity positions only. These are not broker orders or actual fills.",
+        })
