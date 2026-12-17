@@ -635,6 +635,7 @@ def analyze_market_structure(candles, swing_window=3, impulse_atr_multiple=1.2):
     early_warning = _early_warning(rows, trend, bias, support_zones, resistance_zones, atrs[-1], tr)
     summary = {
         "trend": trend, "bias": bias, "setup_score": score,
+        "last_candle_time": latest.get("time"),
         "score_components": score_parts, "relative_volume": round(relative_volume, 2) if relative_volume is not None else None,
         "atr": round(atrs[-1], 4), "last_price": latest["close"],
         "support": nearest_support, "resistance": nearest_resistance,
