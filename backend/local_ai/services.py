@@ -44,14 +44,17 @@ def ollama_status():
         }
 
 
-def ask_ollama(message, context=None):
+def ask_ollama(message, context=None, history=None, model=None):
     config = ollama_config()
+    selected_model = str(model or config["model"]).strip()
     system = (
-        "You are TradeX Local AI, a private market research assistant. "
-        "Use only the supplied market evidence. Never invent prices, volume, open interest, "
+        "You are TradeX Local AI, a private market research and education assistant. "
+        "For general educational questions, answer from general knowledge. For current market claims, "
+        "use only the supplied provider-backed evidence. Never invent prices, volume, open interest, "
         "institutional flows, news, probabilities, fills, or account balances. "
-        "Clearly distinguish observed facts, heuristic signals, and uncertainty. "
-        "Never claim a signal guarantees profit. If evidence is missing or stale, say NO TRADE. "
+        "Clearly separate observed facts, heuristic signals, assumptions, and uncertainty. "
+        "For setup reviews, explain bias, evidence, timeframe, invalidation, risk and missing confirmations. "
+        "Never claim a signal guarantees profit. If live evidence is missing or stale, say NO TRADE. "
         "Do not submit, modify, or cancel orders. Explain risks and invalidation conditions."
     )
     user_content = message
@@ -61,10 +64,15 @@ def ask_ollama(message, context=None):
         response = requests.post(
             f'{config["base_url"]}/api/chat',
             json={
-                "model": config["model"],
+                "model": selected_model,
                 "stream": False,
                 "messages": [
                     {"role": "system", "content": system},
+                    *[
+                        {"role": item["role"], "content": str(item["content"])[:4000]}
+                        for item in (history or [])[-12:]
+                        if item.get("role") in ("user", "assistant") and item.get("content")
+                    ],
                     {"role": "user", "content": user_content},
                 ],
                 "options": {"temperature": 0.1, "num_ctx": 4096},
@@ -82,7 +90,7 @@ def ask_ollama(message, context=None):
     answer = (payload.get("message") or {}).get("content", "").strip()
     if not answer:
         raise MarketDataError("Ollama returned an empty answer.")
-    return {"model": config["model"], "answer": answer}
+    return {"model": selected_model, "answer": answer}
 
 
 def scan_provider_market(provider_name="upstox", interval="15min", symbols=None, limit=25):

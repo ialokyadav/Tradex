@@ -33,15 +33,23 @@ The local AI workspace uses Ollama on the same Mac as the Django API. Market sca
 
 5. Start Django and the Vite frontend as usual. Open **Local AI Agent** in the TradeX sidebar.
 
+## Persistent chat history
+
+Authenticated chat sessions are stored in the TradeX database and scoped to the signed-in user. The assistant receives up to the last 12 user/assistant messages from the selected conversation; the market context supplied with a request is not stored in chat history. The UI supports switching between recent conversations, starting a new conversation, and deleting the selected conversation. Run `python manage.py migrate` after updating the backend so the local AI risk and chat-history tables are created.
+
 ## Capabilities in this foundation
 
-- Local Ollama availability and installed-model checks.
-- Authenticated chat routed to the local Ollama HTTP API.
+- Local Ollama availability and installed-model checks, with per-user selection from already installed local models.
+- Authenticated chat routed to the local Ollama HTTP API, with per-user persistent conversation history.
 - Provider-backed equity scanning through the existing SMC scanner.
 - Upstox live option-contract screening when a supported option chain and fresh two-sided quotes are available.
 - Yahoo Finance equity scanning; Yahoo mode does not fabricate an option chain.
 - Risk sizing through the existing TradeX risk calculator.
 - Explicit scan evidence, source identity, and unavailable-data errors.
+
+## Paper execution
+
+The optional automatic paper executor is disabled by default and requires an explicit virtual capital amount. It only simulates equity positions; the options scanner remains review-only. Position sizing uses provider ATR, a 2% maximum per-position risk setting, daily risk and loss limits, gross exposure caps, open-position and daily-entry limits, fresh-candle checks, duplicate prevention, and a kill switch. Paper PnL excludes commissions, taxes, slippage, and actual broker fill behavior. Review every simulated position before relying on its research value.
 
 ## Execution safety
 

@@ -405,4 +405,11 @@ Backups include the Django database fixture, `MEDIA_ROOT` and local `ai_options/
 
 ## Local AI Agent
 
-See [Local AI Agent setup and execution safety](docs/LOCAL_AI_AGENT.md) to install Ollama, pull the lightweight local model, and enable the private TradeX assistant. The agent uses the existing Upstox/Yahoo data adapters and remains paper-only until a separate, tested broker execution layer is enabled.
+See [Local AI Agent setup and execution safety](docs/LOCAL_AI_AGENT.md) to install Ollama, pull the lightweight local model, and enable the private TradeX assistant. The agent uses the existing Upstox/Yahoo data adapters, private persistent Ollama chat, and opt-in equity paper execution. Live broker orders remain disabled.
+
+
+## Automatic paper trading
+
+The Local AI Agent now supports an opt-in, persistent **equity paper-execution** loop. Configure a virtual capital amount and hard limits in the Local AI Agent panel. The default is disabled. When enabled, each manual market-scan run may create simulated equity positions using the existing SMC directional bias and score threshold, provider ATR stops, 2R targets, position sizing, a daily loss cap, gross exposure cap, maximum open positions, a daily entry cap, fresh-candle validation, duplicate-entry prevention, and a kill switch.
+
+The paper executor does not create broker orders or claim real fills. Current option-contract rankings remain review-only until a validated directional option signal, exchange lot-size mapping, option-premium stop/target model, and separate contract-level risk validation are integrated. Live Upstox order execution remains disabled.

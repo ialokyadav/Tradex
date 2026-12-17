@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Activity, Bot, BrainCircuit, CircleAlert, Cpu, Play, RefreshCw, Send, ShieldCheck, Sparkles, Wifi, WifiOff } from 'lucide-react';
+import { Activity, Bot, BrainCircuit, CircleAlert, Cpu, Play, RefreshCw, Send, ShieldCheck, Sparkles, Trash2, Wifi, WifiOff } from 'lucide-react';
 import './local-ai.css';
 
 export default function LocalAIAgent({ apiBase = '', provider = 'upstox', user, onLogin }) {
@@ -9,6 +9,17 @@ export default function LocalAIAgent({ apiBase = '', provider = 'upstox', user, 
   const [prompt, setPrompt] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [riskSettings, setRiskSettings] = useState({ paper_capital: '', risk_percent: 0.5, max_daily_loss_percent: 2, max_exposure_percent: 50, max_open_positions: 3, max_trades_per_day: 5, auto_paper_enabled: false, kill_switch_enabled: false });
+  const [positions, setPositions] = useState([]);
+  const [settingsBusy, setSettingsBusy] = useState(false);
+  const [conversationId, setConversationId] = useState(null);
+  const [conversations, setConversations] = useState([]);
+  const [chatHistoryBusy, setChatHistoryBusy] = useState(false);
+  const [scanInterval, setScanInterval] = useState('15min');
+  const [scanSymbols, setScanSymbols] = useState('');
+  const [selectedModel, setSelectedModel] = useState('');
+  const [modelOptions, setModelOptions] = useState([]);
+  const [modelInstalled, setModelInstalled] = useState(false);
 
   const token = useMemo(() => localStorage.getItem('tradex_token') || '', [user]);
   const headers = { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Token ' + token } : {}) };
@@ -33,14 +44,113 @@ export default function LocalAIAgent({ apiBase = '', provider = 'upstox', user, 
     }
   }
 
+  async function privateRequest(path, method = 'GET', body = null) {
+    const response = await fetch(apiBase + path, {
+      method, headers,
+      ...(body ? { body: JSON.stringify(body) } : {}),
+      cache: 'no-store',
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.detail || 'TradeX request failed.');
+    return data;
+  }
+
+  async function loadPaperState() {
+    if (!user || !token) return;
+    try {
+      const [settingsData, positionsData, modelData] = await Promise.all([
+        privateRequest('/api/local-ai/risk/settings/'),
+        privateRequest('/api/local-ai/paper/positions/'),
+      ]);
+      setRiskSettings({ ...settingsData, paper_capital: settingsData.paper_capital ?? '' });
+      setPositions(positionsData.results || []);
+      setSelectedModel(modelData.selected_model || '');
+      setModelOptions(modelData.installed_models || []);
+      setModelInstalled(Boolean(modelData.model_installed));
+    } catch (err) { setError(err.message); }
+  }
+
+
+  async function loadChatHistory(selectedId = null) {
+    if (!user || !token) { setMessages([]); setConversationId(null); setConversations([]); setSelectedModel(''); setModelOptions([]); setModelInstalled(false); return; }
+    setChatHistoryBusy(true);
+    try {
+      const suffix = selectedId ? '?conversation_id=' + selectedId : '';
+      const data = await privateRequest('/api/local-ai/chat/history/' + suffix);
+      setConversationId(data.conversation?.id || null);
+      setConversations(data.conversations || []);
+      setMessages(data.messages || []);
+    } catch (err) { setError(err.message); }
+    finally { setChatHistoryBusy(false); }
+  }
+
+  function startNewChat() {
+    setConversationId(null);
+    setMessages([]);
+    setError('');
+  }
+
+  async function selectConversation(id) {
+    if (id) await loadChatHistory(id);
+  }
+
+  async function clearChat() {
+    if (!user || !token || !conversationId) return;
+    try {
+      const suffix = '?conversation_id=' + conversationId;
+      await privateRequest('/api/local-ai/chat/history/' + suffix, 'DELETE');
+      setMessages([]);
+      setConversations(items => items.filter(item => item.id !== conversationId));
+      setConversationId(null);
+    } catch (err) { setError(err.message); }
+  }
+
+  useEffect(() => { loadChatHistory(); }, [user, token]);
+
+  async function changeLocalModel(model) {
+    const previous = selectedModel;
+    setSelectedModel(model);
+    try {
+      const result = await privateRequest('/api/local-ai/model/', 'POST', { model });
+      setSelectedModel(result.selected_model);
+    } catch (err) {
+      setSelectedModel(previous);
+      setError(err.message);
+    }
+  }
+
+  async function saveRiskSettings(event) {
+    event.preventDefault();
+    if (!user || !token) { onLogin?.(); return; }
+    setSettingsBusy(true); setError('');
+    try {
+      const payload = {
+        ...riskSettings,
+        paper_capital: riskSettings.paper_capital === '' ? null : Number(riskSettings.paper_capital),
+        risk_percent: Number(riskSettings.risk_percent),
+        max_daily_loss_percent: Number(riskSettings.max_daily_loss_percent),
+        max_exposure_percent: Number(riskSettings.max_exposure_percent),
+        max_open_positions: Number(riskSettings.max_open_positions),
+        max_trades_per_day: Number(riskSettings.max_trades_per_day),
+      };
+      const saved = await privateRequest('/api/local-ai/risk/settings/', 'POST', payload);
+      setRiskSettings({ ...saved, paper_capital: saved.paper_capital ?? '' });
+      await loadPaperState();
+    } catch (err) { setError(err.message); }
+    finally { setSettingsBusy(false); }
+  }
+
   useEffect(() => { refreshStatus(); }, []);
+  useEffect(() => { loadPaperState(); }, [user, token]);
 
   async function runAgent() {
     if (!user || !token) { onLogin?.(); return; }
     setBusy(true); setError('');
     try {
-      const data = await request('/api/local-ai/agent/run/', { provider, interval: '15min', limit: 25 });
+      const symbols = scanSymbols.split(',').map(value => value.trim().toUpperCase()).filter(Boolean).slice(0, 50);
+      const data = await request('/api/local-ai/agent/run/', { provider, interval: scanInterval, limit: 25, ...(symbols.length ? { symbols } : {}) });
       setReport(data);
+      await loadPaperState();
     } catch (err) { setError(err.message); }
     finally { setBusy(false); }
   }
@@ -55,9 +165,12 @@ export default function LocalAIAgent({ apiBase = '', provider = 'upstox', user, 
     try {
       const data = await request('/api/local-ai/chat/', {
         message,
-        context: report ? { provider: report.provider, candidates: report.equity_candidates, option_contracts: report.option_contracts } : null,
+        conversation_id: conversationId,
+        context: { provider: report?.provider || provider, candidates: report?.equity_candidates || [], option_contracts: report?.option_contracts || [], paper_positions: positions },
       });
-      setMessages(items => [...items, { role: 'assistant', content: data.answer, model: data.model }]);
+      setConversationId(data.conversation_id);
+      setMessages(items => [...items, (data.messages || []).slice(-1)[0] || { role: 'assistant', content: data.answer, model: data.model }]);
+      setConversations(items => [{ id: data.conversation_id, title: message.slice(0, 117) }, ...items.filter(item => item.id !== data.conversation_id)].slice(0, 30));
     } catch (err) {
       setError(err.message);
       setMessages(items => [...items, { role: 'assistant', content: 'I could not reach your local Ollama model. Check that Ollama is running and the model is installed.' }]);
@@ -78,7 +191,7 @@ export default function LocalAIAgent({ apiBase = '', provider = 'upstox', user, 
     </section>
 
     <div className="local-ai-status-grid">
-      <div className="local-ai-status-card"><Cpu size={17}/><span>LOCAL MODEL</span><b>{ollama?.model_installed ? 'Installed' : ollama?.available ? 'Model missing' : 'Not connected'}</b><small>{ollama?.configured_model || 'Checking model…'}</small></div>
+      <div className="local-ai-status-card"><Cpu size={17}/><span>LOCAL MODEL</span><b>{!ollama?.available ? 'Not connected' : modelInstalled ? 'Installed' : 'Model missing'}</b><small>{selectedModel || ollama?.configured_model || 'Checking model…'}</small><button type="button" className="local-ai-refresh-model" onClick={() => { refreshStatus(); loadPaperState(); }}>Refresh local AI</button></div>
       <div className="local-ai-status-card"><Activity size={17}/><span>MARKET DATA</span><b>{provider === 'upstox' ? 'Upstox selected' : 'Yahoo Finance selected'}</b><small>No synthetic prices · source errors stay visible</small></div>
       <div className="local-ai-status-card"><ShieldCheck size={17}/><span>EXECUTION</span><b className="warning-text">Paper only</b><small>Automatic live orders are locked</small></div>
     </div>
@@ -86,11 +199,37 @@ export default function LocalAIAgent({ apiBase = '', provider = 'upstox', user, 
     {!user && <div className="local-ai-notice"><CircleAlert size={16}/> Sign in to run scans and chat with your private agent. <button onClick={onLogin}>Sign in</button></div>}
     {error && <div className="local-ai-error"><CircleAlert size={15}/>{error}</div>}
 
+
+    <section className="panel local-ai-risk-panel">
+      <div className="panel-heading"><div><h3>Automatic paper-trading controls</h3><p>These settings authorize simulated equity entries only. Live broker orders remain disabled.</p></div><span className="side-pill neutral">PAPER ONLY</span></div>
+      <form className="local-ai-risk-form" onSubmit={saveRiskSettings}>
+        <label>Paper capital (₹)<input type="number" min="1" step="1000" value={riskSettings.paper_capital} onChange={e => setRiskSettings(v => ({...v, paper_capital: e.target.value}))} placeholder="Set test capital"/></label>
+        <label>Risk per trade (%)<input type="number" min="0.01" max="2" step="0.05" value={riskSettings.risk_percent} onChange={e => setRiskSettings(v => ({...v, risk_percent: e.target.value}))}/></label>
+        <label>Daily loss limit (%)<input type="number" min="0.1" max="20" step="0.1" value={riskSettings.max_daily_loss_percent} onChange={e => setRiskSettings(v => ({...v, max_daily_loss_percent: e.target.value}))}/></label>
+        <label>Max exposure (%)<input type="number" min="0.1" max="100" step="1" value={riskSettings.max_exposure_percent} onChange={e => setRiskSettings(v => ({...v, max_exposure_percent: e.target.value}))}/></label>
+        <label>Max open positions<input type="number" min="1" max="20" step="1" value={riskSettings.max_open_positions} onChange={e => setRiskSettings(v => ({...v, max_open_positions: e.target.value}))}/></label>
+        <label>Max entries per day<input type="number" min="1" max="50" step="1" value={riskSettings.max_trades_per_day} onChange={e => setRiskSettings(v => ({...v, max_trades_per_day: e.target.value}))}/></label>
+        <label className="local-ai-toggle"><input type="checkbox" checked={riskSettings.auto_paper_enabled} onChange={e => setRiskSettings(v => ({...v, auto_paper_enabled: e.target.checked}))}/> Enable automatic paper entries</label>
+        <label className="local-ai-toggle kill"><input type="checkbox" checked={riskSettings.kill_switch_enabled} onChange={e => setRiskSettings(v => ({...v, kill_switch_enabled: e.target.checked}))}/> Emergency kill switch</label>
+        <div className="local-ai-risk-actions"><small>Hard cap: 2% risk per position. No capital is sent to a broker.</small><button className="primary-btn" disabled={settingsBusy || !user}>{settingsBusy ? 'Saving…' : 'Save risk controls'}</button></div>
+      </form>
+    </section>
+
+    <section className="panel local-ai-positions-panel">
+      <div className="panel-heading"><div><h3>Paper positions</h3><p>Provider-marked simulated positions · excludes fees and slippage</p></div><span className="side-pill neutral">{positions.filter(p => p.status === 'OPEN').length} OPEN</span></div>
+      <div className="local-ai-table-wrap"><table className="stock-table"><thead><tr><th>SYMBOL</th><th>SIDE</th><th>QTY</th><th>ENTRY</th><th>MARK</th><th>STOP / TARGET</th><th>STATUS</th></tr></thead><tbody>
+        {positions.map(p => <tr key={p.id}><td><b>{p.symbol}</b><small className="local-ai-provider">{p.provider}</small></td><td><span className={'side-pill ' + (p.side === 'LONG' ? 'bullish' : 'bearish')}>{p.side}</span></td><td>{p.quantity}</td><td className="mono">{money(p.entry_price)}</td><td className="mono">{money(p.current_price)}</td><td className="mono">{money(p.stop_loss)} / {money(p.target_price)}</td><td>{p.status}</td></tr>)}
+      </tbody></table>{!positions.length && <div className="empty-state">No paper positions yet. Configure capital and enable automatic paper entries to start a simulation.</div>}</div>
+    </section>
     <div className="local-ai-grid">
       <section className="panel local-ai-scan-panel">
-        <div className="panel-heading"><div><h3>Autonomous market scan</h3><p>Equities plus available options contracts · 15-minute scan</p></div><span className="side-pill neutral">SCAN</span></div>
+        <div className="panel-heading"><div><h3>Autonomous market scan</h3><p>Equities plus available options contracts · {scanInterval} scan</p></div><span className="side-pill neutral">SCAN</span></div>
         <div className="local-ai-scan-body">
           <div className="local-ai-scan-summary"><div><small>ACTIVE SOURCE</small><b>{provider.toUpperCase()}</b></div><div><small>INSTRUMENTS</small><b>Stocks + Upstox options</b></div><div><small>LIVE ORDERS</small><b>Disabled</b></div></div>
+          <div className="local-ai-scan-controls">
+            <label>Timeframe<select value={scanInterval} onChange={event => setScanInterval(event.target.value)}><option value="5min">5 minutes</option><option value="15min">15 minutes</option><option value="30min">30 minutes</option><option value="1h">1 hour</option><option value="4h">4 hours</option><option value="1day">1 day</option></select></label>
+            <label>Symbols (optional)<input value={scanSymbols} onChange={event => setScanSymbols(event.target.value)} placeholder="RELIANCE, TCS, INFY"/></label>
+          </div>
           <button className="primary-btn local-ai-run" onClick={runAgent} disabled={busy}>
             {busy ? <RefreshCw size={15} className="spin"/> : <Play size={15}/>} {busy ? 'Scanning…' : 'Run market scan'}
           </button>
@@ -105,19 +244,30 @@ export default function LocalAIAgent({ apiBase = '', provider = 'upstox', user, 
               {(report.option_contracts || []).slice(0, 8).map((row, index) => <div key={row.instrument_key || index}><span>{row.strike} {row.option_type}</span><small>Bid {money(row.bid)} · Ask {money(row.ask)} · OI {money(row.open_interest)}</small><strong>{row.score}</strong></div>)}
               {!report.option_contracts?.length && <small>{provider === 'yahoo' ? 'Yahoo Finance mode does not provide a supported live options chain in this scanner.' : 'No contracts passed the live quote and liquidity filters.'}</small>}
             </div>
+            {report.paper_execution && <div className="local-ai-paper-result">
+              <b>Automatic paper cycle · {report.paper_execution.mode}</b>
+              <div><span>Opened: <strong>{report.paper_execution.opened?.length || 0}</strong></span><span>Closed: <strong>{report.paper_execution.closed?.length || 0}</strong></span><span>Blocked/skipped: <strong>{report.paper_execution.skipped?.length || 0}</strong></span></div>
+              {report.paper_execution.skipped?.slice(0, 4).map((item, index) => <small key={index}>{item}</small>)}
+              <small>{report.paper_execution.options_execution}</small>
+            </div>}
             <div className="local-ai-execution-lock"><ShieldCheck size={15}/><span>{report.execution_block}</span></div>
           </>}
         </div>
       </section>
 
       <section className="panel local-ai-chat-panel">
-        <div className="panel-heading"><div><h3><Bot size={15}/> Local AI assistant</h3><p>Answers are generated by Ollama on this Mac</p></div><span className="side-pill neutral">{ollama?.configured_model || 'LOCAL MODEL'}</span></div>
+        <div className="panel-heading"><div><h3><Bot size={15}/> Local AI assistant</h3><p>Private conversation history · Ollama on this Mac</p></div><div className="local-ai-chat-tools"><select className="local-ai-model-select" value={selectedModel || ollama?.configured_model || ''} onChange={event => changeLocalModel(event.target.value)} disabled={!modelOptions.length} aria-label="Local AI model">{selectedModel && !modelOptions.includes(selectedModel) && <option value={selectedModel}>{selectedModel} · not installed</option>}{(modelOptions.length ? modelOptions : [selectedModel || ollama?.configured_model || 'qwen2.5:3b']).map(model => <option key={model} value={model}>{model}</option>)}</select><select className="local-ai-conversation-select" value={conversationId || ''} onChange={event => selectConversation(event.target.value)} aria-label="Conversation history"><option value="">New conversation</option>{conversations.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}</select><button type="button" className="local-ai-clear-chat" onClick={startNewChat} title="Start a new conversation">New</button><button type="button" className="local-ai-clear-chat" onClick={clearChat} disabled={!conversationId || chatHistoryBusy} title="Delete this conversation"><Trash2 size={13}/> Delete</button></div></div>
         <div className="local-ai-chat-log">
-          {!messages.length && <div className="local-ai-chat-empty"><BrainCircuit size={25}/><b>Ask your market assistant</b><p>Try: “Explain the strongest setups in my latest scan and list their invalidation risks.”</p></div>}
+          {!messages.length && <div className="local-ai-chat-empty">{chatHistoryBusy ? <small>Loading your private conversation…</small> : null}<BrainCircuit size={25}/><b>Ask your market assistant</b><p>Try: “Explain the strongest setups in my latest scan and list their invalidation risks.”</p></div>}
           {messages.map((item, index) => <div key={index} className={'local-ai-message ' + item.role}><span>{item.role === 'user' ? 'YOU' : 'TRADEX AI'}</span><p>{item.content}</p>{item.model && <small>{item.model} · local inference</small>}</div>)}
           {busy && <div className="local-ai-thinking"><span/> Thinking locally…</div>}
         </div>
-        <form className="local-ai-chat-form" onSubmit={sendMessage}><input value={prompt} onChange={event => setPrompt(event.target.value)} placeholder="Ask TradeX AI…" maxLength={2000} disabled={!ollama?.model_installed}/><button className="primary-btn" disabled={busy || !prompt.trim() || !ollama?.model_installed}><Send size={15}/></button></form>
+        <div className="local-ai-quick-prompts">
+          <button type="button" onClick={() => setPrompt('Explain the strongest setups in my latest scan, including evidence, invalidation and reasons to avoid a trade.')}>Explain scan</button>
+          <button type="button" onClick={() => setPrompt('Review my current paper positions, unrealized risk and exposure. Flag any risk-limit concerns.')}>Review paper risk</button>
+          <button type="button" onClick={() => setPrompt('Explain what additional confirmation is needed before taking a NIFTY options trade. Do not invent live option data.')}>Options checklist</button>
+        </div>
+        <form className="local-ai-chat-form" onSubmit={sendMessage}><input value={prompt} onChange={event => setPrompt(event.target.value)} placeholder="Ask TradeX AI…" maxLength={2000} disabled={!modelInstalled}/><button className="primary-btn" disabled={busy || !prompt.trim() || !modelInstalled}><Send size={15}/></button></form>
       </section>
     </div>
     <div className="local-ai-safety"><ShieldCheck size={16}/><div><b>Execution safety lock is active</b><p>This build scans and explains real provider data but does not place broker orders. Upstox Analytics Tokens are read-only; live execution needs a separately authorized order credential, an order adapter, verified instrument mapping, exchange-compliant controls and end-to-end broker tests. No order has been placed.</p></div></div>
