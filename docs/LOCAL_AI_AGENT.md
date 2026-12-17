@@ -55,6 +55,10 @@ Authenticated chat sessions are stored in the TradeX database and scoped to the 
 
 The optional automatic paper executor is disabled by default and requires an explicit virtual capital amount. It only simulates equity positions; the options scanner remains review-only. Position sizing uses provider ATR, a 2% maximum per-position risk setting, daily risk and loss limits, gross exposure caps, open-position and daily-entry limits, fresh-candle checks, duplicate prevention, and a kill switch. Paper PnL excludes commissions, taxes, slippage, and actual broker fill behavior. Review every simulated position before relying on its research value.
 
+## NIFTY options intelligence
+
+The Local AI workspace can call the existing NIFTY recommendation endpoint. It combines the directional XGBoost model with PCR/max-pain context and strict contract eligibility checks: timestamped fresh two-sided quotes, spread, displayed bid/ask depth, volume, open interest and complete Greeks. It returns CE, PE or NO TRADE. When eligible, entry uses the provider ask, the mechanical premium stop and 1R/2R/3R targets are displayed with explanations. Model scores are not calibrated probabilities. Missing model output, stale quotes, incomplete Greeks or insufficient liquidity must abstain. This remains recommendation-only and submits no order.
+
 ## Execution safety
 
 The requested operating mode is automatic, but this foundation is deliberately **paper-only**. It does not submit broker orders. The existing Upstox Analytics Token is read-only. Real execution requires a separate order-enabled OAuth credential, an audited broker order adapter, instrument-master validation, live quote and market-session checks, idempotent order handling, position reconciliation, a persistent kill switch, loss/exposure/trade-count caps, and end-to-end tests against the broker's supported sandbox or a controlled test account.
