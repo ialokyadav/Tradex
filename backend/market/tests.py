@@ -1515,6 +1515,23 @@ class CorporateActionsProviderTests(SimpleTestCase):
         self.assertEqual(result['events'][0]['amount'], 2.5)
         self.assertEqual(result['events'][1]['ratio'], '2.0')
 
+    def test_yahoo_corporate_actions_are_cached_per_ticker(self):
+        provider = YahooFinanceProvider()
+        ticker = Mock()
+        ticker.actions = pd.DataFrame({
+            'Dividends': [1.25],
+            'Stock Splits': [0.0],
+        }, index=pd.to_datetime(['2025-03-12']))
+        history = Mock(return_value=(ticker, pd.DataFrame()))
+        provider._history = history
+
+        first = provider.corporate_actions('SBIN')
+        second = provider.corporate_actions('SBIN')
+
+        self.assertEqual(first, second)
+        self.assertEqual(history.call_count, 1)
+        self.assertEqual(first['events'][0]['amount'], 1.25)
+
 
 class CorporateActionsAPITests(SimpleTestCase):
     @patch('market.views.get_provider')
