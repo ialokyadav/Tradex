@@ -177,7 +177,7 @@ export default function LocalAIAgent({ apiBase = '', provider = 'upstox', user, 
       const data = await request('/api/local-ai/chat/', {
         message,
         conversation_id: conversationId,
-        context: { provider: report?.provider || provider, candidates: report?.equity_candidates || [], option_contracts: report?.option_contracts || [], paper_positions: positions },
+        context: { provider: report?.provider || provider, scan_scope: report?.scan_scope || 'MARKET_SCAN', symbols_scanned: report?.symbols_scanned || [], candidates: report?.equity_candidates || [], option_contracts: report?.option_contracts || [], paper_positions: positions },
       });
       setConversationId(data.conversation_id);
       setMessages(items => [...items, (data.messages || []).slice(-1)[0] || { role: 'assistant', content: data.answer, model: data.model }]);
@@ -251,7 +251,7 @@ export default function LocalAIAgent({ apiBase = '', provider = 'upstox', user, 
           </div>
           {!ollama?.available && <small className="local-ai-hint">Start Ollama locally before running the agent. Market scans use TradeX quantitative services; AI chat requires Ollama.</small>}
           {report && <>
-            <div className="local-ai-report-head"><div><b>Scan completed</b><small>{report.provider?.toUpperCase()} · {report.status}</small></div><span className="side-pill neutral">NO ORDERS</span></div>
+            <div className="local-ai-report-head"><div><b>Scan completed</b><small>{report.provider?.toUpperCase()} · {report.scan_scope === 'USER_WATCHLIST' ? 'YOUR WATCHLIST' : 'MARKET SCAN'} · {report.status}</small></div><span className="side-pill neutral">NO ORDERS</span></div>
             <div className="local-ai-result-kpis"><div><small>EQUITY SETUPS</small><b>{report.equity_candidates?.length || 0}</b></div><div><small>OPTION CONTRACTS</small><b>{report.option_contracts?.length || 0}</b></div></div>
             <div className="local-ai-table-wrap"><table className="stock-table"><thead><tr><th>SYMBOL</th><th>BIAS</th><th>SCORE</th><th>LAST PRICE</th></tr></thead><tbody>
               {(report.equity_candidates || []).map(row => <tr key={row.symbol}><td><b>{row.symbol}</b></td><td><span className={'side-pill ' + row.bias}>{row.bias}</span></td><td>{row.score}/100</td><td className="mono">{money(row.last_price)}</td></tr>)}
