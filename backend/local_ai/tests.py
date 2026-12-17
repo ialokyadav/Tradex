@@ -338,3 +338,14 @@ class LocalAIModelPreferenceTests(TestCase):
         }
         response = self.client.post("/api/local-ai/model/", {"model": "not-installed:latest"}, format="json")
         self.assertEqual(response.status_code, 400)
+
+
+    @patch("local_ai.services.requests.post")
+    def test_selected_model_is_used_for_local_inference(self, post):
+        response = post.return_value
+        response.json.return_value = {"message": {"content": "Selected model response."}}
+        response.raise_for_status.return_value = None
+        from .services import ask_ollama
+        result = ask_ollama("Hello", model="gemma3:1b")
+        self.assertEqual(result["model"], "gemma3:1b")
+        self.assertEqual(post.call_args.kwargs["json"]["model"], "gemma3:1b")
