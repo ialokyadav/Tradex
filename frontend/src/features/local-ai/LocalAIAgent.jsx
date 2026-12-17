@@ -64,7 +64,7 @@ export default function LocalAIAgent({ apiBase = '', provider = 'upstox', user, 
 
 
   async function loadChatHistory(selectedId = null) {
-    if (!user || !token) { setMessages([]); setConversationId(null); return; }
+    if (!user || !token) { setMessages([]); setConversationId(null); setConversations([]); return; }
     setChatHistoryBusy(true);
     try {
       const suffix = selectedId ? '?conversation_id=' + selectedId : '';
@@ -87,9 +87,9 @@ export default function LocalAIAgent({ apiBase = '', provider = 'upstox', user, 
   }
 
   async function clearChat() {
-    if (!user || !token) return;
+    if (!user || !token || !conversationId) return;
     try {
-      const suffix = conversationId ? '?conversation_id=' + conversationId : '';
+      const suffix = '?conversation_id=' + conversationId;
       await privateRequest('/api/local-ai/chat/history/' + suffix, 'DELETE');
       setMessages([]);
       setConversationId(null);
