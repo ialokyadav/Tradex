@@ -134,7 +134,7 @@ export default function LocalAIAgent({ apiBase = '', provider = 'upstox', user, 
         context: report ? { provider: report.provider, candidates: report.equity_candidates, option_contracts: report.option_contracts } : null,
       });
       setConversationId(data.conversation_id);
-      setMessages(items => [...items, ...(data.messages || [{ role: 'assistant', content: data.answer, model: data.model }])]);
+      setMessages(items => [...items, (data.messages || []).slice(-1)[0] || { role: 'assistant', content: data.answer, model: data.model }]);
     } catch (err) {
       setError(err.message);
       setMessages(items => [...items, { role: 'assistant', content: 'I could not reach your local Ollama model. Check that Ollama is running and the model is installed.' }]);
