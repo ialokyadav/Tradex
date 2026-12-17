@@ -99,8 +99,22 @@ class CandleView(APIView):
             if not 10 <= outputsize <= 500:
                 raise ValueError('Candle page size must be between 10 and 500.')
             before = request.query_params.get('before') or None
+            adjustment = request.query_params.get('adjustment', 'raw').strip().lower()
+            if adjustment not in {'raw', 'adjusted'}:
+                raise ValueError('adjustment must be raw or adjusted.')
             provider = get_provider(request.query_params.get('provider'))
-            candles = provider.candles(symbol, interval, outputsize, before=before)
+            if adjustment == 'adjusted':
+                adjusted_result = provider.adjusted_candles(symbol, interval, outputsize, before=before)
+                candles = adjusted_result['candles']
+                adjustment_policy = adjusted_result['adjustment']
+            else:
+                candles = provider.candles(symbol, interval, outputsize, before=before)
+                adjustment_policy = {
+                    'mode': 'RAW_PROVIDER_OHLC',
+                    'applied_events': [],
+                    'skipped_events': [],
+                    'note': 'Provider OHLC is returned without additional corporate-action adjustment.',
+                }
         except ValueError as exc:
             return Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
         except MarketDataError as exc:
@@ -120,14 +134,7 @@ class CandleView(APIView):
             'requested_before': before,
             'next_before': candles[0]['time'] if has_more else None,
             'has_more': has_more,
-            'adjustment_policy': {
-                'mode': 'NO_ADDITIONAL_TRADEX_ADJUSTMENT',
-                'corporate_actions': (
-                    'TradeX applies no additional split or dividend adjustment. Yahoo OHLC is requested with '
-                    'auto_adjust=False and actions=False; Upstox provider-native candles are passed through. '
-                    'Corporate-action discontinuities may remain and can distort long-range comparisons.'
-                ),
-            },
+            'adjustment_policy': adjustment_policy,
         })
 
 class CorporateActionsView(APIView):
