@@ -9,6 +9,9 @@ export default function LocalAIAgent({ apiBase = '', provider = 'upstox', user, 
   const [prompt, setPrompt] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [riskSettings, setRiskSettings] = useState({ paper_capital: '', risk_percent: 0.5, max_daily_loss_percent: 2, max_exposure_percent: 50, max_open_positions: 3, max_trades_per_day: 5, auto_paper_enabled: false, kill_switch_enabled: false });
+  const [positions, setPositions] = useState([]);
+  const [settingsBusy, setSettingsBusy] = useState(false);
 
   const token = useMemo(() => localStorage.getItem('tradex_token') || '', [user]);
   const headers = { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Token ' + token } : {}) };
@@ -33,7 +36,52 @@ export default function LocalAIAgent({ apiBase = '', provider = 'upstox', user, 
     }
   }
 
+  async function privateRequest(path, method = 'GET', body = null) {
+    const response = await fetch(apiBase + path, {
+      method, headers,
+      ...(body ? { body: JSON.stringify(body) } : {}),
+      cache: 'no-store',
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.detail || 'TradeX request failed.');
+    return data;
+  }
+
+  async function loadPaperState() {
+    if (!user || !token) return;
+    try {
+      const [settingsData, positionsData] = await Promise.all([
+        privateRequest('/api/local-ai/risk/settings/'),
+        privateRequest('/api/local-ai/paper/positions/'),
+      ]);
+      setRiskSettings({ ...settingsData, paper_capital: settingsData.paper_capital ?? '' });
+      setPositions(positionsData.results || []);
+    } catch (err) { setError(err.message); }
+  }
+
+  async function saveRiskSettings(event) {
+    event.preventDefault();
+    if (!user || !token) { onLogin?.(); return; }
+    setSettingsBusy(true); setError('');
+    try {
+      const payload = {
+        ...riskSettings,
+        paper_capital: riskSettings.paper_capital === '' ? null : Number(riskSettings.paper_capital),
+        risk_percent: Number(riskSettings.risk_percent),
+        max_daily_loss_percent: Number(riskSettings.max_daily_loss_percent),
+        max_exposure_percent: Number(riskSettings.max_exposure_percent),
+        max_open_positions: Number(riskSettings.max_open_positions),
+        max_trades_per_day: Number(riskSettings.max_trades_per_day),
+      };
+      const saved = await privateRequest('/api/local-ai/risk/settings/', 'POST', payload);
+      setRiskSettings({ ...saved, paper_capital: saved.paper_capital ?? '' });
+      await loadPaperState();
+    } catch (err) { setError(err.message); }
+    finally { setSettingsBusy(false); }
+  }
+
   useEffect(() => { refreshStatus(); }, []);
+  useEffect(() => { loadPaperState(); }, [user, token]);
 
   async function runAgent() {
     if (!user || !token) { onLogin?.(); return; }
@@ -41,6 +89,7 @@ export default function LocalAIAgent({ apiBase = '', provider = 'upstox', user, 
     try {
       const data = await request('/api/local-ai/agent/run/', { provider, interval: '15min', limit: 25 });
       setReport(data);
+      await loadPaperState();
     } catch (err) { setError(err.message); }
     finally { setBusy(false); }
   }
@@ -86,6 +135,28 @@ export default function LocalAIAgent({ apiBase = '', provider = 'upstox', user, 
     {!user && <div className="local-ai-notice"><CircleAlert size={16}/> Sign in to run scans and chat with your private agent. <button onClick={onLogin}>Sign in</button></div>}
     {error && <div className="local-ai-error"><CircleAlert size={15}/>{error}</div>}
 
+
+    <section className="panel local-ai-risk-panel">
+      <div className="panel-heading"><div><h3>Automatic paper-trading controls</h3><p>These settings authorize simulated equity entries only. Live broker orders remain disabled.</p></div><span className="side-pill neutral">PAPER ONLY</span></div>
+      <form className="local-ai-risk-form" onSubmit={saveRiskSettings}>
+        <label>Paper capital (₹)<input type="number" min="1" step="1000" value={riskSettings.paper_capital} onChange={e => setRiskSettings(v => ({...v, paper_capital: e.target.value}))} placeholder="Set test capital"/></label>
+        <label>Risk per trade (%)<input type="number" min="0.01" max="2" step="0.05" value={riskSettings.risk_percent} onChange={e => setRiskSettings(v => ({...v, risk_percent: e.target.value}))}/></label>
+        <label>Daily loss limit (%)<input type="number" min="0.1" max="20" step="0.1" value={riskSettings.max_daily_loss_percent} onChange={e => setRiskSettings(v => ({...v, max_daily_loss_percent: e.target.value}))}/></label>
+        <label>Max exposure (%)<input type="number" min="0.1" max="100" step="1" value={riskSettings.max_exposure_percent} onChange={e => setRiskSettings(v => ({...v, max_exposure_percent: e.target.value}))}/></label>
+        <label>Max open positions<input type="number" min="1" max="20" step="1" value={riskSettings.max_open_positions} onChange={e => setRiskSettings(v => ({...v, max_open_positions: e.target.value}))}/></label>
+        <label>Max entries per day<input type="number" min="1" max="50" step="1" value={riskSettings.max_trades_per_day} onChange={e => setRiskSettings(v => ({...v, max_trades_per_day: e.target.value}))}/></label>
+        <label className="local-ai-toggle"><input type="checkbox" checked={riskSettings.auto_paper_enabled} onChange={e => setRiskSettings(v => ({...v, auto_paper_enabled: e.target.checked}))}/> Enable automatic paper entries</label>
+        <label className="local-ai-toggle kill"><input type="checkbox" checked={riskSettings.kill_switch_enabled} onChange={e => setRiskSettings(v => ({...v, kill_switch_enabled: e.target.checked}))}/> Emergency kill switch</label>
+        <div className="local-ai-risk-actions"><small>Hard cap: 2% risk per position. No capital is sent to a broker.</small><button className="primary-btn" disabled={settingsBusy || !user}>{settingsBusy ? 'Saving…' : 'Save risk controls'}</button></div>
+      </form>
+    </section>
+
+    <section className="panel local-ai-positions-panel">
+      <div className="panel-heading"><div><h3>Paper positions</h3><p>Provider-marked simulated positions · no actual fills</p></div><span className="side-pill neutral">{positions.filter(p => p.status === 'OPEN').length} OPEN</span></div>
+      <div className="local-ai-table-wrap"><table className="stock-table"><thead><tr><th>SYMBOL</th><th>SIDE</th><th>QTY</th><th>ENTRY</th><th>MARK</th><th>STOP / TARGET</th><th>STATUS</th></tr></thead><tbody>
+        {positions.map(p => <tr key={p.id}><td><b>{p.symbol}</b><small className="local-ai-provider">{p.provider}</small></td><td><span className={'side-pill ' + (p.side === 'LONG' ? 'bullish' : 'bearish')}>{p.side}</span></td><td>{p.quantity}</td><td className="mono">{money(p.entry_price)}</td><td className="mono">{money(p.current_price)}</td><td className="mono">{money(p.stop_loss)} / {money(p.target_price)}</td><td>{p.status}</td></tr>)}
+      </tbody></table>{!positions.length && <div className="empty-state">No paper positions yet. Configure capital and enable automatic paper entries to start a simulation.</div>}</div>
+    </section>
     <div className="local-ai-grid">
       <section className="panel local-ai-scan-panel">
         <div className="panel-heading"><div><h3>Autonomous market scan</h3><p>Equities plus available options contracts · 15-minute scan</p></div><span className="side-pill neutral">SCAN</span></div>
