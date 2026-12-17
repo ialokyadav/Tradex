@@ -4,7 +4,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from django.core.cache import cache
 
 from market.services import MarketDataError, get_provider
-from .engine import analyze_market_structure, backtest_order_block_retests
+from .engine import analyze_market_structure, backtest_order_block_retests, walk_forward_backtest_order_blocks
 
 
 ALLOWED_INTERVALS = {"1min", "5min", "15min", "30min", "1h", "4h", "1day"}
@@ -59,6 +59,29 @@ def backtest_symbol(
             risk_budget=risk_budget,
             point_value=point_value,
             quantity_step=quantity_step,
+        ),
+    }
+
+
+def walk_forward_backtest_symbol(
+    symbol, provider_name=None, interval="15min", outputsize=300,
+    train_fraction=0.7, reward_risk=2.0, max_hold=30, spread_bps=0.0,
+    slippage_bps=0.0, fee_per_unit_round_trip=0.0, risk_budget=None,
+    point_value=1.0, quantity_step=1,
+):
+    interval = interval if interval in ALLOWED_INTERVALS else "15min"
+    size = min(max(int(outputsize), 80), 500)
+    provider = _provider(provider_name)
+    candles = provider.candles(symbol.upper(), interval, size)
+    if not candles:
+        raise MarketDataError(f"No {provider.name} candle history is available for {symbol.upper()}.")
+    return {
+        "symbol": symbol.upper(), "provider": provider.name, "interval": interval,
+        **walk_forward_backtest_order_blocks(
+            candles, train_fraction=train_fraction, reward_risk=reward_risk,
+            max_hold=max_hold, spread_bps=spread_bps, slippage_bps=slippage_bps,
+            fee_per_unit_round_trip=fee_per_unit_round_trip,
+            risk_budget=risk_budget, point_value=point_value, quantity_step=quantity_step,
         ),
     }
 
