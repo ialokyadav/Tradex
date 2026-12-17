@@ -131,6 +131,22 @@ class RollingWalkForwardBacktestTests(SimpleTestCase):
                 rolling_walk_forward_backtest_order_blocks(rows, folds=1)
 
 
+class RollingWalkForwardAPITests(SimpleTestCase):
+    def test_rolling_validation_endpoint_forwards_fold_settings(self):
+        client = APIClient()
+        with patch("smc.views.rolling_walk_forward_backtest_symbol", return_value={
+            "symbol": "NIFTY", "fold_count": 3, "aggregate": {"trades": 5},
+        }) as backtest_mock:
+            response = client.get(
+                "/api/smc/backtest/NIFTY/?rolling_walk_forward=1&initial_train_fraction=0.5&folds=3&provider=yahoo"
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["fold_count"], 3)
+        self.assertEqual(backtest_mock.call_args.args[0], "NIFTY")
+        self.assertEqual(backtest_mock.call_args.args[4], 0.5)
+        self.assertEqual(backtest_mock.call_args.args[5], 3)
+
+
 class MultiTimeframeConfluenceTests(SimpleTestCase):
     def test_higher_timeframes_receive_more_weight_than_intraday_noise(self):
         from .services import _aggregate_timeframe_confluence
