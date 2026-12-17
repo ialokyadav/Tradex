@@ -499,3 +499,13 @@ class ScheduledAIWatchlistMonitorTests(TestCase):
         settings_response = response.get("/api/local-ai/risk/settings/")
         self.assertFalse(settings_response.data["ai_watchlist_monitor_enabled"])
         self.assertEqual(settings_response.data["ai_watchlist_provider"], "upstox")
+
+
+class AIWatchlistMonitorSettingsValidationTests(SimpleTestCase):
+    def test_monitor_provider_must_be_supported(self):
+        with self.assertRaises(ValueError):
+            validate_risk_settings({"ai_watchlist_provider": "demo"})
+
+    def test_monitor_score_must_be_between_fifty_and_ninety_five(self):
+        with self.assertRaises(ValueError):
+            validate_risk_settings({"ai_watchlist_min_score": 99})
