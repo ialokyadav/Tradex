@@ -152,7 +152,7 @@ export default function LocalAIAgent({ apiBase = '', provider = 'upstox', user, 
     </section>
 
     <section className="panel local-ai-positions-panel">
-      <div className="panel-heading"><div><h3>Paper positions</h3><p>Provider-marked simulated positions · no actual fills</p></div><span className="side-pill neutral">{positions.filter(p => p.status === 'OPEN').length} OPEN</span></div>
+      <div className="panel-heading"><div><h3>Paper positions</h3><p>Provider-marked simulated positions · excludes fees and slippage</p></div><span className="side-pill neutral">{positions.filter(p => p.status === 'OPEN').length} OPEN</span></div>
       <div className="local-ai-table-wrap"><table className="stock-table"><thead><tr><th>SYMBOL</th><th>SIDE</th><th>QTY</th><th>ENTRY</th><th>MARK</th><th>STOP / TARGET</th><th>STATUS</th></tr></thead><tbody>
         {positions.map(p => <tr key={p.id}><td><b>{p.symbol}</b><small className="local-ai-provider">{p.provider}</small></td><td><span className={'side-pill ' + (p.side === 'LONG' ? 'bullish' : 'bearish')}>{p.side}</span></td><td>{p.quantity}</td><td className="mono">{money(p.entry_price)}</td><td className="mono">{money(p.current_price)}</td><td className="mono">{money(p.stop_loss)} / {money(p.target_price)}</td><td>{p.status}</td></tr>)}
       </tbody></table>{!positions.length && <div className="empty-state">No paper positions yet. Configure capital and enable automatic paper entries to start a simulation.</div>}</div>
