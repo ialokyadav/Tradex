@@ -29,8 +29,7 @@ The local AI workspace uses Ollama on the same Mac as the Django API. Market sca
    ```dotenv
    OLLAMA_BASE_URL=http://127.0.0.1:11434
    OLLAMA_MODEL=qwen2.5:3b
-   OLLAMA_TIMEOUT=45
-   ```
+      ```
 
 5. Start Django and the Vite frontend as usual. Open **Local AI Agent** in the TradeX sidebar.
 
