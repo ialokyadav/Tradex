@@ -44,7 +44,7 @@ Legend:
 - [~] Advanced drawing tools (trendlines, Fibonacci, rectangles), multi-chart layouts, synchronized multi-symbol crosshair and custom indicator parameters remain pending.
 - [~] Add multi-chart layouts, synchronized multi-symbol crosshair and advanced drawing tools.
 - [~] Add full chart-template presets and custom indicator parameters; current indicator visibility and horizontal levels are saved locally.
-- [ ] Add historical candle pagination and documented corporate-action adjustment behavior.
+- [~] Add historical candle pagination and documented corporate-action adjustment behavior. Backend/provider date ranges and chart "Older" paging are implemented; corporate-action adjustment support remains dependent on reliable provider-adjusted history and documented behavior.
 - [x] Add optional Upstox V3 Protobuf streaming worker, Redis Channels fanout, reconnect/backoff, heartbeats, authenticated ASGI browser subscriptions and a server-side instrument allowlist.
 - [x] Overview stream panel shows only received ticks, last-tick freshness, worker heartbeat and explicit not-running/unsupported-provider states.
 - [~] Live Upstox credential/entitlement/Redis smoke test, option-contract subscriptions, connection orchestration across multiple workers, and load/backpressure testing remain pending; Yahoo remains REST-only.
@@ -95,7 +95,7 @@ Legend:
 - [x] Separate XGBoost option-premium regression pipeline with chronological 70/15/15 time partitions, boundary-label purging, minimum history gates and holdout metrics.
 - [x] Premium forecast endpoint and Options Terminal controls; it abstains until enough real Upstox archive history and an artifact exist.
 - [~] Premium forecast horizon is the next retained snapshot for the same instrument key, not a fixed-time or expiry-price forecast. It is not a probability or trade instruction.
-- [~] Model metadata includes provider, expiry filter, feature list, training time, sample span and holdout metrics; full artifact version registry and drift dashboard remain.
+- [~] Model metadata includes schema version, artifact checksum, provider, expiry filter, feature list, training time, sample span and holdout metrics; full artifact version registry and drift dashboard remain.
 - [x] Add optional local SHAP feature attribution to the top ten options-premium forecasts; missing SHAP or explanation errors do not block forecasts.
 - [~] Separate volatility forecasting, confidence intervals, calibration, regime detection and model-drift monitoring remain pending.
 - [x] User-scoped paper-signal ledger stores CE/PE recommendation snapshots and tracks subsequent NIFTY underlying direction over a configurable candle horizon.
@@ -120,7 +120,7 @@ Legend:
 - [x] Net-P&L-after-user-entered-charges estimates; strategy risk profile clearly reports that max-profit/max-loss figures are before charges.
 - [x] Portfolio Greeks and spot/IV/time-decay stress testing are implemented for manually entered positions with current mark premiums; the new live broker Greeks endpoint handles only eligible NIFTY CE/PE positions and is not broker margin, liquidation value or a full portfolio stress model.
 - [x] Add authenticated provider-backed daily-return correlation matrix for 2–12 user-selected symbols, with timestamp alignment, per-pair observation counts and explicit missing/insufficient-data states.
-- [x] Optional signed user-weighted portfolio risk: gross-normalized weights, historical volatility, concentration HHI, effective number of positions and per-symbol variance contribution using complete aligned daily returns.
+- [x] Optional signed user-weighted portfolio risk: gross-normalized weights, historical volatility, concentration HHI, effective number of positions, historical 95% daily VaR/expected shortfall and per-symbol variance contribution using complete aligned daily returns.
 - [x] Read-only Upstox positions/long-term holdings API and portfolio UI are implemented behind a staff/username allowlist; NIFTY CE/PE broker quantities feed model-based Greeks and stress scenarios.
 - [x] Add broker-synced NSE/BSE cash-equity and ETF concentration analysis using actual signed quantities and broker-reported marks, combining duplicate instrument keys across holdings and short-term positions. Missing/invalid marks are excluded without Yahoo or synthetic fallback.
 - [~] Live account/static-IP permission validation remains pending. Sector labels are limited to local static STOCK_UNIVERSE metadata; unlisted symbols are unclassified. Commodity/currency/debt derivatives, historical broker holdings volatility/VaR, scenario aggregation across all asset classes and a unified margin/liquidation model remain out of scope for this first cross-asset delta exposure view.
@@ -156,16 +156,17 @@ Legend:
 - [x] Enable secure session/CSRF cookies, same-site defaults, clickjacking/content-type/referrer headers and localhost-only development origins; do not expose the local development server publicly.
 - [~] Review local token expiry/rotation, browser storage and localhost-only CSRF/CORS settings; avoid exposing the development server to public networks.
 - [~] Add user-ownership tests for saved options scanner configurations, journal reviews and paper-signal linking alongside existing SMC/options flows; a complete permission matrix and security regression suite for every user-owned endpoint remain pending.
-- [x] Dependency, secret and Python static-analysis CI scans (pip-audit, npm audit, Gitleaks and Bandit) are implemented and pass on the latest validated PR head.
+- [~] Dependency, secret and Python static-analysis CI scans (pip-audit, npm audit, Gitleaks and Bandit) are implemented. Frontend npm audit now passes locally after upgrading Vitest; the remaining external CI/Python and live secret scans require CI execution.
 - [~] Confirm the user's personal Upstox API permissions, static-IP requirements, market-data entitlements and applicable data-use terms.
-- [~] Document a simple local backup/restore routine for the SQLite database, `.env` secrets and private media; validate migrations before upgrades.
+- [x] Document a simple local backup/restore routine for the SQLite database, `.env` secrets and private media; validate migrations before upgrades. The workstation UI displays read-only infrastructure/provider health and clear operator backup/restore guidance.
 - [ ] Complete accessibility, keyboard navigation, responsive behavior and browser compatibility review.
 
 ## 10. Testing and release readiness
-- [x] Backend Django tests and frontend Vite build passed on earlier commits in this branch; current chart-overlay/crosshair changes are awaiting CI.
+- [~] Provider-backed Order Flow API/UI is implemented for Upstox displayed depth and explicit Yahoo/unsupported-metric states, with mocked/malformed/stale/provider-failure backend coverage and frontend API tests; live provider validation remains credential/connectivity dependent.
+- [x] Backend Django tests and frontend Vite build passed in the final local integration pass; live provider/entitlement and external CI validation remain separate.
 - [x] Streaming tests cover WebSocket auth, allowlists, subscribe/unsubscribe, tick fanout, headers and decoding real Upstox V3 Protobuf packet structures.
 - [x] Add portfolio-correlation tests for return calculation, pairwise timestamp alignment, minimum observation count, unavailable symbols and authentication.
-- [x] Add weighted portfolio tests for HHI, effective positions, volatility, variance contribution and missing-date abstention.
+- [x] Add weighted portfolio tests for HHI, effective positions, volatility, VaR/expected shortfall, variance contribution and missing-date abstention.
 - [x] Add API and evaluator tests for paper-signal capture, user scoping, abstention behavior, new-candle gating and outcome labels.
 - [x] Add SMC review-journal API tests for provider snapshot capture, user scoping, manual outcome updates, and bullish/bearish/neutral candle follow-through.
 - [x] Deterministic tests cover provider behavior, SMC analytics, options analytics/risk, journal/alerts, market internals calculations and Upstox retry policy.

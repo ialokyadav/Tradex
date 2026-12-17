@@ -10,6 +10,7 @@ import StockTable from './components/StockTable';
 import SmartMoneyScanner from './features/smc/SmartMoneyScanner';
 import OptionsTerminal from './features/options/OptionsTerminal';
 import MarketBreadth from './features/market/MarketBreadth';
+import { fetchOrderFlow } from './features/market/orderFlowApi';
 
 
 function MarketStreamPanel({ provider, user }) {
@@ -180,6 +181,7 @@ const navItems = [
   { id: 'institutional', label: 'Institutional flow', icon: Users, group: 'WORKSPACE' },
   { id: 'watchlist', label: 'My watchlist', icon: Bookmark, group: 'PERSONAL' },
   { id: 'journal', label: 'Trading journal', icon: BookOpen, group: 'PERSONAL' },
+  { id: 'settings', label: 'Workstation', icon: Settings2, group: 'PERSONAL' },
 ];
 
 function money(value) { return `₹${Number(value).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`; }
@@ -242,15 +244,9 @@ function SmartMoneyPanel({ stock, provider }) {
   useEffect(() => {
     let active = true;
     setFlow(null);
-    if (provider !== 'upstox') {
-      setFlowError('Yahoo Finance does not provide exchange order-book depth. Switch to Upstox to view bid/ask levels.');
-      return () => { active = false; };
-    }
     async function loadOrderFlow() {
       try {
-        const response = await fetch(API + "/api/market/order-flow/" + encodeURIComponent(stock.symbol) + "/?provider=" + encodeURIComponent(provider));
-        const payload = await response.json();
-        if (!response.ok) throw new Error(payload.detail || 'Order-book snapshot unavailable.');
+        const payload = await fetchOrderFlow({ apiBase: API, symbol: stock.symbol, provider, fetchImpl: fetch });
         if (active) { setFlow(payload); setFlowError(''); }
       } catch (requestError) {
         if (active) setFlowError(requestError.message);
@@ -310,7 +306,7 @@ function SmartMoneyPanel({ stock, provider }) {
         </article>
         <article className="smart-signal-card smart-orderflow-card">
           <div><b>LIVE ORDER-BOOK PRESSURE</b><span>Upstox depth snapshot · refreshes every 15s</span></div>
-          {flow ? <>
+          {flow?.supported && flow.metrics?.bid_ask_depth?.available ? <>
             <div className="depth-pressure-row"><span>Bid quantity</span><strong>{Number(flow.total_bid_quantity || 0).toLocaleString('en-IN')}</strong></div>
             <div className="depth-pressure-track"><i style={{ width: bidShare + '%' }}/></div>
             <div className="depth-pressure-row"><span>Ask quantity</span><strong>{Number(flow.total_ask_quantity || 0).toLocaleString('en-IN')}</strong></div>
@@ -319,8 +315,8 @@ function SmartMoneyPanel({ stock, provider }) {
               <div><b>ASK LEVELS</b>{(flow.sell_levels || []).map((level, i) => <p key={"ask-" + i}><span>{money(level.price)}</span><strong>{Number(level.quantity).toLocaleString('en-IN')}</strong></p>)}</div>
             </div>
             <p className="depth-interpretation">{flow.interpretation} · {flow.depth_imbalance_percent == null ? '—' : flow.depth_imbalance_percent + '%'}</p>
-            <small>Volume: {Number(flow.volume || 0).toLocaleString('en-IN')} · OI change: {flow.open_interest_change == null ? 'Not available for this instrument' : Number(flow.open_interest_change).toLocaleString('en-IN')}</small>
-          </> : <small>{flowError || 'Waiting for the first order-book snapshot…'}</small>}
+            <small>Source: {flow.source} · freshness: {flow.freshness?.status || 'unavailable'} · Volume: {Number(flow.volume || 0).toLocaleString('en-IN')} · OI change: {flow.open_interest_change == null ? 'Not available for this instrument' : Number(flow.open_interest_change).toLocaleString('en-IN')}</small>
+          </> : <small>{flow?.detail || flowError || 'Waiting for the first order-flow snapshot…'}</small>}
         </article>
       </div>
       <p className="smart-money-disclaimer"><Sparkles size={13}/> {analysis.disclaimer} Order-book depth shows displayed resting orders, not who placed them; bids and asks can be cancelled. This is not a live institutional order tape.</p>
@@ -534,6 +530,29 @@ function App() {
   const [journal, setJournal] = useState(() => JSON.parse(localStorage.getItem('tradex_journal') || '[]'));
   const [journalForm, setJournalForm] = useState({ symbol: 'SBIN', side: 'Long', entry: '', exit: '', notes: '' });
   const [notice, setNotice] = useState('');
+  const [workstationStatus, setWorkstationStatus] = useState(null);
+  const [workstationStatusLoading, setWorkstationStatusLoading] = useState(false);
+
+  async function refreshWorkstationStatus() {
+    setWorkstationStatusLoading(true);
+    const base = import.meta.env.VITE_API_BASE || '';
+    try {
+      const [readyResponse, providerResponse] = await Promise.all([
+        fetch(`${base}/api/health/ready/`),
+        fetch(`${base}/api/market/provider-health/?provider=${encodeURIComponent(provider)}&interval=1day`),
+      ]);
+      const [ready, providerHealth] = await Promise.all([readyResponse.json(), providerResponse.json()]);
+      setWorkstationStatus({ ready, providerHealth });
+    } catch (error) {
+      setWorkstationStatus({ error: error.message || 'Unable to reach the local API.' });
+    } finally {
+      setWorkstationStatusLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    if (page === 'settings') refreshWorkstationStatus();
+  }, [page, provider]);
 
   useEffect(() => {
     localStorage.setItem('tradex_provider', provider);
@@ -673,7 +692,7 @@ function App() {
       <div className="brand-row"><span className="brand-mark">T</span><span className="brand-name">Trade<span>X</span><small>MARKET INTELLIGENCE</small></span><button className="sidebar-close" onClick={() => setSidebarOpen(false)}><X size={18}/></button></div>
       <div className="workspace-select"><div className="workspace-avatar">A</div><div><b>Alpha workspace</b><small>Personal terminal</small></div><ChevronDown size={15}/></div>
       {['WEBSITE', 'WORKSPACE', 'PERSONAL'].map(group => <div className="nav-group" key={group}><p className="nav-label">{group}</p>{navItems.filter(n => n.group === group).map(n => { const Icon = n.icon; return <button key={n.id} className={`nav-item ${page === n.id ? 'selected' : ''}`} onClick={() => { setPage(n.id); setSidebarOpen(false); }}><Icon size={17}/><span>{n.label}</span>{n.id === 'watchlist' && <em>{watchlist.length}</em>}</button>; })}</div>)}
-      <div className="sidebar-bottom"><div className="upgrade-card"><div className="upgrade-icon"><Zap size={16}/></div><b>Trade with clarity</b><p>Keep your process sharp with a structured market view.</p><button onClick={() => setPage('xray')}>Explore market X-Ray <ArrowUpRight size={13}/></button></div><button className="nav-item muted"><Settings2 size={17}/><span>Settings</span></button><button className="nav-item muted"><CircleHelp size={17}/><span>Help & support</span></button><div className="user-mini"><div className="user-avatar">{user ? user.slice(0, 1).toUpperCase() : 'G'}</div><div><b>{user || 'Guest trader'}</b><small>{user ? 'Signed in' : 'Personal workspace'}</small></div><button title={user ? 'Sign out' : 'Sign in'} onClick={() => user ? logout() : setShowLogin(true)}>{user ? <ChevronDown size={15}/> : <LogIn size={15}/>}</button></div></div>
+      <div className="sidebar-bottom"><div className="upgrade-card"><div className="upgrade-icon"><Zap size={16}/></div><b>Trade with clarity</b><p>Keep your process sharp with a structured market view.</p><button onClick={() => setPage('xray')}>Explore market X-Ray <ArrowUpRight size={13}/></button></div><button className="nav-item muted" onClick={() => setPage('settings')}><Settings2 size={17}/><span>Settings</span></button><button className="nav-item muted" onClick={() => setNotice('Local operations guidance is in docs/LOCAL_PRIVATE_WORKSTATION.md')}><CircleHelp size={17}/><span>Help & support</span></button><div className="user-mini"><div className="user-avatar">{user ? user.slice(0, 1).toUpperCase() : 'G'}</div><div><b>{user || 'Guest trader'}</b><small>{user ? 'Signed in' : 'Personal workspace'}</small></div><button title={user ? 'Sign out' : 'Sign in'} onClick={() => user ? logout() : setShowLogin(true)}>{user ? <ChevronDown size={15}/> : <LogIn size={15}/>}</button></div></div>
     </aside>
     {sidebarOpen && <div className="mobile-scrim" onClick={() => setSidebarOpen(false)}/>}
     <main className="main-content">
@@ -698,6 +717,22 @@ function App() {
         {page === 'options' && <OptionsTerminal provider={provider}/>}
 
         {page === 'marketbreadth' && <MarketBreadth provider={provider}/>}
+
+        {page === 'settings' && <section className="panel workstation-settings">
+          <div className="panel-heading"><div><h3>Local workstation health</h3><p>Read-only status for database, cache and the selected market provider</p></div><button className="refresh-btn" onClick={refreshWorkstationStatus} disabled={workstationStatusLoading}>{workstationStatusLoading ? 'Checking…' : 'Refresh status'}</button></div>
+          {workstationStatus?.error && <div className="empty-state">{workstationStatus.error}</div>}
+          {workstationStatus?.ready && <div className="settings-status-grid">
+            <article><small>API READINESS</small><b>{workstationStatus.ready.status}</b><p>Database: {workstationStatus.ready.components?.database ? 'ready' : 'not ready'} · Cache: {workstationStatus.ready.components?.cache ? 'ready' : 'not ready'}</p></article>
+            <article><small>SELECTED PROVIDER</small><b>{workstationStatus.providerHealth?.provider || provider}</b><p>{workstationStatus.providerHealth?.status || 'UNKNOWN'} · {workstationStatus.providerHealth?.request_latency_ms == null ? 'latency unavailable' : `${workstationStatus.providerHealth.request_latency_ms} ms`}</p></article>
+            <article><small>LATEST PROVIDER CANDLE</small><b>{workstationStatus.providerHealth?.last_candle_at || 'Unavailable'}</b><p>{workstationStatus.providerHealth?.last_candle_age_seconds == null ? 'Age unavailable' : `${workstationStatus.providerHealth.last_candle_age_seconds}s old`}</p></article>
+          </div>}
+          <div className="settings-backup">
+            <h3>Backup and restore</h3>
+            <p>Stop TradeX before backing up the SQLite database, <code>MEDIA_ROOT</code>, and root <code>.env</code> together. Store credentials separately and preferably in an encrypted backup destination.</p>
+            <p>Restore in a separate local working copy, restore database/media together, run migrations, and verify health before replacing the active workstation. TradeX does not perform in-app destructive restores.</p>
+            <p className="options-footnote">Full instructions: <code>docs/LOCAL_PRIVATE_WORKSTATION.md</code>. Encryption and restore verification remain operator responsibilities.</p>
+          </div>
+        </section>}
 
         {page === 'smc' && <SmartMoneyScanner provider={provider} stocks={stocks} onOpenChart={symbol => { setSelected(stocks.find(item => item.symbol === symbol) || selected); setPage('orderblocks'); }}/>}
 

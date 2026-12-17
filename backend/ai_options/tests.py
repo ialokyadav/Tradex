@@ -1551,6 +1551,11 @@ class WeightedPortfolioMetricTests(SimpleTestCase):
         self.assertGreater(result['annualized_volatility_percent'], 0)
         self.assertEqual(sum(item['gross_normalized_weight_percent'] for item in result['risk_contributions']), 100)
         self.assertAlmostEqual(sum(item['variance_contribution_percent'] for item in result['risk_contributions']), 100, places=3)
+        self.assertGreaterEqual(result['historical_var_95_daily_percent'], 0)
+        self.assertGreaterEqual(
+            result['historical_expected_shortfall_95_daily_percent'],
+            result['historical_var_95_daily_percent'],
+        )
 
     def test_weighted_metrics_do_not_fill_missing_dates(self):
         series = self._series()

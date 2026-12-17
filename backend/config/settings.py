@@ -24,9 +24,19 @@ if not DEBUG and not ALLOWED_HOSTS:
     raise RuntimeError('Set DJANGO_ALLOWED_HOSTS explicitly when DJANGO_DEBUG=false.')
 
 INSTALLED_APPS = [
-    'daphne', 'django.contrib.admin', 'django.contrib.auth', 'django.contrib.contenttypes',
-    'django.contrib.sessions', 'django.contrib.messages', 'django.contrib.staticfiles',
-    'corsheaders', 'rest_framework', 'rest_framework.authtoken', 'market', 'smc', 'ai_options',
+    'daphne',
+    'django.contrib.admin',
+    'django.contrib.auth',
+    'django.contrib.contenttypes',
+    'django.contrib.sessions',
+    'django.contrib.messages',
+    'django.contrib.staticfiles',
+    'corsheaders',
+    'rest_framework',
+    'rest_framework.authtoken',
+    'market',
+    'smc',
+    'ai_options',
 ]
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware', 'corsheaders.middleware.CorsMiddleware',

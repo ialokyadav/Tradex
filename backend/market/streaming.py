@@ -19,6 +19,12 @@ logger = logging.getLogger(__name__)
 STREAM_STATUS_CACHE_KEY = 'tradex_upstox_market_stream_status'
 
 
+def stream_reconnect_delay(reconnect_attempt, maximum=30):
+    attempt = max(0, int(reconnect_attempt))
+    cap = max(1, int(maximum))
+    return min(cap, 2 ** min(attempt - 1, 5)) if attempt > 0 else 0
+
+
 def market_tick_group_name(instrument_key):
     digest = sha256(str(instrument_key).encode('utf-8')).hexdigest()[:32]
     return 'tradex_market_tick_' + digest
@@ -331,6 +337,6 @@ def run_upstox_market_stream(instrument_keys=None, mode='full'):
             _set_stream_status(status='RECONNECTING', last_error=f'{type(exc).__name__}: {exc}'[:240])
 
         reconnect_attempt += 1
-        delay = min(30, 2 ** min(reconnect_attempt - 1, 5))
+        delay = stream_reconnect_delay(reconnect_attempt)
         _set_stream_status(status='RECONNECTING', reconnect_attempt=reconnect_attempt, next_retry_seconds=delay)
         time.sleep(delay)

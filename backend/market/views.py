@@ -3,6 +3,7 @@ from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, connection
 from django.core.cache import cache
+import os
 from uuid import uuid4
 from rest_framework import status
 from rest_framework.authentication import TokenAuthentication
@@ -94,11 +95,26 @@ class CandleView(APIView):
         interval = request.query_params.get('interval', '15min')
         try:
             outputsize = int(request.query_params.get('outputsize', '60'))
-            candles = get_provider(request.query_params.get('provider')).candles(symbol, interval, outputsize)
+            from_date = request.query_params.get('from')
+            to_date = request.query_params.get('to')
+            candles = get_provider(request.query_params.get('provider')).candles(
+                symbol,
+                interval,
+                outputsize,
+                from_date,
+                to_date,
+            )
         except (MarketDataError, ValueError) as exc:
             return Response({'detail': str(exc)}, status=status.HTTP_502_BAD_GATEWAY)
         provider = get_provider(request.query_params.get('provider'))
-        return Response({'symbol': symbol.upper(), 'interval': interval, 'source': provider.name, 'candles': candles})
+        return Response({
+            'symbol': symbol.upper(),
+            'interval': interval,
+            'source': provider.name,
+            'from': from_date,
+            'to': to_date,
+            'candles': candles,
+        })
 
 class OrderBlockView(APIView):
     permission_classes = [AllowAny]
@@ -147,7 +163,7 @@ class MarketStructureView(APIView):
 
 
 class MarketOrderFlowView(APIView):
-    """Expose current displayed bid/ask depth as a non-attributed proxy."""
+    """Expose only provider-supported order-flow metrics."""
 
     permission_classes = [AllowAny]
     authentication_classes = []
@@ -155,19 +171,33 @@ class MarketOrderFlowView(APIView):
     def get(self, request, symbol):
         try:
             provider = get_provider(request.query_params.get('provider'))
-            if not hasattr(provider, 'order_flow'):
-                return Response(
-                    {
-                        'source': provider.name,
-                        'supported': False,
-                        'detail': 'Yahoo Finance does not provide exchange order-book depth. Select Upstox for bid/ask levels.',
-                    },
-                    status=status.HTTP_501_NOT_IMPLEMENTED,
-                )
             return Response(provider.order_flow(symbol))
         except (MarketDataError, ValueError) as exc:
+            provider_name = request.query_params.get('provider') or 'configured'
+            stale_after = int(os.getenv('ORDER_FLOW_STALE_SECONDS', '120'))
             return Response(
-                {'detail': str(exc)},
+                {
+                    'source': provider_name,
+                    'symbol': symbol.upper(),
+                    'exchange': 'UNKNOWN',
+                    'timestamp': None,
+                    'as_of': None,
+                    'supported': False,
+                    'freshness': {
+                        'status': 'unavailable',
+                        'age_seconds': None,
+                        'stale_after_seconds': stale_after,
+                        'detail': 'No provider snapshot was available.',
+                    },
+                    'metric_availability': {
+                        'bid_ask_depth': 'unavailable',
+                        'buy_sell_volume_imbalance': 'unsupported',
+                        'volume_delta': 'unsupported',
+                        'cumulative_delta': 'unsupported',
+                        'large_volume_activity': 'unsupported',
+                    },
+                    'detail': str(exc),
+                },
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
             )
 

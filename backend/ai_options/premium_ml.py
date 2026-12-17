@@ -1,6 +1,7 @@
 """Options-premium forecasting trained only from retained broker option-chain snapshots."""
 import json
 import math
+import hashlib
 from collections import defaultdict
 from datetime import date, datetime
 from pathlib import Path
@@ -309,6 +310,8 @@ def train_premium_forecaster(provider_name='upstox', expiry=None):
     MODEL_DIR.mkdir(parents=True, exist_ok=True)
     final.save_model(str(MODEL_PATH))
     metadata = {
+        'schema_version': 1,
+        'artifact_sha256': hashlib.sha256(MODEL_PATH.read_bytes()).hexdigest(),
         'model': 'XGBoostRegressor',
         'features': FEATURES,
         'provider': provider_name,
@@ -390,6 +393,14 @@ def forecast_chain_premiums(chain, provider_name='upstox'):
         metadata = json.loads(META_PATH.read_text())
         if metadata.get('provider') != provider_name:
             return {'status': 'MODEL_PROVIDER_MISMATCH', 'detail': 'Train the model with the currently selected provider.'}
+        recorded_hash = metadata.get('artifact_sha256')
+        if recorded_hash:
+            actual_hash = hashlib.sha256(MODEL_PATH.read_bytes()).hexdigest()
+            if actual_hash != recorded_hash:
+                return {
+                    'status': 'MODEL_ARTIFACT_INVALID',
+                    'detail': 'The premium-model artifact does not match its recorded checksum.',
+                }
         model = XGBRegressor()
         model.load_model(str(MODEL_PATH))
         now = datetime.now().astimezone()

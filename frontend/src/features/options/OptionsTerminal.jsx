@@ -1462,6 +1462,8 @@ export default function OptionsTerminal({ provider = 'upstox' }) {
               <div><small>EFFECTIVE POSITIONS</small><b>{fmt(portfolioCorrelation.weighted_portfolio.effective_number_of_positions)}</b></div>
               <div><small>WORST DAILY RETURN</small><b className="negative">{fmt(portfolioCorrelation.weighted_portfolio.worst_daily_return_percent)}%</b></div>
               <div><small>BEST DAILY RETURN</small><b className="positive">{fmt(portfolioCorrelation.weighted_portfolio.best_daily_return_percent)}%</b></div>
+              <div><small>HISTORICAL 95% DAILY VaR</small><b className="negative">{fmt(portfolioCorrelation.weighted_portfolio.historical_var_95_daily_percent)}%</b></div>
+              <div><small>HISTORICAL 95% DAILY ES</small><b className="negative">{fmt(portfolioCorrelation.weighted_portfolio.historical_expected_shortfall_95_daily_percent)}%</b></div>
               <div><small>COMPLETE OBSERVATIONS</small><b>{portfolioCorrelation.weighted_portfolio.observations}</b></div>
             </div>
             <div className="options-table-wrap"><table className="options-table"><thead><tr><th>SYMBOL</th><th>INPUT WEIGHT</th><th>GROSS-NORMALIZED WEIGHT</th><th>STANDALONE ANNUAL VOL</th><th>PORTFOLIO VARIANCE CONTRIBUTION</th></tr></thead><tbody>

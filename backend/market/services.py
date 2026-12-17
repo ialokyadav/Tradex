@@ -258,23 +258,33 @@ class UpstoxMarketDataProvider:
         sell_levels = depth.get('sell') or []
 
         def normalize(levels):
-            return [
-                {
-                    'price': float(level.get('price') or 0),
-                    'quantity': int(level.get('quantity') or 0),
-                    'orders': int(level.get('orders') or 0),
-                }
-                for level in levels[:5]
-            ]
+            normalized = []
+            for level in levels[:5]:
+                try:
+                    price = float(level.get('price'))
+                    quantity = int(level.get('quantity') or 0)
+                    orders = int(level.get('orders') or 0)
+                except (AttributeError, TypeError, ValueError, OverflowError):
+                    continue
+                if not math.isfinite(price) or price <= 0 or quantity < 0 or orders < 0:
+                    continue
+                normalized.append({'price': price, 'quantity': quantity, 'orders': orders})
+            return normalized
 
         buy = normalize(buy_levels)
         sell = normalize(sell_levels)
         bid_quantity = sum(level['quantity'] for level in buy)
         ask_quantity = sum(level['quantity'] for level in sell)
         if not bid_quantity:
-            bid_quantity = int(quote.get('total_buy_quantity') or 0)
+            try:
+                bid_quantity = max(0, int(quote.get('total_buy_quantity') or 0))
+            except (TypeError, ValueError, OverflowError):
+                bid_quantity = 0
         if not ask_quantity:
-            ask_quantity = int(quote.get('total_sell_quantity') or 0)
+            try:
+                ask_quantity = max(0, int(quote.get('total_sell_quantity') or 0))
+            except (TypeError, ValueError, OverflowError):
+                ask_quantity = 0
 
         total_depth = bid_quantity + ask_quantity
         imbalance = (
@@ -296,11 +306,41 @@ class UpstoxMarketDataProvider:
             float(current_oi) - float(previous_oi)
             if current_oi is not None and previous_oi is not None else None
         )
+        raw_timestamp = quote.get('timestamp') or quote.get('last_trade_time')
+        as_of = self._order_flow_timestamp(raw_timestamp)
+        freshness = self._order_flow_freshness(as_of)
+        exchange = 'NSE' if instrument_key.startswith('NSE_') else 'BSE' if instrument_key.startswith('BSE_') else 'UNKNOWN'
+        depth_available = bool(buy or sell)
         payload = {
             'symbol': symbol.upper(),
             'instrument_key': instrument_key,
             'source': self.name,
-            'as_of': quote.get('timestamp') or quote.get('last_trade_time'),
+            'exchange': exchange,
+            'timestamp': as_of,
+            'as_of': as_of,
+            'supported': depth_available,
+            'freshness': freshness,
+            'metric_availability': {
+                'bid_ask_depth': 'available' if depth_available else 'unavailable',
+                'buy_sell_volume_imbalance': 'unsupported',
+                'volume_delta': 'unsupported',
+                'cumulative_delta': 'unsupported',
+                'large_volume_activity': 'unsupported',
+            },
+            'metrics': {
+                'bid_ask_depth': {
+                    'available': depth_available,
+                    'bid_levels': buy,
+                    'ask_levels': sell,
+                    'total_bid_quantity': bid_quantity,
+                    'total_ask_quantity': ask_quantity,
+                    'imbalance_percent': imbalance,
+                } if depth_available else {'available': False, 'reason': 'Provider returned no valid bid/ask levels.'},
+                'buy_sell_volume_imbalance': {'available': False, 'reason': 'Trade-side buy/sell volume is not provided by this quote.'},
+                'volume_delta': {'available': False, 'reason': 'Valid trade-side data is not provided by this quote.'},
+                'cumulative_delta': {'available': False, 'reason': 'Valid trade-side data is not provided by this quote.'},
+                'large_volume_activity': {'available': False, 'reason': 'Authoritative trade-size data is not provided by this quote.'},
+            },
             'last_price': float(quote.get('last_price') or 0),
             'volume': int(quote.get('volume') or 0),
             'open_interest': float(current_oi) if current_oi is not None else None,
@@ -319,6 +359,40 @@ class UpstoxMarketDataProvider:
         }
         cache.set(cache_key, payload, timeout=8)
         return payload
+
+    @staticmethod
+    def _order_flow_timestamp(raw_timestamp):
+        if raw_timestamp in (None, ''):
+            return None
+        try:
+            value = float(raw_timestamp)
+            if value > 10 ** 12:
+                value /= 1000
+            return datetime.fromtimestamp(value, tz=timezone.utc).isoformat()
+        except (TypeError, ValueError, OverflowError):
+            try:
+                parsed = datetime.fromisoformat(str(raw_timestamp).replace('Z', '+00:00'))
+                if parsed.tzinfo is None:
+                    parsed = parsed.replace(tzinfo=timezone.utc)
+                return parsed.astimezone(timezone.utc).isoformat()
+            except (TypeError, ValueError, OverflowError):
+                return None
+
+    @staticmethod
+    def _order_flow_freshness(as_of):
+        stale_after = max(1, int(os.getenv('ORDER_FLOW_STALE_SECONDS', '120')))
+        if not as_of:
+            return {'status': 'unavailable', 'age_seconds': None, 'stale_after_seconds': stale_after,
+                    'detail': 'Provider snapshot timestamp is unavailable or invalid.'}
+        try:
+            captured = datetime.fromisoformat(as_of.replace('Z', '+00:00'))
+            age = max(0, int((datetime.now(timezone.utc) - captured).total_seconds()))
+        except (TypeError, ValueError, OverflowError):
+            return {'status': 'unavailable', 'age_seconds': None, 'stale_after_seconds': stale_after,
+                    'detail': 'Provider snapshot timestamp is unavailable or invalid.'}
+        status = 'fresh' if age <= stale_after else 'stale'
+        return {'status': status, 'age_seconds': age, 'stale_after_seconds': stale_after,
+                'detail': 'Within configured freshness window.' if status == 'fresh' else 'Snapshot exceeds configured freshness window.'}
 
     @staticmethod
     def _quote_for(quotes, instrument_key):
@@ -559,7 +633,7 @@ class UpstoxMarketDataProvider:
             {'instrument_key': ','.join(keys)},
         )
 
-    def candles(self, symbol, interval='15min', outputsize=60):
+    def candles(self, symbol, interval='15min', outputsize=60, from_date=None, to_date=None):
         self._require_token()
         instruments = self._instruments()
         instrument_key = instruments.get(symbol.upper())
@@ -577,8 +651,11 @@ class UpstoxMarketDataProvider:
         unit, value, lookback_days = interval_parts.get(interval, ('minutes', 15, 30))
         encoded_key = requests.utils.quote(instrument_key, safe='')
         today = datetime.now(ZoneInfo('Asia/Kolkata')).date()
-        from_date = today - timedelta(days=lookback_days)
-        url = f'{self.base_url}/v3/historical-candle/{encoded_key}/{unit}/{value}/{today}/{from_date}'
+        requested_to = datetime.strptime(to_date, '%Y-%m-%d').date() if to_date else today
+        requested_from = datetime.strptime(from_date, '%Y-%m-%d').date() if from_date else requested_to - timedelta(days=lookback_days)
+        if requested_from > requested_to:
+            raise MarketDataError('Historical candle from_date must not be after to_date.')
+        url = f'{self.base_url}/v3/historical-candle/{encoded_key}/{unit}/{value}/{requested_to}/{requested_from}'
         payload = self._request(url)
         candles = payload.get('candles', [])
         result = [
@@ -609,6 +686,42 @@ class YahooFinanceProvider:
         self._failure_count = 0
         self._circuit_open_until = 0.0
         self._circuit_probe_in_flight = False
+
+    def order_flow(self, symbol):
+        stale_after = max(1, int(os.getenv('ORDER_FLOW_STALE_SECONDS', '120')))
+        unavailable = {
+            'available': False,
+            'reason': 'Yahoo Finance does not provide exchange order-book depth or authoritative trade-side flow for this adapter.',
+        }
+        return {
+            'source': self.name,
+            'symbol': symbol.upper(),
+            'exchange': 'NSE' if symbol.upper().endswith(('.NS', '.BO')) or symbol.upper() in {item['symbol'] for item in INDEX_UNIVERSE} else 'UNKNOWN',
+            'timestamp': None,
+            'as_of': None,
+            'supported': False,
+            'freshness': {
+                'status': 'unavailable',
+                'age_seconds': None,
+                'stale_after_seconds': stale_after,
+                'detail': 'Yahoo Finance snapshot timestamps are not applicable to unsupported order-flow metrics.',
+            },
+            'metric_availability': {
+                'bid_ask_depth': 'unsupported',
+                'buy_sell_volume_imbalance': 'unsupported',
+                'volume_delta': 'unsupported',
+                'cumulative_delta': 'unsupported',
+                'large_volume_activity': 'unsupported',
+            },
+            'metrics': {
+                'bid_ask_depth': unavailable,
+                'buy_sell_volume_imbalance': unavailable,
+                'volume_delta': unavailable,
+                'cumulative_delta': unavailable,
+                'large_volume_activity': unavailable,
+            },
+            'detail': 'Yahoo Finance does not provide exchange order-book depth or authoritative trade-side flow through this adapter. Select Upstox for available bid/ask depth.',
+        }
 
     @staticmethod
     def _number(value, default=None):
@@ -645,7 +758,7 @@ class YahooFinanceProvider:
             raise MarketDataError('Yahoo Finance provider requires yfinance. Install backend requirements.') from exc
         return yf
 
-    def _history(self, ticker_symbol, period='5d', interval='1d'):
+    def _history(self, ticker_symbol, period='5d', interval='1d', start=None, end=None):
         now = time.time()
         if self._circuit_open_until:
             if now < self._circuit_open_until:
@@ -658,13 +771,20 @@ class YahooFinanceProvider:
             for attempt in range(self.retry_attempts):
                 try:
                     ticker = self._yf().Ticker(ticker_symbol)
-                    frame = ticker.history(
-                        period=period,
-                        interval=interval,
-                        auto_adjust=False,
-                        actions=False,
-                        timeout=self.timeout,
-                    )
+                    history_kwargs = {
+                        'interval': interval,
+                        'auto_adjust': False,
+                        'actions': False,
+                        'timeout': self.timeout,
+                    }
+                    if start or end:
+                        if start:
+                            history_kwargs['start'] = start
+                        if end:
+                            history_kwargs['end'] = end
+                    else:
+                        history_kwargs['period'] = period
+                    frame = ticker.history(**history_kwargs)
                     break
                 except Exception:
                     if attempt + 1 >= self.retry_attempts:
@@ -802,7 +922,7 @@ class YahooFinanceProvider:
         cache.set(cache_key, payload, timeout=30)
         return payload
 
-    def candles(self, symbol, interval='15min', outputsize=60):
+    def candles(self, symbol, interval='15min', outputsize=60, from_date=None, to_date=None):
         from django.core.cache import cache
 
         interval_map = {
@@ -815,16 +935,18 @@ class YahooFinanceProvider:
             '1day': ('1d', '1y'),
         }
         yahoo_interval, period = interval_map.get(interval, ('15m', '60d'))
-        cache_key = f'tradex_yahoo_candles_{symbol.upper()}_{interval}_{outputsize}'
+        cache_key = f'tradex_yahoo_candles_{symbol.upper()}_{interval}_{outputsize}_{from_date or ""}_{to_date or ""}'
         cached = cache.get(cache_key)
         if cached is not None:
             return cached
 
-        _, frame = self._history(
-            self._ticker_symbol(symbol),
-            period=period,
-            interval=yahoo_interval,
-        )
+        history_kwargs = {'interval': yahoo_interval}
+        if from_date or to_date:
+            history_kwargs['start'] = from_date
+            history_kwargs['end'] = to_date
+        else:
+            history_kwargs['period'] = period
+        _, frame = self._history(self._ticker_symbol(symbol), **history_kwargs)
 
         valid_ohlc = frame.apply(
             lambda row: all(
@@ -862,7 +984,7 @@ class YahooFinanceProvider:
 
 @lru_cache(maxsize=2)
 def get_provider(provider_name=None):
-    provider = (provider_name or os.getenv('MARKET_DATA_PROVIDER', 'upstox')).lower()
+    provider = (provider_name or os.getenv('MARKET_DATA_PROVIDER', 'upstox') or 'upstox').strip().lower()
     if provider == 'upstox':
         return UpstoxMarketDataProvider()
     if provider == 'yahoo':

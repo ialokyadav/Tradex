@@ -75,6 +75,8 @@ export default function PriceChart({ stock, provider }) {
   const [drawingMode, setDrawingMode] = useState(false);
   const [reviewAnnotations, setReviewAnnotations] = useState([]);
   const [crosshair, setCrosshair] = useState(null);
+  const [olderLoading, setOlderLoading] = useState(false);
+  const [olderAvailable, setOlderAvailable] = useState(true);
   const API = import.meta.env.VITE_API_BASE || '';
 
   useEffect(() => {
@@ -164,6 +166,10 @@ export default function PriceChart({ stock, provider }) {
   }, [indicators]);
 
   useEffect(() => {
+    setOlderAvailable(true);
+  }, [stock.symbol, range, provider]);
+
+  useEffect(() => {
     try {
       setManualLevels(JSON.parse(localStorage.getItem('tradex_chart_levels_' + stock.symbol) || '[]'));
     } catch {
@@ -172,6 +178,39 @@ export default function PriceChart({ stock, provider }) {
     setCrosshair(null);
     setDrawingMode(false);
   }, [stock.symbol]);
+
+  async function loadOlderCandles() {
+    if (olderLoading || !candles.length) return;
+    const oldestTime = candles[0]?.time;
+    const oldestDate = oldestTime ? new Date(oldestTime) : null;
+    if (!oldestDate || !Number.isFinite(oldestDate.getTime())) return;
+    const toDate = new Date(oldestDate);
+    toDate.setUTCDate(toDate.getUTCDate() - 1);
+    const fromDate = new Date(toDate);
+    fromDate.setUTCDate(fromDate.getUTCDate() - 89);
+    const isoDate = value => value.toISOString().slice(0, 10);
+    const interval = ({ '5m': '5min', '15m': '15min', '1H': '1h', '4H': '4h', '1D': '1day' })[range] || '15min';
+    setOlderLoading(true);
+    try {
+      const response = await fetch(
+        API + '/api/market/candles/' + encodeURIComponent(stock.symbol)
+        + '/?interval=' + interval + '&outputsize=180&provider=' + encodeURIComponent(provider)
+        + '&from=' + isoDate(fromDate) + '&to=' + isoDate(toDate)
+      );
+      if (!response.ok) throw new Error('Older candle feed unavailable.');
+      const payload = await response.json();
+      const older = payload.candles || [];
+      if (!older.length) setOlderAvailable(false);
+      setCandles(current => {
+        const seen = new Set(current.map(candle => candle.time));
+        return [...older.filter(candle => !seen.has(candle.time)), ...current];
+      });
+    } catch {
+      setOlderAvailable(false);
+    } finally {
+      setOlderLoading(false);
+    }
+  }
 
   useEffect(() => {
     try { localStorage.setItem('tradex_chart_levels_' + stock.symbol, JSON.stringify(manualLevels)); }
@@ -269,6 +308,7 @@ export default function PriceChart({ stock, provider }) {
         <button className={'icon-tool ' + (showZones ? 'active' : '')} onClick={() => setShowZones(value => !value)} title="Toggle smart money overlays">OB</button>
         <button className={'icon-tool ' + (drawingMode ? 'active' : '')} onClick={() => setDrawingMode(value => !value)} title="Click the chart to add a horizontal price level">+ Level</button>
         <button className="icon-tool" onClick={() => setManualLevels([])} disabled={!manualLevels.length} title="Clear saved horizontal levels">Clear</button>
+        {olderAvailable && <button className="icon-tool" onClick={loadOlderCandles} disabled={olderLoading}>{olderLoading ? 'Loading…' : 'Older'}</button>}
       </div>
     </div>
     <div className="chart-legend"><span><i className="dot green"/> Bullish candle</span><span><i className="dot red"/> Bearish candle</span><span><i className="legend-zone"/> Order block</span><span><i className="legend-fvg"/> FVG</span><span><i className="legend-break"/> BOS / CHoCH</span>{reviewAnnotations.length > 0 && <span>Saved SMC review levels</span>}{indicators.ema20 && <span>EMA 20</span>}{indicators.ema50 && <span>EMA 50</span>}{indicators.vwap && <span>Session VWAP</span>}{indicators.bollinger && <span>BB (20,2)</span>}</div>

@@ -21,6 +21,17 @@ class UpstoxMarketDataTests(SimpleTestCase):
         cache.clear()
         get_provider.cache_clear()
 
+    def test_explicit_provider_switches_and_empty_name_uses_configured_provider(self):
+        upstox = get_provider('upstox')
+        yahoo = get_provider('yahoo')
+
+        self.assertIsInstance(upstox, UpstoxMarketDataProvider)
+        self.assertIsInstance(yahoo, YahooFinanceProvider)
+
+        with patch.dict(os.environ, {'MARKET_DATA_PROVIDER': 'yahoo'}):
+            get_provider.cache_clear()
+            self.assertIsInstance(get_provider(''), YahooFinanceProvider)
+
     def test_missing_access_token_is_an_explicit_provider_error(self):
         with patch.dict(os.environ, {'UPSTOX_ACCESS_TOKEN': ''}):
             provider = UpstoxMarketDataProvider()
@@ -93,7 +104,49 @@ class UpstoxMarketDataTests(SimpleTestCase):
         self.assertEqual(result['total_ask_quantity'], 300)
         self.assertEqual(result['depth_imbalance_percent'], 40.0)
         self.assertEqual(result['interpretation'], 'bid-side depth stronger')
+        self.assertEqual(result['exchange'], 'NSE')
+        self.assertIn(result['freshness']['status'], {'fresh', 'stale', 'unavailable'})
+        self.assertEqual(result['metric_availability']['volume_delta'], 'unsupported')
         self.assertIn('do not identify the trader', result['disclaimer'])
+
+    def test_order_flow_malformed_depth_levels_are_ignored(self):
+        provider = UpstoxMarketDataProvider()
+        provider.access_token = 'test-token'
+        provider._instruments = lambda: {'SBIN': 'NSE_EQ|SBIN'}
+        provider._quotes = lambda keys: {
+            'NSE_EQ:SBIN': {
+                'instrument_token': 'NSE_EQ|SBIN',
+                'depth': {
+                    'buy': [{'price': 'not-a-number', 'quantity': 100}],
+                    'sell': [{'price': 101, 'quantity': 'bad'}],
+                },
+            },
+        }
+
+        result = provider.order_flow('SBIN')
+
+        self.assertFalse(result['supported'])
+        self.assertEqual(result['metrics']['bid_ask_depth']['available'], False)
+        self.assertIn('no valid', result['metrics']['bid_ask_depth']['reason'].lower())
+
+    def test_order_flow_stale_provider_snapshot_is_reported(self):
+        provider = UpstoxMarketDataProvider()
+        provider.access_token = 'test-token'
+        provider._instruments = lambda: {'SBIN': 'NSE_EQ|SBIN'}
+        provider._quotes = lambda keys: {
+            'NSE_EQ:SBIN': {
+                'instrument_token': 'NSE_EQ|SBIN',
+                'timestamp': '2020-01-01T00:00:00+00:00',
+                'depth': {
+                    'buy': [{'price': 99, 'quantity': 10, 'orders': 1}],
+                    'sell': [{'price': 100, 'quantity': 10, 'orders': 1}],
+                },
+            },
+        }
+
+        result = provider.order_flow('SBIN')
+
+        self.assertEqual(result['freshness']['status'], 'stale')
 
     def test_overview_endpoint_does_not_fall_back_to_demo_on_provider_error(self):
         with patch.dict(os.environ, {'MARKET_DATA_PROVIDER': 'upstox', 'UPSTOX_ACCESS_TOKEN': ''}):
@@ -121,6 +174,30 @@ class UpstoxMarketDataTests(SimpleTestCase):
             '2026-12-14T10:00:00+05:30',
         ])
         self.assertEqual(candles[0]['volume'], 20)
+
+    def test_upstox_candles_accept_explicit_date_range(self):
+        provider = UpstoxMarketDataProvider()
+        provider.access_token = 'test-token'
+        provider._instruments = lambda: {'SBIN': 'NSE_EQ|SBIN'}
+        requested_urls = []
+
+        def request(url):
+            requested_urls.append(url)
+            return {'candles': []}
+
+        provider._request = request
+
+        provider.candles('SBIN', '1day', 60, '2025-01-01', '2025-01-31')
+
+        self.assertIn('/2025-01-31/2025-01-01', requested_urls[0])
+
+    def test_upstox_candles_reject_reversed_date_range(self):
+        provider = UpstoxMarketDataProvider()
+        provider.access_token = 'test-token'
+        provider._instruments = lambda: {'SBIN': 'NSE_EQ|SBIN'}
+
+        with self.assertRaisesRegex(MarketDataError, 'from_date must not be after to_date'):
+            provider.candles('SBIN', '1day', 60, '2025-02-01', '2025-01-31')
 
 
 class NSEParticipantPositionTests(SimpleTestCase):
@@ -207,9 +284,12 @@ class ProviderSelectionTests(SimpleTestCase):
         self.assertEqual(response.status_code, 503)
         self.assertIn('Choose upstox or yahoo', response.data['detail'])
 
-    def test_yahoo_provider_has_no_order_book_endpoint(self):
+    def test_yahoo_provider_exposes_explicit_order_flow_unsupported_state(self):
         provider = get_provider('yahoo')
-        self.assertFalse(hasattr(provider, 'order_flow'))
+        payload = provider.order_flow('SBIN')
+        self.assertTrue(hasattr(provider, 'order_flow'))
+        self.assertFalse(payload['supported'])
+        self.assertEqual(payload['metric_availability']['bid_ask_depth'], 'unsupported')
 
 
 class YahooFinanceProviderTests(SimpleTestCase):
@@ -345,9 +425,19 @@ class YahooFinanceProviderTests(SimpleTestCase):
     def test_yahoo_order_flow_endpoint_says_depth_is_not_supported(self):
         response = APIClient().get('/api/market/order-flow/SBIN/?provider=yahoo')
 
-        self.assertEqual(response.status_code, 501)
+        self.assertEqual(response.status_code, 200)
         self.assertFalse(response.data['supported'])
+        self.assertEqual(response.data['source'], 'yahoo')
         self.assertIn('does not provide', response.data['detail'])
+
+    def test_order_flow_missing_upstox_credentials_returns_canonical_unavailable_state(self):
+        with patch.dict(os.environ, {'UPSTOX_ACCESS_TOKEN': ''}):
+            response = APIClient().get('/api/market/order-flow/SBIN/?provider=upstox')
+
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.data['source'], 'upstox')
+        self.assertFalse(response.data['supported'])
+        self.assertEqual(response.data['freshness']['status'], 'unavailable')
 
 
 from unittest.mock import Mock
@@ -640,10 +730,13 @@ from django.test import TransactionTestCase, override_settings
 from rest_framework.authtoken.models import Token
 
 from config.asgi import application
-from .streaming import market_tick_group_name, subscription_message, upstox_websocket_headers
+from .streaming import market_tick_group_name, stream_reconnect_delay, subscription_message, upstox_websocket_headers
 
 
 class MarketStreamingProtocolTests(SimpleTestCase):
+    def test_stream_reconnect_delay_uses_bounded_exponential_backoff(self):
+        self.assertEqual([stream_reconnect_delay(i) for i in range(1, 8)], [1, 2, 4, 8, 16, 30, 30])
+
     def test_subscription_payload_is_binary_json_with_requested_mode(self):
         import json
         payload = json.loads(subscription_message(['NSE_INDEX|Nifty 50'], 'ltpc').decode('utf-8'))

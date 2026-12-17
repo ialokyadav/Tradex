@@ -183,6 +183,12 @@ def weighted_portfolio_metrics(return_series, raw_weights, min_observations=20):
         sum(weights[symbol] * series[symbol][index] for symbol in symbols)
         for index in range(count)
     ]
+    losses = sorted([-value for value in portfolio_returns])
+    tail_count = max(1, (count * 5 + 99) // 100)
+    tail_losses = losses[-tail_count:]
+    historical_var_index = min(count - 1, max(0, (count * 95 + 99) // 100 - 1))
+    historical_var = losses[historical_var_index]
+    expected_shortfall = sum(tail_losses) / len(tail_losses)
     portfolio_mean = sum(portfolio_returns) / count
     annualization = sqrt(252)
     hhi = sum(value * value for value in weights.values())
@@ -217,11 +223,13 @@ def weighted_portfolio_metrics(return_series, raw_weights, min_observations=20):
         'annualized_mean_return_percent': round(portfolio_mean * 252 * 100, 4),
         'worst_daily_return_percent': round(min(portfolio_returns) * 100, 4),
         'best_daily_return_percent': round(max(portfolio_returns) * 100, 4),
+        'historical_var_95_daily_percent': round(max(0.0, historical_var) * 100, 4),
+        'historical_expected_shortfall_95_daily_percent': round(max(0.0, expected_shortfall) * 100, 4),
         'concentration_hhi': round(hhi, 6),
         'effective_number_of_positions': round(1 / hhi, 4) if hhi > 0 else None,
         'risk_contributions': contributions,
         'gross_normalized_weights': weights,
-        'method': 'Signed user-entered weights normalized by gross absolute exposure; sample covariance and weighted daily returns use only dates present for every symbol; annualization uses 252 sessions.',
+        'method': 'Signed user-entered weights normalized by gross absolute exposure; sample covariance and weighted daily returns use only dates present for every symbol; annualization uses 252 sessions. Historical 95% VaR and expected shortfall are empirical daily loss estimates on the aligned in-sample observations.',
         'scope_note': 'Historical model of the supplied weights, not broker holdings, future portfolio risk, margin, or guaranteed diversification. Short weights can produce negative variance contributions because they hedge other exposures.',
     }
 

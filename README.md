@@ -118,7 +118,7 @@ Pass `?provider=upstox` or `?provider=yahoo` to market-data endpoints. If omitte
 | GET | `/api/market/candles/SBIN/?provider=yahoo&interval=15min&outputsize=60` | Historical OHLC candles |
 | GET | `/api/market/order-blocks/SBIN/?provider=upstox` | Candidate order-block zones |
 | GET | `/api/market/structure/SBIN/?provider=yahoo` | Order blocks, BOS/CHoCH, FVG and liquidity-sweep candidates |
-| GET | `/api/market/order-flow/SBIN/?provider=upstox` | Upstox displayed bid/ask depth snapshot |
+| GET | `/api/market/order-flow/SBIN/?provider=upstox` | Provider-backed order-flow snapshot; Upstox can expose displayed bid/ask depth, Yahoo returns an explicit unsupported state |
 | GET | `/api/smc/analyze/SBIN/?provider=upstox&interval=15min` | Full reusable SMC analysis, indicators and validated candles |
 | GET | `/api/smc/scan/?provider=yahoo&interval=15min` | Ranked SMC scan across the selected provider's tracked universe |
 | GET | `/api/smc/multi-timeframe/SBIN/?provider=upstox&intervals=5min,15min,1h,4h` | Multi-timeframe bias, score, support and resistance comparison |
@@ -138,6 +138,10 @@ Pass `?provider=upstox` or `?provider=yahoo` to market-data endpoints. If omitte
 | DELETE | `/api/account/journal/{id}/` | Delete a journal entry |
 
 Pass the account token as `Authorization: Token <token>` for authenticated routes.
+
+## Order Flow
+
+`GET /api/market/order-flow/<symbol>/` returns provider metadata, source timestamp/freshness, and per-metric availability. Upstox can currently provide displayed bid/ask depth and a derived imbalance across those resting quantities. This depth is not an aggressor-volume or institutional-flow tape. Yahoo Finance is explicitly unsupported for bid/ask depth and trade-side metrics by the current adapter. Volume delta, cumulative delta, and large-volume activity are returned only if authoritative trade-side or trade-size data is available; they are not inferred from aggregated OHLCV volume. Large activity is described as unusual provider-reported volume activity, never as institutional buying or selling.
 
 ## Smart Money Engine
 
