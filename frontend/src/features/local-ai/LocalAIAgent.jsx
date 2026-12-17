@@ -144,7 +144,7 @@ export default function LocalAIAgent({ apiBase = '', provider = 'upstox', user, 
       const data = await request('/api/local-ai/chat/', {
         message,
         conversation_id: conversationId,
-        context: report ? { provider: report.provider, candidates: report.equity_candidates, option_contracts: report.option_contracts } : null,
+        context: { provider: report?.provider || provider, candidates: report?.equity_candidates || [], option_contracts: report?.option_contracts || [], paper_positions: positions },
       });
       setConversationId(data.conversation_id);
       setMessages(items => [...items, (data.messages || []).slice(-1)[0] || { role: 'assistant', content: data.answer, model: data.model }]);
@@ -235,6 +235,11 @@ export default function LocalAIAgent({ apiBase = '', provider = 'upstox', user, 
           {!messages.length && <div className="local-ai-chat-empty">{chatHistoryBusy ? <small>Loading your private conversation…</small> : null}<BrainCircuit size={25}/><b>Ask your market assistant</b><p>Try: “Explain the strongest setups in my latest scan and list their invalidation risks.”</p></div>}
           {messages.map((item, index) => <div key={index} className={'local-ai-message ' + item.role}><span>{item.role === 'user' ? 'YOU' : 'TRADEX AI'}</span><p>{item.content}</p>{item.model && <small>{item.model} · local inference</small>}</div>)}
           {busy && <div className="local-ai-thinking"><span/> Thinking locally…</div>}
+        </div>
+        <div className="local-ai-quick-prompts">
+          <button type="button" onClick={() => setPrompt('Explain the strongest setups in my latest scan, including evidence, invalidation and reasons to avoid a trade.')}>Explain scan</button>
+          <button type="button" onClick={() => setPrompt('Review my current paper positions, unrealized risk and exposure. Flag any risk-limit concerns.')}>Review paper risk</button>
+          <button type="button" onClick={() => setPrompt('Explain what additional confirmation is needed before taking a NIFTY options trade. Do not invent live option data.')}>Options checklist</button>
         </div>
         <form className="local-ai-chat-form" onSubmit={sendMessage}><input value={prompt} onChange={event => setPrompt(event.target.value)} placeholder="Ask TradeX AI…" maxLength={2000} disabled={!ollama?.model_installed}/><button className="primary-btn" disabled={busy || !prompt.trim() || !ollama?.model_installed}><Send size={15}/></button></form>
       </section>
