@@ -660,7 +660,7 @@ def analyze_market_structure(candles, swing_window=3, impulse_atr_multiple=1.2):
 def backtest_order_block_retests(
     candles, reward_risk=2.0, max_hold=30, spread_bps=0.0,
     slippage_bps=0.0, fee_per_unit_round_trip=0.0, risk_budget=None,
-    point_value=1.0, quantity_step=1,
+    point_value=1.0, quantity_step=1, signal_start_index=25, signal_end_index=None,
 ):
     """Candle-only OB retest research with explicit user-entered costs and sizing."""
     rows, rejected = normalize_candles(candles)
@@ -701,13 +701,20 @@ def backtest_order_block_retests(
             raise ValueError("Risk budget must be a finite positive currency amount.")
 
     trades, seen = [], set()
-    for end in range(25, len(rows) - 2):
+    first_signal = max(25, int(signal_start_index))
+    last_signal = min(len(rows) - 2, int(signal_end_index)) if signal_end_index is not None else len(rows) - 2
+    for end in range(first_signal, last_signal):
         analysis = analyze_market_structure(rows[:end + 1])
         for zone in analysis["order_blocks"]:
             key = (zone["side"], zone["break_index"], zone["index"])
             if key in seen:
                 continue
             seen.add(key)
+            # A zone is actionable only while it is still fresh at the signal candle.
+            # The first retest must occur strictly after this point-in-time observation.
+            if zone.get("status", "fresh") != "fresh":
+                continue
+            signal_index = end
             side = zone["side"]
             entry = (zone["low"] + zone["high"]) / 2
             stop = zone["low"] if side == "bullish" else zone["high"]
@@ -716,7 +723,7 @@ def backtest_order_block_retests(
                 continue
             target = entry + risk * rr if side == "bullish" else entry - risk * rr
             outcome, exit_price, exit_index = "open", None, None
-            start_index = zone["break_index"] + 1
+            start_index = max(signal_index + 1, zone["break_index"] + 1)
             entry_index = None
             for index in range(start_index, min(len(rows), start_index + hold)):
                 candle = rows[index]
@@ -766,6 +773,8 @@ def backtest_order_block_retests(
                 "outcome": outcome, "r_multiple": gross_r,
                 "gross_r_multiple": round(gross_r, 4) if gross_r is not None else None,
                 "net_r_multiple": round(net_r, 4) if net_r is not None else None,
+                "signal_index": signal_index,
+                "signal_time": rows[signal_index]["time"],
                 "entry_index": entry_index, "exit_index": exit_index,
                 "quantity_units": quantity_units, "position_size_status": size_status,
                 "gross_pnl": round(gross_pnl, 2) if gross_pnl is not None else None,
@@ -779,6 +788,15 @@ def backtest_order_block_retests(
     gross_expectancy = sum(trade["gross_r_multiple"] for trade in closed) / len(closed) if closed else None
     net_expectancy = sum(trade["net_r_multiple"] for trade in closed) / len(closed) if closed else None
     net_positive = sum(1 for trade in closed if (trade["net_pnl"] or 0) > 0)
+    net_r_values = [trade["net_r_multiple"] for trade in closed]
+    gross_winners = [trade["net_r_multiple"] for trade in closed if trade["net_r_multiple"] > 0]
+    gross_losers = [trade["net_r_multiple"] for trade in closed if trade["net_r_multiple"] < 0]
+    profit_factor = sum(gross_winners) / abs(sum(gross_losers)) if gross_losers else (float("inf") if gross_winners else None)
+    running_r = peak_r = max_drawdown_r = 0.0
+    for value in net_r_values:
+        running_r += value
+        peak_r = max(peak_r, running_r)
+        max_drawdown_r = max(max_drawdown_r, peak_r - running_r)
     return {
         "trades": trades[-200:],
         "summary": {
@@ -790,6 +808,8 @@ def backtest_order_block_retests(
             "expectancy_r": round(net_expectancy, 3) if net_expectancy is not None else None,
             "net_positive_trades": net_positive,
             "net_win_rate": round(net_positive / len(closed) * 100, 2) if closed else None,
+            "profit_factor": round(profit_factor, 3) if profit_factor is not None and isfinite(profit_factor) else ("infinite" if profit_factor == float("inf") else None),
+            "max_drawdown_r": round(max_drawdown_r, 3) if closed else None,
             "total_gross_pnl": round(sum(trade["gross_pnl"] or 0 for trade in closed), 2),
             "total_estimated_costs": round(sum(trade["estimated_costs"] or 0 for trade in closed), 2),
             "total_net_pnl": round(sum(trade["net_pnl"] or 0 for trade in closed), 2),
@@ -808,4 +828,48 @@ def backtest_order_block_retests(
             "the engine does not observe historical bid/ask, queue position or actual fills. Entry remains the order-block midpoint, "
             "stop-first handling is used for same-bar stop/target ties, and liquidity, partial fills, corporate actions and survivorship bias are excluded."
         ),
+    }
+
+
+
+def walk_forward_backtest_order_blocks(
+    candles, train_fraction=0.7, reward_risk=2.0, max_hold=30,
+    spread_bps=0.0, slippage_bps=0.0, fee_per_unit_round_trip=0.0,
+    risk_budget=None, point_value=1.0, quantity_step=1,
+):
+    """Chronological holdout evaluation; test signals use only history available at each signal."""
+    rows, rejected = normalize_candles(candles)
+    if len(rows) < 80:
+        return {
+            "train": None, "test": None, "split_index": None,
+            "rejected_candles": rejected,
+            "limitations": "At least 80 valid candles are required for a chronological train/test evaluation.",
+        }
+    fraction = float(train_fraction)
+    if not isfinite(fraction) or not 0.5 <= fraction <= 0.85:
+        raise ValueError("Train fraction must be between 0.50 and 0.85.")
+    split_index = int(len(rows) * fraction)
+    if split_index < 40 or len(rows) - split_index < 20:
+        raise ValueError("The chronological split must leave at least 40 training and 20 test candles.")
+
+    options = {
+        "reward_risk": reward_risk, "max_hold": max_hold,
+        "spread_bps": spread_bps, "slippage_bps": slippage_bps,
+        "fee_per_unit_round_trip": fee_per_unit_round_trip,
+        "risk_budget": risk_budget, "point_value": point_value,
+        "quantity_step": quantity_step,
+    }
+    train = backtest_order_block_retests(rows[:split_index], **options)
+    test = backtest_order_block_retests(
+        rows, signal_start_index=split_index, **options
+    )
+    return {
+        "train": train,
+        "test": test,
+        "split_index": split_index,
+        "split_time": rows[split_index]["time"],
+        "train_candles": split_index,
+        "test_candles": len(rows) - split_index,
+        "method": "Single chronological holdout. Test signals are generated only from data available at each signal candle; the training segment is not shuffled.",
+        "limitations": "Research-only OHLCV simulation. The test segment reuses earlier candles solely as indicator/structure warm-up; no test-period candle is used to generate a signal before its timestamp. This is a single holdout, not repeated rolling walk-forward validation.",
     }

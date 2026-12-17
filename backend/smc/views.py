@@ -17,7 +17,7 @@ from rest_framework.views import APIView
 
 from market.services import MarketDataError
 from .models import SMCReview, SMCReviewEvidence, SavedSMCScan
-from .services import ALLOWED_INTERVALS, analyze_multi_timeframe, analyze_symbol, backtest_symbol, scan_market
+from .services import ALLOWED_INTERVALS, analyze_multi_timeframe, analyze_symbol, backtest_symbol, walk_forward_backtest_symbol, scan_market
 from .reviews import evaluate_smc_review
 
 
@@ -84,6 +84,24 @@ class SMCBacktestView(APIView):
             risk_budget = float(risk_budget_raw) if risk_budget_raw not in (None, "") else None
             point_value = float(request.query_params.get("point_value", 1))
             quantity_step = int(request.query_params.get("quantity_step", 1))
+            if request.query_params.get("walk_forward", "").lower() in ("1", "true", "yes"):
+                train_fraction = float(request.query_params.get("train_fraction", 0.7))
+                payload = walk_forward_backtest_symbol(
+                    symbol,
+                    request.query_params.get("provider"),
+                    request.query_params.get("interval", "15min"),
+                    request.query_params.get("outputsize", 300),
+                    train_fraction,
+                    reward_risk,
+                    max_hold,
+                    spread_bps,
+                    slippage_bps,
+                    fee_per_unit,
+                    risk_budget,
+                    point_value,
+                    quantity_step,
+                )
+                return Response(payload)
             payload = backtest_symbol(
                 symbol,
                 request.query_params.get("provider"),

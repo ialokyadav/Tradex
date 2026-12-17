@@ -12,7 +12,7 @@ from PIL import Image
 
 from .engine import (
     _dealing_range, _equal_liquidity_pools, _session_liquidity, analyze_market_structure,
-    backtest_order_block_retests, calculate_indicators, normalize_candles,
+    backtest_order_block_retests, walk_forward_backtest_order_blocks, calculate_indicators, normalize_candles,
 )
 from .services import scan_market
 from .models import SMCReview, SMCReviewEvidence, SavedSMCScan
@@ -58,6 +58,45 @@ class PredictiveZoneTests(SimpleTestCase):
         self.assertIsNone(result["probability"])
         self.assertFalse(result["confirmed"])
         self.assertIn("confirmation_required", result)
+
+
+class WalkForwardBacktestTests(SimpleTestCase):
+    def test_holdout_is_chronological_and_test_signals_start_at_split(self):
+        rows = sample_candles()
+        with patch("smc.engine.normalize_candles", return_value=(rows, 0)), \
+             patch("smc.engine.backtest_order_block_retests", side_effect=[
+                 {"summary": {"trades": 1}}, {"summary": {"trades": 2}}
+             ]) as backtest:
+            result = walk_forward_backtest_order_blocks(rows, train_fraction=0.7)
+        split = int(len(rows) * 0.7)
+        self.assertEqual(result["split_index"], split)
+        self.assertEqual(result["train_candles"], split)
+        self.assertEqual(result["test_candles"], len(rows) - split)
+        self.assertEqual(backtest.call_args_list[0].args[0], rows[:split])
+        self.assertEqual(backtest.call_args_list[1].args[0], rows)
+        self.assertEqual(backtest.call_args_list[1].kwargs["signal_start_index"], split)
+        self.assertEqual(result["test"]["summary"]["trades"], 2)
+
+    def test_holdout_rejects_invalid_train_fraction(self):
+        rows = sample_candles()
+        with patch("smc.engine.normalize_candles", return_value=(rows, 0)):
+            with self.assertRaises(ValueError):
+                walk_forward_backtest_order_blocks(rows, train_fraction=0.4)
+
+
+    def test_walk_forward_api_mode_is_available_and_forwards_split(self):
+        client = APIClient()
+        with patch("smc.views.walk_forward_backtest_symbol", return_value={
+            "symbol": "SBIN", "train": {"summary": {"trades": 2}},
+            "test": {"summary": {"trades": 1}}, "split_index": 210,
+        }) as backtest_mock:
+            response = client.get(
+                "/api/smc/backtest/SBIN/?walk_forward=1&train_fraction=0.7&provider=yahoo&interval=15min"
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["split_index"], 210)
+        self.assertEqual(backtest_mock.call_args.args[0], "SBIN")
+        self.assertEqual(backtest_mock.call_args.args[4], 0.7)
 
 
 class MultiTimeframeConfluenceTests(SimpleTestCase):
@@ -124,7 +163,12 @@ class CandleValidationTests(SimpleTestCase):
         result = backtest_order_block_retests(sample_candles(), reward_risk=2, max_hold=10)
         self.assertIn("win_rate", result["summary"])
         self.assertIn("expectancy_r", result["summary"])
+        self.assertIn("profit_factor", result["summary"])
+        self.assertIn("max_drawdown_r", result["summary"])
         self.assertIn("limitations", result)
+        for trade in result["trades"]:
+            self.assertIn("signal_index", trade)
+            self.assertGreater(trade["entry_index"], trade["signal_index"])
 
 
 class ProviderAdapterTests(SimpleTestCase):
