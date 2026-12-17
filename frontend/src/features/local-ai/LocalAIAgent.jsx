@@ -90,7 +90,7 @@ export default function LocalAIAgent({ apiBase = '', provider = 'upstox', user, 
       <section className="panel local-ai-scan-panel">
         <div className="panel-heading"><div><h3>Autonomous market scan</h3><p>Equities plus available options contracts · 15-minute scan</p></div><span className="side-pill neutral">SCAN</span></div>
         <div className="local-ai-scan-body">
-          <div className="local-ai-scan-summary"><div><small>ACTIVE SOURCE</small><b>{provider.toUpperCase()}</b></div><div><small>INSTRUMENTS</small><b>Stocks + Options</b></div><div><small>LIVE ORDERS</small><b>Disabled</b></div></div>
+          <div className="local-ai-scan-summary"><div><small>ACTIVE SOURCE</small><b>{provider.toUpperCase()}</b></div><div><small>INSTRUMENTS</small><b>Stocks + Upstox options</b></div><div><small>LIVE ORDERS</small><b>Disabled</b></div></div>
           <button className="primary-btn local-ai-run" onClick={runAgent} disabled={busy}>
             {busy ? <RefreshCw size={15} className="spin"/> : <Play size={15}/>} {busy ? 'Scanning…' : 'Run market scan'}
           </button>
