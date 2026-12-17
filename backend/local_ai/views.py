@@ -1,0 +1,108 @@
+from rest_framework import status
+from rest_framework.permissions import AllowAny, IsAuthenticated
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from market.services import MarketDataError
+from ai_options.risk import calculate_position_risk
+from .services import ollama_status, ask_ollama, scan_provider_market, build_agent_run_report
+
+
+class LocalAIStatusView(APIView):
+    permission_classes = [AllowAny]
+    authentication_classes = []
+
+    def get(self, request):
+        return Response({
+            "ollama": ollama_status(),
+            "market_data": {
+                "primary": "upstox",
+                "fallback": "yahoo",
+                "demo_data": False,
+            },
+            "execution": {
+                "requested_mode": "automatic",
+                "active_mode": "paper_only",
+                "live_enabled": False,
+                "reason": "Live broker order execution is not enabled for the local agent.",
+            },
+        })
+
+
+class LocalAIChatView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        message = str(request.data.get("message", "")).strip()
+        if not message or len(message) > 2000:
+            return Response({"detail": "message is required and must be at most 2,000 characters."}, status=status.HTTP_400_BAD_REQUEST)
+        context = request.data.get("context")
+        if context is not None and not isinstance(context, (dict, list, str)):
+            return Response({"detail": "context must be an object, array or string."}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            return Response(ask_ollama(message, context))
+        except MarketDataError as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+
+
+class LocalMarketScanView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        provider = str(request.data.get("provider", "upstox")).lower()
+        if provider not in ("upstox", "yahoo"):
+            return Response({"detail": "provider must be upstox or yahoo."}, status=status.HTTP_400_BAD_REQUEST)
+        interval = str(request.data.get("interval", "15min"))
+        if interval not in ("5min", "15min", "30min", "1h", "4h", "1day"):
+            return Response({"detail": "Unsupported scan interval."}, status=status.HTTP_400_BAD_REQUEST)
+        symbols = request.data.get("symbols")
+        if symbols is not None and (not isinstance(symbols, list) or len(symbols) > 50 or not all(isinstance(x, str) for x in symbols)):
+            return Response({"detail": "symbols must be a list of up to 50 ticker strings."}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            result = scan_provider_market(provider, interval, symbols, min(max(int(request.data.get("limit", 25)), 1), 40))
+            return Response(result)
+        except (MarketDataError, ValueError, TypeError) as exc:
+            return Response({"status": "UNAVAILABLE", "provider": provider, "detail": str(exc)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+
+
+class LocalAgentRunView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        provider = str(request.data.get("provider", "upstox")).lower()
+        if provider not in ("upstox", "yahoo"):
+            return Response({"detail": "provider must be upstox or yahoo."}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            scan = scan_provider_market(
+                provider,
+                str(request.data.get("interval", "15min")),
+                request.data.get("symbols"),
+                min(max(int(request.data.get("limit", 25)), 1), 40),
+            )
+            return Response(build_agent_run_report(scan))
+        except (MarketDataError, ValueError, TypeError) as exc:
+            return Response({"status": "UNAVAILABLE", "detail": str(exc)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+
+
+class LocalRiskCheckView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        try:
+            result = calculate_position_risk(
+                capital=float(request.data["capital"]),
+                risk_percent=float(request.data.get("risk_percent", 1)),
+                entry=float(request.data["entry"]),
+                stop_loss=float(request.data["stop_loss"]),
+                lot_size=int(request.data.get("lot_size", 1)),
+                daily_pnl=float(request.data.get("daily_pnl", 0)),
+                max_daily_loss=(float(request.data["max_daily_loss"]) if request.data.get("max_daily_loss") not in (None, "") else None),
+                exposure=float(request.data.get("exposure", 0)),
+                max_exposure=(float(request.data["max_exposure"]) if request.data.get("max_exposure") not in (None, "") else None),
+                side=str(request.data.get("side", "BUY")),
+            )
+            return Response(result)
+        except KeyError as exc:
+            return Response({"detail": f"Missing required field: {exc.args[0]}."}, status=status.HTTP_400_BAD_REQUEST)
+        except (TypeError, ValueError, OverflowError) as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)

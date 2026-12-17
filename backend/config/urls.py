@@ -6,4 +6,5 @@ urlpatterns = [
     path('api/', include('market.urls')),
     path('api/smc/', include('smc.urls')),
     path('api/options/', include('ai_options.urls')),
+    path('api/local-ai/', include('local_ai.urls')),
 ]

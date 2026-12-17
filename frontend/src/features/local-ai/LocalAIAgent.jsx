@@ -1,0 +1,125 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import { Activity, Bot, BrainCircuit, CircleAlert, Cpu, Play, RefreshCw, Send, ShieldCheck, Sparkles, Wifi, WifiOff } from 'lucide-react';
+import './local-ai.css';
+
+export default function LocalAIAgent({ apiBase = '', provider = 'upstox', user, onLogin }) {
+  const [status, setStatus] = useState(null);
+  const [report, setReport] = useState(null);
+  const [messages, setMessages] = useState([]);
+  const [prompt, setPrompt] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  const token = useMemo(() => localStorage.getItem('tradex_token') || '', [user]);
+  const headers = { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Token ' + token } : {}) };
+
+  async function request(path, body) {
+    const response = await fetch(apiBase + path, {
+      method: body ? 'POST' : 'GET',
+      headers: body ? headers : {},
+      ...(body ? { body: JSON.stringify(body) } : {}),
+      cache: 'no-store',
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.detail || 'Local AI request failed.');
+    return data;
+  }
+
+  async function refreshStatus() {
+    try {
+      setStatus(await request('/api/local-ai/status/'));
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
+  useEffect(() => { refreshStatus(); }, []);
+
+  async function runAgent() {
+    if (!user || !token) { onLogin?.(); return; }
+    setBusy(true); setError('');
+    try {
+      const data = await request('/api/local-ai/agent/run/', { provider, interval: '15min', limit: 25 });
+      setReport(data);
+    } catch (err) { setError(err.message); }
+    finally { setBusy(false); }
+  }
+
+  async function sendMessage(event) {
+    event.preventDefault();
+    const message = prompt.trim();
+    if (!message || busy) return;
+    if (!user || !token) { onLogin?.(); return; }
+    setMessages(items => [...items, { role: 'user', content: message }]);
+    setPrompt(''); setBusy(true); setError('');
+    try {
+      const data = await request('/api/local-ai/chat/', {
+        message,
+        context: report ? { provider: report.provider, candidates: report.equity_candidates, option_contracts: report.option_contracts } : null,
+      });
+      setMessages(items => [...items, { role: 'assistant', content: data.answer, model: data.model }]);
+    } catch (err) {
+      setError(err.message);
+      setMessages(items => [...items, { role: 'assistant', content: 'I could not reach your local Ollama model. Check that Ollama is running and the model is installed.' }]);
+    } finally { setBusy(false); }
+  }
+
+  const ollama = status?.ollama;
+  const money = value => value == null ? '—' : Number(value).toLocaleString('en-IN', { maximumFractionDigits: 2 });
+
+  return <div className="local-ai-workspace">
+    <section className="local-ai-hero">
+      <div className="local-ai-hero-copy">
+        <div className="local-ai-eyebrow"><Sparkles size={13}/> PRIVATE LOCAL INTELLIGENCE</div>
+        <h2>TradeX AI Agent</h2>
+        <p>Local Ollama reasoning with provider-backed Indian market scans. Quantitative signals stay separate from AI explanations.</p>
+      </div>
+      <div className="local-ai-state"><span className={ollama?.available ? 'state-dot online' : 'state-dot'}/><b>{ollama?.available ? 'OLLAMA REACHABLE' : 'OLLAMA OFFLINE'}</b><small>{ollama?.configured_model || 'qwen2.5:3b'}</small></div>
+    </section>
+
+    <div className="local-ai-status-grid">
+      <div className="local-ai-status-card"><Cpu size={17}/><span>LOCAL MODEL</span><b>{ollama?.model_installed ? 'Installed' : ollama?.available ? 'Model missing' : 'Not connected'}</b><small>{ollama?.configured_model || 'Checking model…'}</small></div>
+      <div className="local-ai-status-card"><Activity size={17}/><span>MARKET DATA</span><b>{provider === 'upstox' ? 'Upstox selected' : 'Yahoo Finance selected'}</b><small>No synthetic prices · source errors stay visible</small></div>
+      <div className="local-ai-status-card"><ShieldCheck size={17}/><span>EXECUTION</span><b className="warning-text">Paper only</b><small>Automatic live orders are locked</small></div>
+    </div>
+
+    {!user && <div className="local-ai-notice"><CircleAlert size={16}/> Sign in to run scans and chat with your private agent. <button onClick={onLogin}>Sign in</button></div>}
+    {error && <div className="local-ai-error"><CircleAlert size={15}/>{error}</div>}
+
+    <div className="local-ai-grid">
+      <section className="panel local-ai-scan-panel">
+        <div className="panel-heading"><div><h3>Autonomous market scan</h3><p>Equities plus available options contracts · 15-minute scan</p></div><span className="side-pill neutral">SCAN</span></div>
+        <div className="local-ai-scan-body">
+          <div className="local-ai-scan-summary"><div><small>ACTIVE SOURCE</small><b>{provider.toUpperCase()}</b></div><div><small>INSTRUMENTS</small><b>Stocks + Upstox options</b></div><div><small>LIVE ORDERS</small><b>Disabled</b></div></div>
+          <button className="primary-btn local-ai-run" onClick={runAgent} disabled={busy}>
+            {busy ? <RefreshCw size={15} className="spin"/> : <Play size={15}/>} {busy ? 'Scanning…' : 'Run market scan'}
+          </button>
+          {!ollama?.available && <small className="local-ai-hint">Start Ollama locally before running the agent. Market scans use TradeX quantitative services; AI chat requires Ollama.</small>}
+          {report && <>
+            <div className="local-ai-report-head"><div><b>Scan completed</b><small>{report.provider?.toUpperCase()} · {report.status}</small></div><span className="side-pill neutral">NO ORDERS</span></div>
+            <div className="local-ai-result-kpis"><div><small>EQUITY SETUPS</small><b>{report.equity_candidates?.length || 0}</b></div><div><small>OPTION CONTRACTS</small><b>{report.option_contracts?.length || 0}</b></div></div>
+            <div className="local-ai-table-wrap"><table className="stock-table"><thead><tr><th>SYMBOL</th><th>BIAS</th><th>SCORE</th><th>LAST PRICE</th></tr></thead><tbody>
+              {(report.equity_candidates || []).map(row => <tr key={row.symbol}><td><b>{row.symbol}</b></td><td><span className={'side-pill ' + row.bias}>{row.bias}</span></td><td>{row.score}/100</td><td className="mono">{money(row.last_price)}</td></tr>)}
+            </tbody></table>{!report.equity_candidates?.length && <div className="empty-state">No equity candidates met the 70/100 screening threshold.</div>}</div>
+            <div className="local-ai-options-list"><b>Options contracts passing quote/liquidity filters</b>
+              {(report.option_contracts || []).slice(0, 8).map((row, index) => <div key={row.instrument_key || index}><span>{row.strike} {row.option_type}</span><small>Bid {money(row.bid)} · Ask {money(row.ask)} · OI {money(row.open_interest)}</small><strong>{row.score}</strong></div>)}
+              {!report.option_contracts?.length && <small>{provider === 'yahoo' ? 'Yahoo Finance mode does not provide a supported live options chain in this scanner.' : 'No contracts passed the live quote and liquidity filters.'}</small>}
+            </div>
+            <div className="local-ai-execution-lock"><ShieldCheck size={15}/><span>{report.execution_block}</span></div>
+          </>}
+        </div>
+      </section>
+
+      <section className="panel local-ai-chat-panel">
+        <div className="panel-heading"><div><h3><Bot size={15}/> Local AI assistant</h3><p>Answers are generated by Ollama on this Mac</p></div><span className="side-pill neutral">{ollama?.configured_model || 'LOCAL MODEL'}</span></div>
+        <div className="local-ai-chat-log">
+          {!messages.length && <div className="local-ai-chat-empty"><BrainCircuit size={25}/><b>Ask your market assistant</b><p>Try: “Explain the strongest setups in my latest scan and list their invalidation risks.”</p></div>}
+          {messages.map((item, index) => <div key={index} className={'local-ai-message ' + item.role}><span>{item.role === 'user' ? 'YOU' : 'TRADEX AI'}</span><p>{item.content}</p>{item.model && <small>{item.model} · local inference</small>}</div>)}
+          {busy && <div className="local-ai-thinking"><span/> Thinking locally…</div>}
+        </div>
+        <form className="local-ai-chat-form" onSubmit={sendMessage}><input value={prompt} onChange={event => setPrompt(event.target.value)} placeholder="Ask TradeX AI…" maxLength={2000} disabled={!ollama?.model_installed}/><button className="primary-btn" disabled={busy || !prompt.trim() || !ollama?.model_installed}><Send size={15}/></button></form>
+      </section>
+    </div>
+    <div className="local-ai-safety"><ShieldCheck size={16}/><div><b>Execution safety lock is active</b><p>This build scans and explains real provider data but does not place broker orders. Upstox Analytics Tokens are read-only; live execution needs a separately authorized order credential, an order adapter, verified instrument mapping, exchange-compliant controls and end-to-end broker tests. No order has been placed.</p></div></div>
+  </div>;
+}
