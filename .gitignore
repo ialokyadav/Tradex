@@ -3,6 +3,9 @@
 __pycache__/
 *.py[cod]
 backend/db.sqlite3
+backend/ai_options/artifacts/
 frontend/node_modules/
 frontend/dist/
 .DS_Store
+backend/.option_alert_worker.lock
+backend/private_media/

@@ -2,11 +2,15 @@ import gzip
 import json
 import math
 import os
+import threading
+import time
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 from zoneinfo import ZoneInfo
 
 import requests
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
 
 from .data import INDEX_UNIVERSE, STOCK_UNIVERSE
 
@@ -19,16 +23,33 @@ class UpstoxMarketDataProvider:
     name = 'upstox'
     base_url = 'https://api.upstox.com'
     instruments_url = 'https://assets.upstox.com/market-quote/instruments/exchange/complete.json.gz'
+    global_instruments_url = 'https://assets.upstox.com/market-quote/instruments/exchange/global.json.gz'
     index_keys = {
         'NIFTY 50': 'NSE_INDEX|Nifty 50',
         'BANK NIFTY': 'NSE_INDEX|Nifty Bank',
         'SENSEX': 'BSE_INDEX|SENSEX',
         'INDIA VIX': 'NSE_INDEX|India VIX',
+        'GIFT NIFTY': 'GLOBAL_INDEX|SGX NIFTY',
     }
 
     def __init__(self):
         self.access_token = os.getenv('UPSTOX_ACCESS_TOKEN', '').strip()
         self.timeout = float(os.getenv('MARKET_DATA_TIMEOUT', '8'))
+        retries = Retry(
+            total=2,
+            connect=2,
+            read=2,
+            status=2,
+            backoff_factor=0.35,
+            status_forcelist=(429, 500, 502, 503, 504),
+            allowed_methods=frozenset({'GET'}),
+            respect_retry_after_header=True,
+            raise_on_status=False,
+        )
+        self.session = requests.Session()
+        adapter = HTTPAdapter(max_retries=retries, pool_connections=8, pool_maxsize=8)
+        self.session.mount('https://', adapter)
+        self.session.mount('http://', adapter)
 
     def _require_token(self):
         if not self.access_token:
@@ -37,7 +58,7 @@ class UpstoxMarketDataProvider:
     def _request(self, url, params=None):
         self._require_token()
         try:
-            response = requests.get(
+            response = self.session.get(
                 url,
                 params=params,
                 headers={
@@ -48,22 +69,93 @@ class UpstoxMarketDataProvider:
             )
             response.raise_for_status()
             payload = response.json()
+        except requests.HTTPError as exc:
+            status_code = exc.response.status_code if exc.response is not None else None
+            messages = {
+                401: 'Upstox rejected the access token. Generate a valid token and update UPSTOX_ACCESS_TOKEN.',
+                403: 'Upstox denied this market-data request. Check API permissions and instrument entitlements.',
+                429: 'Upstox rate limit reached after bounded retries. Wait before refreshing again.',
+            }
+            if status_code in messages:
+                raise MarketDataError(messages[status_code]) from exc
+            if status_code and status_code >= 500:
+                raise MarketDataError(f'Upstox service error ({status_code}) after bounded retries.') from exc
+            raise MarketDataError(f'Upstox HTTP request failed ({status_code or "unknown status"}).') from exc
+        except requests.Timeout as exc:
+            raise MarketDataError('Upstox market-data request timed out after bounded retries.') from exc
         except requests.RequestException as exc:
-            raise MarketDataError(f'Upstox request failed ({exc}).') from exc
+            raise MarketDataError('Upstox market-data network request failed after bounded retries.') from exc
         except ValueError as exc:
             raise MarketDataError('Upstox returned an invalid response.') from exc
         if payload.get('status') != 'success':
             raise MarketDataError('Upstox did not return market data. Check your access token and API permissions.')
         return payload.get('data', {})
 
+    def margin_estimate(self, instruments):
+        """Fetch a hypothetical basket margin estimate from the official Upstox API.
+
+        This is a read-only calculator request; it never submits or modifies orders.
+        """
+        self._require_token()
+        try:
+            response = self.session.post(
+                f'{self.base_url}/v2/charges/margin',
+                json={'instruments': instruments},
+                headers={
+                    'Accept': 'application/json',
+                    'Content-Type': 'application/json',
+                    'Authorization': f'Bearer {self.access_token}',
+                },
+                timeout=self.timeout,
+            )
+            response.raise_for_status()
+            payload = response.json()
+        except requests.HTTPError as exc:
+            status_code = exc.response.status_code if exc.response is not None else None
+            if status_code == 401:
+                raise MarketDataError('Upstox rejected the access token for margin estimates.') from exc
+            if status_code == 403:
+                raise MarketDataError('Upstox denied the margin request. Check account/API permissions.') from exc
+            if status_code == 429:
+                raise MarketDataError('Upstox margin API rate limit reached. Wait before retrying.') from exc
+            raise MarketDataError(f'Upstox margin API request failed ({status_code or "unknown status"}).') from exc
+        except requests.Timeout as exc:
+            raise MarketDataError('Upstox margin API request timed out.') from exc
+        except requests.RequestException as exc:
+            raise MarketDataError('Upstox margin API network request failed.') from exc
+        except ValueError as exc:
+            raise MarketDataError('Upstox returned an invalid margin response.') from exc
+
+        if not isinstance(payload, dict) or payload.get('status') != 'success' or not isinstance(payload.get('data'), dict):
+            raise MarketDataError('Upstox did not return a valid margin estimate.')
+        return payload['data']
+
+    def portfolio_snapshot(self):
+        """Read current Upstox positions and long-term holdings; never changes broker state."""
+        self._require_token()
+        positions = self._request(f'{self.base_url}/v2/portfolio/short-term-positions')
+        holdings = self._request(f'{self.base_url}/v2/portfolio/long-term-holdings')
+        if not isinstance(positions, list) or not isinstance(holdings, list):
+            raise MarketDataError('Upstox returned an invalid portfolio snapshot.')
+        return {
+            'source': self.name,
+            'positions': positions,
+            'holdings': holdings,
+            'captured_at': datetime.now(timezone.utc).isoformat(),
+            'disclaimer': (
+                'Read-only broker snapshot. Positions and holdings are not orders; values may update asynchronously. '
+                'This endpoint does not place, modify or close any trade.'
+            ),
+        }
+
     def _instruments(self):
         from django.core.cache import cache
 
-        cached = cache.get('tradex_upstox_instrument_keys')
+        cached = cache.get('tradex_upstox_instrument_keys_v2')
         if cached is not None:
             return cached
         try:
-            response = requests.get(self.instruments_url, timeout=max(self.timeout, 30))
+            response = self.session.get(self.instruments_url, timeout=max(self.timeout, 30))
             response.raise_for_status()
             rows = json.loads(gzip.decompress(response.content))
         except (requests.RequestException, OSError, ValueError) as exc:
@@ -82,7 +174,55 @@ class UpstoxMarketDataProvider:
                 by_symbol['SENSEX'] = key
             elif segment == 'NSE_INDEX':
                 by_symbol[row.get('trading_symbol', '').upper()] = key
-        cache.set('tradex_upstox_instrument_keys', by_symbol, timeout=60 * 60 * 12)
+
+        global_meta = []
+        try:
+            global_response = self.session.get(
+                self.global_instruments_url,
+                timeout=max(self.timeout, 30),
+            )
+            global_response.raise_for_status()
+            global_payload = global_response.content
+            try:
+                global_rows = json.loads(gzip.decompress(global_payload))
+            except OSError:
+                global_rows = json.loads(global_payload)
+            for row in global_rows:
+                if row.get('segment') != 'GLOBAL_INDEX' or not row.get('instrument_key'):
+                    continue
+                name = str(row.get('name') or row.get('trading_symbol') or '').strip()
+                symbol = str(row.get('trading_symbol') or '').strip()
+                by_symbol[name.upper()] = row['instrument_key']
+                by_symbol[symbol.upper()] = row['instrument_key']
+                global_meta.append({
+                    'name': name or symbol,
+                    'trading_symbol': symbol,
+                    'instrument_key': row['instrument_key'],
+                    'country': row.get('country') or '',
+                    'latency': row.get('latency') or 'Not specified by provider',
+                    'start_time': row.get('start_time'),
+                    'end_time': row.get('end_time'),
+                    'week_days': row.get('week_days'),
+                })
+        except (requests.RequestException, OSError, ValueError):
+            # The primary NSE/BSE instrument list remains usable even if the
+            # separate optional global-instruments file is temporarily offline.
+            global_meta = []
+
+        if 'GIFT NIFTY' not in by_symbol:
+            by_symbol['GIFT NIFTY'] = self.index_keys['GIFT NIFTY']
+            global_meta.append({
+                'name': 'GIFT NIFTY',
+                'trading_symbol': 'SGX NIFTY',
+                'instrument_key': self.index_keys['GIFT NIFTY'],
+                'country': 'India',
+                'latency': '120 Seconds',
+                'start_time': None,
+                'end_time': None,
+                'week_days': None,
+            })
+        cache.set('tradex_upstox_global_index_meta_v1', global_meta, timeout=60 * 60 * 12)
+        cache.set('tradex_upstox_instrument_keys_v2', by_symbol, timeout=60 * 60 * 12)
         return by_symbol
 
     def _quotes(self, instrument_keys):
@@ -217,6 +357,10 @@ class UpstoxMarketDataProvider:
             label: instruments.get(label, default_key)
             for label, default_key in self.index_keys.items()
         }
+        global_indexes = cache.get('tradex_upstox_global_index_meta_v1', [])
+        for item in global_indexes:
+            if item.get('name') and item.get('instrument_key'):
+                index_keys[item['name'].upper()] = item['instrument_key']
         requested_keys = list(dict.fromkeys(
             [key for key in stock_keys.values() if key]
             + [key for key in index_keys.values() if key]
@@ -261,6 +405,26 @@ class UpstoxMarketDataProvider:
                 'change': round(net_change / close * 100, 2) if close else 0,
             })
 
+        standard_symbols = {base['symbol'].upper() for base in INDEX_UNIVERSE}
+        for item in global_indexes:
+            name = str(item.get('name') or '').upper()
+            if not name or name in standard_symbols:
+                continue
+            quote = self._quote_for(quotes, item.get('instrument_key'))
+            if not quote or not quote.get('last_price'):
+                continue
+            close = float(quote.get('ohlc', {}).get('close') or 0)
+            net_change = float(quote.get('net_change') or 0)
+            indices.append({
+                'symbol': item.get('name') or item.get('trading_symbol'),
+                'label': f"GLOBAL · {item.get('latency') or 'provider cadence'}",
+                'value': float(quote['last_price']),
+                'change': round(net_change / close * 100, 2) if close else 0,
+                'country': item.get('country'),
+                'source_latency': item.get('latency'),
+                'instrument_key': item.get('instrument_key'),
+            })
+
         groups = {}
         for stock in stocks:
             groups.setdefault(stock['sector'], []).append(stock)
@@ -279,10 +443,121 @@ class UpstoxMarketDataProvider:
             'indices': indices,
             'stocks': stocks,
             'sectors': sorted(sectors, key=lambda sector: sector['change'], reverse=True),
-            'disclaimer': 'Quotes are provided by Upstox. Sector changes are averages of tracked stocks; strength and market-side labels are price-movement heuristics, not institutional activity or trading advice.',
+            'disclaimer': 'Quotes are provided by Upstox. Global indices are fetched from Upstox Global Instruments and include the provider-published update cadence; they are not guaranteed tick-by-tick feeds. Sector changes are averages of tracked stocks; strength and market-side labels are price-movement heuristics, not institutional activity or trading advice.',
         }
         cache.set('tradex_upstox_overview', payload, timeout=30)
         return payload
+
+    def option_contracts_for_keys(self, instrument_keys):
+        """Return current NSE/BSE equity/index F&O contract metadata for requested keys.
+
+        The official complete instrument master is cached locally for 12 hours.
+        No broker order or account mutation is performed.
+        """
+        from django.core.cache import cache
+
+        requested = {str(key).strip() for key in (instrument_keys or []) if str(key).strip()}
+        if not requested:
+            return {}
+        cached = cache.get('tradex_upstox_supported_fo_master_v1')
+        if cached is None:
+            try:
+                response = self.session.get(self.instruments_url, timeout=max(self.timeout, 30))
+                response.raise_for_status()
+                rows = json.loads(gzip.decompress(response.content))
+            except (requests.RequestException, OSError, ValueError) as exc:
+                raise MarketDataError('Unable to load the Upstox F&O instrument master.') from exc
+            if not isinstance(rows, list):
+                raise MarketDataError('Upstox F&O instrument master is not a valid list.')
+            cached = []
+            for row in rows:
+                if not isinstance(row, dict):
+                    continue
+                if row.get('segment') not in ('NSE_FO', 'BSE_FO'):
+                    continue
+                if row.get('instrument_type') not in ('CE', 'PE', 'FUT'):
+                    continue
+                if row.get('underlying_type') not in ('EQUITY', 'INDEX'):
+                    continue
+                key = str(row.get('instrument_key') or '').strip()
+                if not key:
+                    continue
+                expiry = row.get('expiry')
+                try:
+                    if isinstance(expiry, (int, float)) or str(expiry).isdigit():
+                        stamp = float(expiry)
+                        if stamp > 100_000_000_000:
+                            stamp /= 1000
+                        expiry = datetime.fromtimestamp(stamp, tz=ZoneInfo('Asia/Kolkata')).date().isoformat()
+                    else:
+                        expiry = datetime.fromisoformat(str(expiry).replace('Z', '+00:00')).date().isoformat()
+                except (TypeError, ValueError, OverflowError, OSError):
+                    continue
+                cached.append({
+                    'instrument_key': key,
+                    'trading_symbol': str(row.get('trading_symbol') or ''),
+                    'name': str(row.get('name') or ''),
+                    'segment': row.get('segment'),
+                    'exchange': row.get('exchange'),
+                    'instrument_type': row.get('instrument_type'),
+                    'underlying_key': str(row.get('underlying_key') or ''),
+                    'underlying_symbol': str(row.get('underlying_symbol') or ''),
+                    'underlying_type': row.get('underlying_type'),
+                    'expiry': expiry,
+                    'strike_price': row.get('strike_price'),
+                    'lot_size': row.get('lot_size'),
+                    'tick_size': row.get('tick_size'),
+                    'freeze_quantity': row.get('freeze_quantity'),
+                })
+            cache.set('tradex_upstox_supported_fo_master_v1', cached, timeout=60 * 60 * 12)
+        return {
+            str(row['instrument_key']): row
+            for row in cached
+            if str(row.get('instrument_key') or '') in requested
+        }
+
+    def option_greeks(self, instrument_keys):
+        """Fetch Upstox V3 broker Greeks in documented batches of at most 50 keys."""
+        self._require_token()
+        keys = list(dict.fromkeys(
+            str(value).strip()
+            for value in (instrument_keys or [])
+            if str(value).strip()
+        ))
+        if len(keys) > 500:
+            raise MarketDataError('Portfolio option-Greeks request exceeds the 500-contract safety limit.')
+        result = {}
+        for offset in range(0, len(keys), 50):
+            batch = keys[offset:offset + 50]
+            payload = self._request(
+                f'{self.base_url}/v3/market-quote/option-greek',
+                {'instrument_key': ','.join(batch)},
+            )
+            if not isinstance(payload, dict):
+                raise MarketDataError('Upstox returned an invalid option-Greeks response.')
+            for lookup_key, item in payload.items():
+                if not isinstance(item, dict):
+                    continue
+                instrument_key = str(item.get('instrument_token') or str(lookup_key).replace(':', '|', 1))
+                result[instrument_key] = item
+        return result
+
+    def full_market_quotes(self, instrument_keys):
+        """Fetch an exchange-snapshot quote for up to 500 instrument keys (Upstox V3)."""
+        self._require_token()
+        keys = list(dict.fromkeys(
+            str(value).strip()
+            for value in (instrument_keys or [])
+            if str(value).strip()
+        ))
+        if not keys:
+            return {}
+        if len(keys) > 500:
+            raise MarketDataError('Upstox Full Market Quotes V3 accepts at most 500 instrument keys per request.')
+        return self._request(
+            f'{self.base_url}/v3/market-quote/quotes',
+            {'instrument_key': ','.join(keys)},
+        )
 
     def candles(self, symbol, interval='15min', outputsize=60):
         self._require_token()
@@ -327,6 +602,13 @@ class YahooFinanceProvider:
 
     def __init__(self):
         self.timeout = float(os.getenv('MARKET_DATA_TIMEOUT', '10'))
+        self.retry_attempts = max(1, int(os.getenv('YAHOO_RETRY_ATTEMPTS', '3')))
+        self.retry_backoff = max(0.0, float(os.getenv('YAHOO_RETRY_BACKOFF', '0.5')))
+        self.circuit_threshold = max(1, int(os.getenv('YAHOO_CIRCUIT_THRESHOLD', '3')))
+        self.circuit_cooldown = max(1.0, float(os.getenv('YAHOO_CIRCUIT_COOLDOWN', '60')))
+        self._failure_count = 0
+        self._circuit_open_until = 0.0
+        self._circuit_probe_in_flight = False
 
     @staticmethod
     def _number(value, default=None):
@@ -364,17 +646,43 @@ class YahooFinanceProvider:
         return yf
 
     def _history(self, ticker_symbol, period='5d', interval='1d'):
+        now = time.time()
+        if self._circuit_open_until:
+            if now < self._circuit_open_until:
+                raise MarketDataError(f'Yahoo Finance circuit is open for {ticker_symbol}.')
+            if self._circuit_probe_in_flight:
+                raise MarketDataError('Yahoo Finance recovery probe is already running.')
+            self._circuit_probe_in_flight = True
         try:
-            ticker = self._yf().Ticker(ticker_symbol)
-            frame = ticker.history(
-                period=period,
-                interval=interval,
-                auto_adjust=False,
-                actions=False,
-                timeout=self.timeout,
-            )
+            ticker = None
+            for attempt in range(self.retry_attempts):
+                try:
+                    ticker = self._yf().Ticker(ticker_symbol)
+                    frame = ticker.history(
+                        period=period,
+                        interval=interval,
+                        auto_adjust=False,
+                        actions=False,
+                        timeout=self.timeout,
+                    )
+                    break
+                except Exception:
+                    if attempt + 1 >= self.retry_attempts:
+                        raise
+                    if self.retry_backoff:
+                        time.sleep(self.retry_backoff * (2 ** attempt))
         except Exception as exc:
-            raise MarketDataError(f'Yahoo Finance request failed for {ticker_symbol}.') from exc
+            self._failure_count += 1
+            if self._failure_count >= self.circuit_threshold:
+                self._circuit_open_until = time.time() + self.circuit_cooldown
+            raise MarketDataError(
+                f'Yahoo Finance request failed for {ticker_symbol} after bounded retries.'
+            ) from exc
+        finally:
+            self._circuit_probe_in_flight = False
+
+        self._failure_count = 0
+        self._circuit_open_until = 0
         if frame is None or frame.empty:
             raise MarketDataError(f'Yahoo Finance returned no data for {ticker_symbol}.')
         return ticker, frame
