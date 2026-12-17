@@ -108,7 +108,7 @@ class RollingWalkForwardBacktestTests(SimpleTestCase):
                 "time": index, "open": close, "high": close + 1,
                 "low": close - 1, "close": close, "volume": 1000,
             })
-        with patch("smc.engine.normalize_candles", return_value=(rows, 0)), \\
+        with patch("smc.engine.normalize_candles", return_value=(rows, 0)), \
              patch("smc.engine.backtest_order_block_retests", side_effect=[
                  {"trades": [{"outcome": "win", "net_r_multiple": 2.0}]},
                  {"trades": [{"outcome": "loss", "net_r_multiple": -1.0}]},
