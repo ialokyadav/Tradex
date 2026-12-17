@@ -372,3 +372,9 @@
 .corporate-action-row details li b { color: var(--text, #e5e7eb); text-align: right; }
 @media (max-width: 850px) { .corporate-actions-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); } .corporate-action-row { grid-template-columns: 1fr 1fr; } }
 @media (max-width: 520px) { .corporate-actions-filters { grid-template-columns: 1fr; } .corporate-action-row { grid-template-columns: 1fr; gap: 8px; } }
+
+
+/* Historical OHLC adjustment controls */
+.chart-adjustment-control { display: inline-flex; align-items: center; gap: 6px; color: var(--muted, #8b93a7); font-size: 10px; }
+.chart-adjustment-control select { border: 1px solid var(--border, rgba(255,255,255,.14)); border-radius: 6px; padding: 6px 8px; background: var(--surface, #111827); color: var(--text, #e5e7eb); font: inherit; }
+.chart-adjustment-notice { margin: 8px 0; padding: 8px 10px; border: 1px solid var(--border, rgba(255,255,255,.12)); border-radius: 6px; color: var(--muted, #8b93a7); font-size: 10px; line-height: 1.5; }

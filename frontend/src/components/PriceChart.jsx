@@ -65,6 +65,8 @@ function sessionVwapSeries(candles) {
 
 export default function PriceChart({ stock, provider, sharedCrosshairTime = null, onCrosshairTimeChange, lightweight = false }) {
   const [range, setRange] = useState('15m');
+  const [adjustmentMode, setAdjustmentMode] = useState('raw');
+  const [adjustmentPolicy, setAdjustmentPolicy] = useState(null);
   const [showZones, setShowZones] = useState(true);
   const [candles, setCandles] = useState([]);
   const [nextBefore, setNextBefore] = useState(null);
@@ -129,13 +131,16 @@ export default function PriceChart({ stock, provider, sharedCrosshairTime = null
     setIsLoadingOlder(false);
     setOlderCandlesError('');
     setChartSource('loading');
+    setAdjustmentPolicy(null);
+    if (adjustmentMode === 'adjusted') { setDrawingTool('none'); setDrawingAnchor(null); }
+    setCrosshair(null);
     setStructure(null);
     setOrderBlocks([]);
 
     setReviewAnnotations([]);
     const refresh = () => {
       if (lightweight) {
-        return fetch(API + '/api/market/candles/' + encodeURIComponent(stock.symbol) + '/?interval=' + interval + '&outputsize=180&provider=' + encodeURIComponent(provider))
+        return fetch(API + '/api/market/candles/' + encodeURIComponent(stock.symbol) + '/?interval=' + interval + '&outputsize=180&provider=' + encodeURIComponent(provider) + '&adjustment=' + adjustmentMode)
           .then(response => {
             if (!response.ok) throw new Error('No candle feed');
             return response.json();
@@ -144,6 +149,7 @@ export default function PriceChart({ stock, provider, sharedCrosshairTime = null
             if (!alive) return;
             if (payload.candles?.length > 5) {
               setCandles(current => mergeCandles(current, payload.candles));
+              setAdjustmentPolicy(payload.adjustment_policy || null);
               if (!historyExpandedRef.current) {
                 setNextBefore(current => current || payload.next_before || null);
                 setHasMoreCandles(current => current || Boolean(payload.has_more));
@@ -166,7 +172,7 @@ export default function PriceChart({ stock, provider, sharedCrosshairTime = null
           });
       }
       const token = localStorage.getItem('tradex_token');
-      const reviewRequest = token
+      const reviewRequest = token && adjustmentMode === 'raw'
         ? fetch(API + '/api/smc/review-journal/?symbol=' + encodeURIComponent(stock.symbol) + '&limit=100', {
             headers: { Authorization: 'Token ' + token },
           }).then(response => {
@@ -175,18 +181,18 @@ export default function PriceChart({ stock, provider, sharedCrosshairTime = null
           })
         : Promise.resolve({ results: [] });
       return Promise.allSettled([
-      fetch(API + '/api/market/candles/' + encodeURIComponent(stock.symbol) + '/?interval=' + interval + '&outputsize=180&provider=' + encodeURIComponent(provider)).then(response => {
+      fetch(API + '/api/market/candles/' + encodeURIComponent(stock.symbol) + '/?interval=' + interval + '&outputsize=180&provider=' + encodeURIComponent(provider) + '&adjustment=' + adjustmentMode).then(response => {
         if (!response.ok) throw new Error('No candle feed');
         return response.json();
       }),
-      fetch(API + '/api/market/order-blocks/' + encodeURIComponent(stock.symbol) + '/?interval=' + interval + '&provider=' + encodeURIComponent(provider)).then(response => {
+      adjustmentMode === 'raw' ? fetch(API + '/api/market/order-blocks/' + encodeURIComponent(stock.symbol) + '/?interval=' + interval + '&provider=' + encodeURIComponent(provider)).then(response => {
         if (!response.ok) throw new Error('No order-block feed');
         return response.json();
-      }),
-      fetch(API + '/api/smc/analyze/' + encodeURIComponent(stock.symbol) + '/?interval=' + interval + '&provider=' + encodeURIComponent(provider) + '&outputsize=180').then(response => {
+      }) : Promise.resolve(null),
+      adjustmentMode === 'raw' ? fetch(API + '/api/smc/analyze/' + encodeURIComponent(stock.symbol) + '/?interval=' + interval + '&provider=' + encodeURIComponent(provider) + '&outputsize=180').then(response => {
         if (!response.ok) throw new Error('No structure feed');
         return response.json();
-      }),
+      }) : Promise.resolve(null),
       reviewRequest,
     ]).then(results => {
       if (!alive) return;
@@ -211,16 +217,20 @@ export default function PriceChart({ stock, provider, sharedCrosshairTime = null
         setReviewAnnotations([]);
       }
 
-      if (structureResult.status === 'fulfilled') {
+      if (adjustmentMode === 'raw' && structureResult.status === 'fulfilled' && structureResult.value) {
         setStructure(structureResult.value);
         setOrderBlocks(structureResult.value.order_blocks || []);
+      } else if (adjustmentMode === 'raw') {
+        setStructure(null);
+        setOrderBlocks(zoneResult.status === 'fulfilled' ? (zoneResult.value?.zones || []) : []);
       } else {
         setStructure(null);
-        setOrderBlocks(zoneResult.status === 'fulfilled' ? (zoneResult.value.zones || []) : []);
+        setOrderBlocks([]);
       }
 
       if (candleResult.status === 'fulfilled' && candleResult.value.candles?.length > 5) {
         setCandles(current => mergeCandles(current, candleResult.value.candles));
+        setAdjustmentPolicy(candleResult.value.adjustment_policy || null);
         if (!historyExpandedRef.current) {
           setNextBefore(current => current || candleResult.value.next_before || null);
           setHasMoreCandles(current => current || Boolean(candleResult.value.has_more));
@@ -242,7 +252,7 @@ export default function PriceChart({ stock, provider, sharedCrosshairTime = null
       paginationGenerationRef.current += 1;
       clearInterval(timer);
     };
-  }, [stock.symbol, range, provider, API, lightweight]);
+  }, [stock.symbol, range, provider, API, lightweight, adjustmentMode]);
 
   async function loadOlderCandles() {
     if (!nextBefore || !hasMoreCandles || isLoadingOlder) return;
@@ -253,7 +263,7 @@ export default function PriceChart({ stock, provider, sharedCrosshairTime = null
     try {
       const url = API + '/api/market/candles/' + encodeURIComponent(stock.symbol)
         + '/?interval=' + interval + '&outputsize=180&provider=' + encodeURIComponent(provider)
-        + '&before=' + encodeURIComponent(nextBefore);
+        + '&adjustment=' + adjustmentMode + '&before=' + encodeURIComponent(nextBefore);
       const response = await fetch(url);
       const data = await response.json();
       if (!response.ok) throw new Error(data.detail || 'Unable to load older candles.');
@@ -266,6 +276,7 @@ export default function PriceChart({ stock, provider, sharedCrosshairTime = null
         return;
       }
       setCandles(current => mergeCandles(current, older));
+      setAdjustmentPolicy(data.adjustment_policy || adjustmentPolicy);
       setCrosshair(null);
       onCrosshairTimeChange?.(null);
       setNextBefore(data.next_before);
@@ -356,7 +367,9 @@ export default function PriceChart({ stock, provider, sharedCrosshairTime = null
       <div className="chart-toolbar">
         <div className="symbol-meta"><span className="symbol-mark">{stock.symbol.slice(0, 1)}</span><div><strong>{stock.symbol}</strong><small>{stock.name}</small></div></div>
         <div className="chart-tools">
-          {['5m', '15m', '1H', '4H', '1D'].map(value => <button key={value} onClick={() => setRange(value)} className={'time-btn ' + (range === value ? 'active' : '')}>{value}</button>)}{indicatorButtons}{indicatorSettingsPanel}
+          {['5m', '15m', '1H', '4H', '1D'].map(value => <button key={value} onClick={() => setRange(value)} className={'time-btn ' + (range === value ? 'active' : '')}>{value}</button>)}
+          <label className="chart-adjustment-control"><span>Prices</span><select value={adjustmentMode} onChange={event => setAdjustmentMode(event.target.value)} aria-label="Historical price adjustment"><option value="raw">Raw</option><option value="adjusted">Adjusted</option></select></label>
+          {indicatorButtons}{indicatorSettingsPanel}
         </div>
       </div>
       <div className="empty-state">{chartSource === 'loading' ? 'Loading ' + (provider === 'yahoo' ? 'Yahoo Finance' : 'Upstox') + ' candles…' : 'No candle data returned by ' + (provider === 'yahoo' ? 'Yahoo Finance' : 'Upstox') + '. Switch providers or choose another interval. No sample candles are displayed.'}</div>
@@ -364,7 +377,8 @@ export default function PriceChart({ stock, provider, sharedCrosshairTime = null
   }
 
   const w = 760, h = 280, left = 12, right = 58, top = 14, bottom = 25;
-  const levelValues = [
+  const overlaysEnabled = adjustmentMode === 'raw';
+  const levelValues = overlaysEnabled ? [
     ...orderBlocks.flatMap(zone => [Number(zone.low), Number(zone.high)]),
     ...(structure?.fair_value_gaps || []).flatMap(zone => [Number(zone.low), Number(zone.high)]),
     ...(structure?.structure_breaks || []).map(event => Number(event.level)),
@@ -372,7 +386,7 @@ export default function PriceChart({ stock, provider, sharedCrosshairTime = null
     ...manualLevels.map(level => Number(level.price)),
     ...manualDrawings.flatMap(drawing => [Number(drawing.p1), Number(drawing.p2)]),
     ...reviewAnnotations.map(annotation => Number(annotation.price)),
-  ].filter(Number.isFinite);
+  ].filter(Number.isFinite) : [];
   const ema20 = emaSeries(candles, indicatorSettings.emaFastPeriod);
   const ema50 = emaSeries(candles, indicatorSettings.emaSlowPeriod);
   const vwap = range === '1D' ? candles.map(() => null) : sessionVwapSeries(candles);
@@ -410,7 +424,7 @@ export default function PriceChart({ stock, provider, sharedCrosshairTime = null
   }
 
   function handleChartClick(event) {
-    if (drawingTool === 'none') return;
+    if (!overlaysEnabled || drawingTool === 'none') return;
     const rect = event.currentTarget.getBoundingClientRect();
     if (!rect.width || !rect.height) return;
     const localX = (event.clientX - rect.left) / rect.width * w;
@@ -473,9 +487,11 @@ export default function PriceChart({ stock, provider, sharedCrosshairTime = null
     <div className="chart-toolbar">
       <div className="symbol-meta"><span className="symbol-mark">{stock.symbol.slice(0, 1)}</span><div><strong>{stock.symbol}</strong><small>{stock.name}</small></div></div>
       <div className="chart-tools">
-        {['5m', '15m', '1H', '4H', '1D'].map(value => <button key={value} onClick={() => setRange(value)} className={'time-btn ' + (range === value ? 'active' : '')}>{value}</button>)}{indicatorButtons}{indicatorSettingsPanel}
-        <button className={'icon-tool ' + (showZones ? 'active' : '')} onClick={() => setShowZones(value => !value)} title="Toggle smart money overlays">OB</button>
-        {[
+        {['5m', '15m', '1H', '4H', '1D'].map(value => <button key={value} onClick={() => setRange(value)} className={'time-btn ' + (range === value ? 'active' : '')}>{value}</button>)}
+        <label className="chart-adjustment-control"><span>Prices</span><select value={adjustmentMode} onChange={event => setAdjustmentMode(event.target.value)} aria-label="Historical price adjustment"><option value="raw">Raw</option><option value="adjusted">Adjusted</option></select></label>
+        {indicatorButtons}{indicatorSettingsPanel}
+        {overlaysEnabled && <button className={'icon-tool ' + (showZones ? 'active' : '')} onClick={() => setShowZones(value => !value)} title="Toggle smart money overlays">OB</button>}
+        {overlaysEnabled && [
           ['horizontal', 'Level'],
           ['trendline', 'Trendline'],
           ['fibonacci', 'Fib'],
@@ -483,18 +499,18 @@ export default function PriceChart({ stock, provider, sharedCrosshairTime = null
         ].map(([tool, label]) => <button key={tool} className={'icon-tool ' + (drawingTool === tool ? 'active' : '')}
           onClick={() => { setDrawingTool(current => current === tool ? 'none' : tool); setDrawingAnchor(null); }}
           title={tool === 'horizontal' ? 'Click once to add a horizontal price level' : 'Click two chart points to draw ' + label}>{label}</button>)}
-        <button className="icon-tool" onClick={() => { setManualLevels([]); setManualDrawings([]); setDrawingAnchor(null); setDrawingTool('none'); }}
-          disabled={!manualLevels.length && !manualDrawings.length} title="Clear saved drawings and horizontal levels">Clear</button>
+        {overlaysEnabled && <button className="icon-tool" onClick={() => { setManualLevels([]); setManualDrawings([]); setDrawingAnchor(null); setDrawingTool('none'); }}
+          disabled={!manualLevels.length && !manualDrawings.length} title="Clear saved drawings and horizontal levels">Clear</button>}
       </div>
     </div>
-    <div className="chart-legend"><span><i className="dot green"/> Bullish candle</span><span><i className="dot red"/> Bearish candle</span><span><i className="legend-zone"/> Order block</span><span><i className="legend-fvg"/> FVG</span><span><i className="legend-break"/> BOS / CHoCH</span>{reviewAnnotations.length > 0 && <span>Saved SMC review levels</span>}{indicators.ema20 && <span>EMA {indicatorSettings.emaFastPeriod}</span>}{indicators.ema50 && <span>EMA {indicatorSettings.emaSlowPeriod}</span>}{indicators.vwap && <span>Session VWAP</span>}{indicators.bollinger && <span>BB ({indicatorSettings.bollingerPeriod},{indicatorSettings.bollingerDeviations})</span>}</div>
+    <div className="chart-legend"><span><i className="dot green"/> Bullish candle</span><span><i className="dot red"/> Bearish candle</span>{overlaysEnabled && <><span><i className="legend-zone"/> Order block</span><span><i className="legend-fvg"/> FVG</span><span><i className="legend-break"/> BOS / CHoCH</span>{reviewAnnotations.length > 0 && <span>Saved SMC review levels</span>}</>}{indicators.ema20 && <span>EMA {indicatorSettings.emaFastPeriod}</span>}{indicators.ema50 && <span>EMA {indicatorSettings.emaSlowPeriod}</span>}{indicators.vwap && <span>Session VWAP</span>}{indicators.bollinger && <span>BB ({indicatorSettings.bollingerPeriod},{indicatorSettings.bollingerDeviations})</span>}</div>
     {drawingTool !== 'none' && <div className="chart-foot"><span>{drawingAnchor ? 'SECOND POINT · Click another candle/price point to finish the ' + drawingTool + '.' : drawingTool === 'horizontal' ? 'LEVEL TOOL · Click once inside the price area.' : drawingTool.toUpperCase() + ' TOOL · Click two points inside the price area.'}</span></div>}
     {crosshairCandle && <div className="chart-foot"><span>{crosshairCandle.time || 'Selected candle'} · O {Number(crosshairCandle.open).toFixed(2)} H {Number(crosshairCandle.high).toFixed(2)} L {Number(crosshairCandle.low).toFixed(2)} C {Number(crosshairCandle.close).toFixed(2)} · Cursor ₹{crosshair.price.toFixed(2)}</span></div>}
     {!crosshair && sharedCrosshairCandle && <div className="chart-foot"><span>SYNC · {sharedCrosshairCandle.time || 'Nearest candle'} · O {Number(sharedCrosshairCandle.open).toFixed(2)} H {Number(sharedCrosshairCandle.high).toFixed(2)} L {Number(sharedCrosshairCandle.low).toFixed(2)} C {Number(sharedCrosshairCandle.close).toFixed(2)}</span></div>}
     <svg className="price-svg" viewBox={'0 0 ' + w + ' ' + h} role="img" aria-label={stock.symbol + ' candlestick chart'}
       onMouseMove={updateCrosshair} onMouseLeave={() => { setCrosshair(null); onCrosshairTimeChange?.(null); }} onClick={handleChartClick}>
       {labels.map((value, index) => <g key={index}><line x1={left} x2={w - right + 4} y1={y(value)} y2={y(value)} stroke="#243040" strokeDasharray="3 5"/><text x={w - right + 9} y={y(value) + 4} fill="#718096" fontSize="10" fontFamily="DM Mono">{value.toFixed(2)}</text></g>)}
-      {showZones && <>
+      {overlaysEnabled && showZones && <>
         <line x1={left} x2={w - right} y1={y(stock.high)} y2={y(stock.high)} stroke="#d8a44e" strokeDasharray="5 4" opacity=".7"/>
         <text x={left + 8} y={y(stock.high) - 5} fill="#d8a44e" fontSize="9">REFERENCE HIGH</text>
         <line x1={left} x2={w - right} y1={y(stock.low)} y2={y(stock.low)} stroke="#6e9cff" strokeDasharray="5 4" opacity=".7"/>
@@ -511,7 +527,7 @@ export default function PriceChart({ stock, provider, sharedCrosshairTime = null
           </g>;
         })}
       </>}
-      {showZones && (structure?.fair_value_gaps || []).slice(-6).map((gap, index) => {
+      {overlaysEnabled && showZones && (structure?.fair_value_gaps || []).slice(-6).map((gap, index) => {
         const color = gap.side === 'bullish' ? '#d9b65d' : '#c18ae8';
         const topY = y(Math.max(gap.high, gap.low));
         const bottomY = y(Math.min(gap.high, gap.low));
@@ -556,7 +572,7 @@ export default function PriceChart({ stock, provider, sharedCrosshairTime = null
       <rect x={w - right + 4} y={priceLineY - 10} width="53" height="20" rx="4" fill="#537ee7"/>
       <text x={w - right + 30} y={priceLineY + 4} textAnchor="middle" fill="white" fontSize="10" fontFamily="DM Mono">{last.toFixed(2)}</text>
       {['09:15', '10:00', '11:00', '12:00', '13:00', '14:00', '15:30'].map((time, index) => <text key={time} x={left + index * ((w - left - right) / 6)} y={h - 5} fill="#64748b" fontSize="10" fontFamily="DM Mono">{time}</text>)}
-      {reviewAnnotations.map(annotation => {
+      {overlaysEnabled && reviewAnnotations.map(annotation => {
         const color = {
           ENTRY: '#61d6a5',
           INVALIDATION: '#ed7381',
@@ -570,7 +586,7 @@ export default function PriceChart({ stock, provider, sharedCrosshairTime = null
           <text x={left + 8} y={y(Number(annotation.price)) - 6} fill={color} fontSize="9">{'REVIEW ' + annotation.kind + ' · ' + Number(annotation.price).toFixed(2) + (annotation.label ? ' · ' + annotation.label : '')}</text>
         </g>;
       })}
-      {manualDrawings.map(drawing => {
+      {overlaysEnabled && manualDrawings.map(drawing => {
         const x1 = x(drawing.x1);
         const x2 = x(drawing.x2);
         const y1 = y(Number(drawing.p1));
@@ -601,7 +617,7 @@ export default function PriceChart({ stock, provider, sharedCrosshairTime = null
         }
         return null;
       })}
-      {manualLevels.map(level => <g key={level.id}>
+      {overlaysEnabled && manualLevels.map(level => <g key={level.id}>
         <line x1={left} x2={w - right} y1={y(level.price)} y2={y(level.price)} stroke="#e5a85f" strokeWidth="1.2" strokeDasharray="5 4"/>
         <text x={left + 8} y={y(level.price) - 5} fill="#e5a85f" fontSize="9">USER LEVEL {Number(level.price).toFixed(2)}</text>
       </g>)}
@@ -612,7 +628,9 @@ export default function PriceChart({ stock, provider, sharedCrosshairTime = null
         <circle cx={x(crosshair.index) + candleW / 2} cy={y(crosshairCandle.close)} r="3" fill="#d5deeb" stroke="#172033" strokeWidth="1"/>
       </>}
     </svg>
-    <div className="chart-foot"><span>{chartSource.toUpperCase()} OHLC DATA · {range} view · {structure?.summary?.trend || 'structure pending'}</span><span>Last close <b>₹{Number(last).toLocaleString('en-IN', { maximumFractionDigits: 2 })}</b></span></div>
+    {adjustmentMode === 'adjusted' && <div className="chart-adjustment-notice">Adjusted OHLC is active. Smart Money zones and saved drawings are hidden because they remain in raw-price coordinates.</div>}
+    <div className="chart-foot"><span>{chartSource.toUpperCase()} OHLC DATA · {range} view · {adjustmentPolicy?.mode || 'RAW_PROVIDER_OHLC'} · {structure?.summary?.trend || (overlaysEnabled ? 'structure pending' : 'price overlays hidden')}</span><span>Last close <b>₹{Number(last).toLocaleString('en-IN', { maximumFractionDigits: 2 })}</b></span></div>
+    {adjustmentPolicy?.skipped_events?.length > 0 && <p className="chart-pagination-error">{adjustmentPolicy.skipped_events.length} corporate-action event(s) were not adjusted. See the Corporate Actions workspace and adjustment details.</p>}
     {(hasMoreCandles || isLoadingOlder) && <div className="chart-pagination"><button onClick={loadOlderCandles} disabled={isLoadingOlder || !hasMoreCandles}>{isLoadingOlder ? 'Loading older candles…' : 'Load older candles'}</button><span>{candles.length.toLocaleString('en-IN')} candles loaded</span></div>}
     {olderCandlesError && <p className="chart-pagination-error">{olderCandlesError}</p>}
   </div>;
