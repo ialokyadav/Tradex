@@ -96,9 +96,9 @@ class LocalRiskCheckView(APIView):
                 stop_loss=float(request.data["stop_loss"]),
                 lot_size=int(request.data.get("lot_size", 1)),
                 daily_pnl=float(request.data.get("daily_pnl", 0)),
-                max_daily_loss=float(request.data.get("max_daily_loss", 0)),
+                max_daily_loss=(float(request.data["max_daily_loss"]) if request.data.get("max_daily_loss") not in (None, "") else None),
                 exposure=float(request.data.get("exposure", 0)),
-                max_exposure=float(request.data.get("max_exposure", 0)),
+                max_exposure=(float(request.data["max_exposure"]) if request.data.get("max_exposure") not in (None, "") else None),
                 side=str(request.data.get("side", "BUY")),
             )
             return Response(result)
