@@ -190,7 +190,10 @@ def _set_stream_status(**updates):
 
 def _broadcast_tick(channel_layer, payload):
     from asgiref.sync import async_to_sync
+    from .smart_money import record_live_tick
 
+    # Persist a bounded recent-tick window in shared cache for the scanner API.
+    record_live_tick(payload)
     async_to_sync(channel_layer.group_send)(
         market_tick_group_name(payload['instrument_key']),
         {'type': 'market.tick', 'payload': payload},
