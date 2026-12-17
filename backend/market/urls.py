@@ -3,7 +3,7 @@ from .views import (
     CandleView, HealthView, ReadinessView, InstitutionalActivityView, JournalDetailView, JournalView,
     MarketCalendarView, MarketSessionStatusView,
     MarketStreamStatusView,
-    MarketBreadthView, MarketInternalsView, ProviderHealthView, SectorHeatmapView,
+    MarketBreadthView, MarketInternalsView, ProviderHealthView, SectorHeatmapView, SmartMoneyPressureView,
     LoginView, LogoutView, MarketOrderFlowView, MarketStructureView, OrderBlockView, OverviewView, RegisterView, StockListView,
     WatchlistView,
 )
@@ -20,6 +20,7 @@ urlpatterns = [
     path('market/sector-heatmap/', SectorHeatmapView.as_view(), name='market-sector-heatmap'),
     path('market/overview/', OverviewView.as_view(), name='market-overview'),
     path('market/institutional/', InstitutionalActivityView.as_view(), name='market-institutional'),
+    path('market/smart-money-pressure/', SmartMoneyPressureView.as_view(), name='market-smart-money-pressure'),
     path('market/stocks/', StockListView.as_view(), name='market-stocks'),
     path('market/candles/<str:symbol>/', CandleView.as_view(), name='market-candles'),
     path('market/order-blocks/<str:symbol>/', OrderBlockView.as_view(), name='market-order-blocks'),
