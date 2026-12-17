@@ -1,0 +1,51 @@
+# TradeX Local AI Agent
+
+The local AI workspace uses Ollama on the same Mac as the Django API. Market scans continue to use TradeX's existing provider adapters; Ollama is used for explanations and chat, not as a source of market prices.
+
+## Install Ollama on macOS
+
+1. Install Ollama from the official macOS installer, or use Homebrew:
+
+   ```bash
+   brew install ollama
+   ```
+
+2. Start the local Ollama service:
+
+   ```bash
+   ollama serve
+   ```
+
+   If the Ollama desktop app is already running, this command may report that the service is already active.
+
+3. In another terminal, download the small model selected for the 8 GB MacBook Air configuration:
+
+   ```bash
+   ollama pull qwen2.5:3b
+   ```
+
+4. In the repository root, configure `.env`:
+
+   ```dotenv
+   OLLAMA_BASE_URL=http://127.0.0.1:11434
+   OLLAMA_MODEL=qwen2.5:3b
+   OLLAMA_TIMEOUT=45
+   ```
+
+5. Start Django and the Vite frontend as usual. Open **Local AI Agent** in the TradeX sidebar.
+
+## Capabilities in this foundation
+
+- Local Ollama availability and installed-model checks.
+- Authenticated chat routed to the local Ollama HTTP API.
+- Provider-backed equity scanning through the existing SMC scanner.
+- Upstox live option-contract screening when a supported option chain and fresh two-sided quotes are available.
+- Yahoo Finance equity scanning; Yahoo mode does not fabricate an option chain.
+- Risk sizing through the existing TradeX risk calculator.
+- Explicit scan evidence, source identity, and unavailable-data errors.
+
+## Execution safety
+
+The requested operating mode is automatic, but this foundation is deliberately **paper-only**. It does not submit broker orders. The existing Upstox Analytics Token is read-only. Real execution requires a separate order-enabled OAuth credential, an audited broker order adapter, instrument-master validation, live quote and market-session checks, idempotent order handling, position reconciliation, a persistent kill switch, loss/exposure/trade-count caps, and end-to-end tests against the broker's supported sandbox or a controlled test account.
+
+Do not expose the Ollama port or Django API to the public internet. Keep broker credentials in the root `.env` file, never in React or committed source. Ollama is local inference; market data still requires the selected provider's network connection.
