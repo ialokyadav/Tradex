@@ -3,6 +3,8 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from decimal import InvalidOperation
+import json
+from django.core.serializers.json import DjangoJSONEncoder
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 
@@ -165,7 +167,7 @@ def persist_agent_scan(user, scan, report, scope="MARKET_SCAN", symbols=None):
         interval=str(scan.get("equities", {}).get("interval") or "15min"),
         scan_scope=scope,
         symbols=list(symbols or []),
-        report=report,
+        report=json.loads(json.dumps(report, cls=DjangoJSONEncoder)),
     )
     report["scan_run_id"] = run.id
     return report
