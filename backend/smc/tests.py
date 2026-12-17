@@ -12,7 +12,7 @@ from PIL import Image
 
 from .engine import (
     _dealing_range, _equal_liquidity_pools, _session_liquidity, analyze_market_structure,
-    backtest_order_block_retests, calculate_indicators, normalize_candles,
+    backtest_order_block_retests, walk_forward_backtest_order_blocks, calculate_indicators, normalize_candles,
 )
 from .services import scan_market
 from .models import SMCReview, SMCReviewEvidence, SavedSMCScan
@@ -58,6 +58,30 @@ class PredictiveZoneTests(SimpleTestCase):
         self.assertIsNone(result["probability"])
         self.assertFalse(result["confirmed"])
         self.assertIn("confirmation_required", result)
+
+
+class WalkForwardBacktestTests(SimpleTestCase):
+    def test_holdout_is_chronological_and_test_signals_start_at_split(self):
+        rows = sample_candles()
+        with patch("smc.engine.normalize_candles", return_value=(rows, 0)), \
+             patch("smc.engine.backtest_order_block_retests", side_effect=[
+                 {"summary": {"trades": 1}}, {"summary": {"trades": 2}}
+             ]) as backtest:
+            result = walk_forward_backtest_order_blocks(rows, train_fraction=0.7)
+        split = int(len(rows) * 0.7)
+        self.assertEqual(result["split_index"], split)
+        self.assertEqual(result["train_candles"], split)
+        self.assertEqual(result["test_candles"], len(rows) - split)
+        self.assertEqual(backtest.call_args_list[0].args[0], rows[:split])
+        self.assertEqual(backtest.call_args_list[1].args[0], rows)
+        self.assertEqual(backtest.call_args_list[1].kwargs["signal_start_index"], split)
+        self.assertEqual(result["test"]["summary"]["trades"], 2)
+
+    def test_holdout_rejects_invalid_train_fraction(self):
+        rows = sample_candles()
+        with patch("smc.engine.normalize_candles", return_value=(rows, 0)):
+            with self.assertRaises(ValueError):
+                walk_forward_backtest_order_blocks(rows, train_fraction=0.4)
 
 
 class MultiTimeframeConfluenceTests(SimpleTestCase):
