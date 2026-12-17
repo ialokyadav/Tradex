@@ -27,6 +27,7 @@ class Command(BaseCommand):
             help='Historical candle interval for the live check.',
         )
         parser.add_argument('--require-redis', action='store_true', help='Fail unless Redis cache and Redis Channels both pass.')
+        parser.add_argument('--require-stream', action='store_true', help='Fail unless Upstox token, Redis Channels and stream instrument keys are configured.')
 
     def handle(self, *args, **options):
         passed = 0
@@ -95,7 +96,7 @@ class Command(BaseCommand):
         stream_keys = list(getattr(settings, 'TRADEX_STREAM_INSTRUMENT_KEYS', []) or [])
         if token_configured and redis_url and stream_keys and channel_backend.startswith('channels_redis.core.RedisChannelLayer'):
             report('PASS', 'Streaming prerequisites', f'Credentials, Redis Channels and {len(stream_keys)} allowlisted instrument key(s) are configured.')
-        elif options['require_redis']:
+        elif options['require_stream']:
             report('FAIL', 'Streaming prerequisites', 'Set UPSTOX_ACCESS_TOKEN, REDIS_URL, Redis Channels and TRADEX_STREAM_INSTRUMENT_KEYS.')
         else:
             report('SKIP', 'Streaming prerequisites', 'Configure Upstox credentials, Redis and allowlisted instrument keys to run the stream worker.')
