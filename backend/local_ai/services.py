@@ -102,16 +102,19 @@ def scan_provider_market(provider_name="upstox", interval="15min", symbols=None,
         "detail": "The selected provider does not expose a supported live options chain in TradeX.",
     }
     if provider_name == "upstox":
-        chain = enrich_option_chain_quotes(get_option_chain("upstox"))
-        options = {"available": True, **scan_option_chain(
-            chain,
-            scan_type="all",
-            min_oi=float(os.getenv("TRADEX_OPTIONS_MIN_OPEN_INTEREST", "1000")),
-            min_volume=float(os.getenv("TRADEX_OPTIONS_MIN_VOLUME", "100")),
-            max_spread_percent=float(os.getenv("TRADEX_OPTIONS_MAX_SPREAD_PERCENT", "5")),
-            max_quote_age_seconds=float(os.getenv("TRADEX_OPTIONS_MAX_QUOTE_AGE_SECONDS", "60")),
-            limit=20,
-        )}
+        try:
+            chain = enrich_option_chain_quotes(get_option_chain("upstox"))
+            options = {"available": True, **scan_option_chain(
+                chain,
+                scan_type="all",
+                min_oi=float(os.getenv("TRADEX_OPTIONS_MIN_OPEN_INTEREST", "1000")),
+                min_volume=float(os.getenv("TRADEX_OPTIONS_MIN_VOLUME", "100")),
+                max_spread_percent=float(os.getenv("TRADEX_OPTIONS_MAX_SPREAD_PERCENT", "5")),
+                max_quote_age_seconds=float(os.getenv("TRADEX_OPTIONS_MAX_QUOTE_AGE_SECONDS", "60")),
+                limit=20,
+            )}
+        except MarketDataError as exc:
+            options = {"available": False, "source": "upstox", "results": [], "detail": str(exc)}
     return {"provider": provider_name, "equities": equity, "options": options}
 
 
