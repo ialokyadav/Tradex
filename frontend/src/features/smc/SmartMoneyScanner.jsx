@@ -468,6 +468,7 @@ export default function SmartMoneyScanner({ provider, stocks = [], onOpenChart }
 
   const summary = analysis?.summary || {};
   const indicators = analysis?.indicators || {};
+  const earlyWarning = analysis?.early_warning || {};
 
   return <div className="smc-page">
     <section className="panel smart-money-panel">
@@ -565,6 +566,25 @@ export default function SmartMoneyScanner({ provider, stocks = [], onOpenChart }
           <Metric label="VOLUME PROFILE NODES" value={(indicators.volume_profile_high_volume_nodes || []).map(item => money(item.price)).join(' · ') || '—'} note="12-bin volume-weighted typical-price approximation"/>
           <Metric label="SUPPORT" value={money(summary.support)} note="Nearest confirmed swing low"/>
           <Metric label="RESISTANCE" value={money(summary.resistance)} note="Nearest confirmed swing high"/>
+        </div>
+        <section className={`smc-prediction-watch ${earlyWarning.direction || 'neutral'}`}>
+          <div>
+            <small>PRE-MOVE WATCH · RULE-BASED</small>
+            <strong>{(earlyWarning.event || 'WAIT').replaceAll('_', ' ')}</strong>
+            <span>{(earlyWarning.reasons || ['Waiting for a qualifying setup.']).join(' · ')}</span>
+          </div>
+          <div className="smc-watch-meta">
+            <b>{earlyWarning.compression ? 'RANGE COMPRESSION' : 'NO COMPRESSION'}</b>
+            <span>{earlyWarning.nearest_resistance ? 'Resistance ' + money(earlyWarning.nearest_resistance.midpoint) : 'Resistance unavailable'}</span>
+            <span>{earlyWarning.nearest_support ? 'Support ' + money(earlyWarning.nearest_support.midpoint) : 'Support unavailable'}</span>
+          </div>
+          <p>{earlyWarning.confirmation_required || 'Wait for price and volume confirmation. This watch state is not a trade entry.'}</p>
+        </section>
+        <div className="smart-money-grid smc-zone-grid">
+          <EventList title="SUPPORT ZONES" subtitle="Confirmed swing-low clusters · nearest first" rows={analysis.support_zones} renderRow={(zone, index) =>
+            <p key={'support-zone-' + index}><i className="smart-bull-dot"/><strong>{zone.touches} TOUCHES</strong><span>{money(zone.low)} – {money(zone.high)}</span><em>{zone.distance_atr} ATR</em></p>}/>
+          <EventList title="RESISTANCE ZONES" subtitle="Confirmed swing-high clusters · nearest first" rows={analysis.resistance_zones} renderRow={(zone, index) =>
+            <p key={'resistance-zone-' + index}><i className="smart-bear-dot"/><strong>{zone.touches} TOUCHES</strong><span>{money(zone.low)} – {money(zone.high)}</span><em>{zone.distance_atr} ATR</em></p>}/>
         </div>
         <div className="smart-money-grid">
           <EventList title="ORDER BLOCKS" subtitle="Fresh / mitigated / invalidated" rows={analysis.order_blocks} renderRow={(zone, index) =>

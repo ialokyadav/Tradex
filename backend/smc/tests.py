@@ -37,6 +37,29 @@ def sample_candles():
     return rows
 
 
+class PredictiveZoneTests(SimpleTestCase):
+    def test_price_zone_clustering_uses_confirmed_pivots_and_returns_ranked_zones(self):
+        from .engine import _cluster_price_zones
+        pivots = [
+            {"price": 100.0, "time": "a"},
+            {"price": 100.1, "time": "b"},
+            {"price": 105.0, "time": "c"},
+        ]
+        zones = _cluster_price_zones(pivots, "support", 101.0, 2.0)
+        self.assertTrue(zones)
+        self.assertEqual(zones[0]["touches"], 2)
+        self.assertEqual(zones[0]["side"], "support")
+        self.assertIn(zones[0]["status"], ("near", "active"))
+
+    def test_early_warning_never_claims_probability_or_confirmation(self):
+        from .engine import _early_warning, _true_ranges
+        rows, _ = normalize_candles(sample_candles())
+        result = _early_warning(rows, "range", "neutral", [], [], 2.0, _true_ranges(rows))
+        self.assertIsNone(result["probability"])
+        self.assertFalse(result["confirmed"])
+        self.assertIn("confirmation_required", result)
+
+
 class CandleValidationTests(SimpleTestCase):
     def test_invalid_and_duplicate_candles_are_rejected_not_filled(self):
         candles = sample_candles()
