@@ -924,9 +924,13 @@ class UpstoxMarketDataProvider:
     def candles(self, symbol, interval='15min', outputsize=60, before=None):
         self._require_token()
         instruments = self._instruments()
-        instrument_key = instruments.get(symbol.upper())
+        normalized_symbol = str(symbol or '').strip().upper()
+        # Index instruments are sometimes omitted from, or named differently in,
+        # the daily tradable-instrument master. Use Upstox's documented stable
+        # index keys as the canonical fallback; never guess derivative contract keys.
+        instrument_key = instruments.get(normalized_symbol) or self.index_keys.get(normalized_symbol)
         if not instrument_key:
-            raise MarketDataError(f'No Upstox instrument key found for {symbol.upper()}.')
+            raise MarketDataError(f'No Upstox instrument key found for {normalized_symbol}.')
         interval_parts = {
             '1min': ('minutes', 1, 30, 1),
             '5min': ('minutes', 5, 30, 6),
