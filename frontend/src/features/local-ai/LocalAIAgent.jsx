@@ -338,7 +338,7 @@ export default function LocalAIAgent({ apiBase = '', provider = 'upstox', user, 
         <div className="local-ai-quick-prompts">
           <button type="button" onClick={() => setPrompt('Explain the strongest setups in my latest scan, including evidence, invalidation and reasons to avoid a trade.')}>Explain scan</button>
           <button type="button" onClick={() => setPrompt('Review my current paper positions, unrealized risk and exposure. Flag any risk-limit concerns.')}>Review paper risk</button>
-          <button type="button" onClick={() => setPrompt('Explain what additional confirmation is needed before taking a NIFTY options trade. Do not invent live option data.')}>Options checklist</button>
+          <button type="button" onClick={() => setPrompt('Explain my latest CE/PE/NO TRADE recommendation, its contract-quality evidence, invalidation and reasons to abstain.')}>Options checklist</button>
         </div>
         <form className="local-ai-chat-form" onSubmit={sendMessage}><input value={prompt} onChange={event => setPrompt(event.target.value)} placeholder="Ask TradeX AI…" maxLength={2000} disabled={!modelInstalled}/><button className="primary-btn" disabled={busy || !prompt.trim() || !modelInstalled}><Send size={15}/></button></form>
       </section>
