@@ -11,6 +11,27 @@ from django.core.management.base import BaseCommand, CommandError
 from market.services import MarketDataError, get_provider
 
 
+def _valid_ohlc_candle(candle):
+    """Return whether a provider candle has finite, positive and internally consistent OHLC prices."""
+    if not isinstance(candle, dict):
+        return False
+
+    prices = {}
+    for field in ('open', 'high', 'low', 'close'):
+        value = candle.get(field)
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return False
+        value = float(value)
+        if not math.isfinite(value) or value <= 0:
+            return False
+        prices[field] = value
+
+    return (
+        prices['high'] >= max(prices['open'], prices['close'], prices['low'])
+        and prices['low'] <= min(prices['open'], prices['close'], prices['high'])
+    )
+
+
 class Command(BaseCommand):
     help = (
         'Run a read-only TradeX preflight. Optional --live checks Upstox REST quotes/candles; '
@@ -132,19 +153,16 @@ class Command(BaseCommand):
 
                 try:
                     candles = provider.candles(symbol, options['interval'], 10)
-                    required = ('open', 'high', 'low', 'close')
-                    valid = [
-                        candle for candle in candles
-                        if isinstance(candle, dict)
-                        and all(
-                            isinstance(candle.get(field), (int, float))
-                            and math.isfinite(float(candle[field]))
-                            for field in required
-                        )
-                    ]
+                    valid = [candle for candle in candles if _valid_ohlc_candle(candle)]
+                    rejected = max(len(candles) - len(valid), 0)
                     if not valid:
-                        raise MarketDataError(f'Upstox returned no valid OHLC candles for {symbol}.')
-                    report('PASS', 'Upstox historical candles', f'Received {len(valid)} valid {options["interval"]} OHLC candle(s) for {symbol}.')
+                        raise MarketDataError(f'Upstox returned no internally consistent OHLC candles for {symbol}.')
+                    detail = f'Received {len(valid)} valid {options["interval"]} OHLC candle(s) for {symbol}.'
+                    if rejected:
+                        detail += f' Rejected {rejected} malformed candle(s).'
+                        report('FAIL', 'Upstox historical candles', detail)
+                    else:
+                        report('PASS', 'Upstox historical candles', detail)
                 except MarketDataError as exc:
                     report('FAIL', 'Upstox historical candles', str(exc))
                 except Exception as exc:
