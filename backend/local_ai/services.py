@@ -16,7 +16,6 @@ def ollama_config():
     return {
         "base_url": os.getenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434").rstrip("/"),
         "model": os.getenv("OLLAMA_MODEL", "qwen2.5:3b").strip(),
-        "timeout": min(max(float(os.getenv("OLLAMA_TIMEOUT", "45")), 5), 120),
     }
 
 
@@ -70,7 +69,7 @@ def ask_ollama(message, context=None):
                 ],
                 "options": {"temperature": 0.1, "num_ctx": 4096},
             },
-            timeout=config["timeout"],
+            timeout=120,
         )
         response.raise_for_status()
         payload = response.json()
