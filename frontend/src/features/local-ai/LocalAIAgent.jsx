@@ -190,7 +190,7 @@ export default function LocalAIAgent({ apiBase = '', provider = 'upstox', user, 
     </section>
 
     <div className="local-ai-status-grid">
-      <div className="local-ai-status-card"><Cpu size={17}/><span>LOCAL MODEL</span><b>{!ollama?.available ? 'Not connected' : modelInstalled ? 'Installed' : 'Model missing'}</b><small>{selectedModel || ollama?.configured_model || 'Checking model…'}</small></div>
+      <div className="local-ai-status-card"><Cpu size={17}/><span>LOCAL MODEL</span><b>{!ollama?.available ? 'Not connected' : modelInstalled ? 'Installed' : 'Model missing'}</b><small>{selectedModel || ollama?.configured_model || 'Checking model…'}</small><button type="button" className="local-ai-refresh-model" onClick={() => { refreshStatus(); loadPaperState(); }}>Refresh local AI</button></div>
       <div className="local-ai-status-card"><Activity size={17}/><span>MARKET DATA</span><b>{provider === 'upstox' ? 'Upstox selected' : 'Yahoo Finance selected'}</b><small>No synthetic prices · source errors stay visible</small></div>
       <div className="local-ai-status-card"><ShieldCheck size={17}/><span>EXECUTION</span><b className="warning-text">Paper only</b><small>Automatic live orders are locked</small></div>
     </div>
