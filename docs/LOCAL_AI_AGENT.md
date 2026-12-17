@@ -39,7 +39,7 @@ Authenticated chat sessions are stored in the TradeX database and scoped to the 
 
 ## Capabilities in this foundation
 
-- Local Ollama availability and installed-model checks.
+- Local Ollama availability and installed-model checks, with per-user selection from already installed local models.
 - Authenticated chat routed to the local Ollama HTTP API, with per-user persistent conversation history.
 - Provider-backed equity scanning through the existing SMC scanner.
 - Upstox live option-contract screening when a supported option chain and fresh two-sided quotes are available.
