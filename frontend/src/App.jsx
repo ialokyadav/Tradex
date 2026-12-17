@@ -645,7 +645,7 @@ function CorporateActionsPage({ provider, stocks }) {
         </article>)}
       </div>}
     </section>
-    <p className="local-note">Corporate-action events are provider-reported and may be incomplete or revised. This timeline does not adjust OHLC candles. Historical prices remain provider-native and unadjusted; do not compare across split or dividend dates without accounting for the event.</p>
+    <p className="local-note">Corporate-action events are provider-reported and may be incomplete or revised. This timeline is informational; use the chart Raw / Adjusted selector for OHLC adjustment. Yahoo uses provider auto-adjusted prices, while Upstox adjusts supported split, bonus and cash-dividend events and reports skipped actions.</p>
   </>;
 }
 
