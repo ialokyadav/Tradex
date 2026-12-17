@@ -708,6 +708,11 @@ def backtest_order_block_retests(
             if key in seen:
                 continue
             seen.add(key)
+            # A zone is actionable only while it is still fresh at the signal candle.
+            # The first retest must occur strictly after this point-in-time observation.
+            if zone.get("status") != "fresh":
+                continue
+            signal_index = end
             side = zone["side"]
             entry = (zone["low"] + zone["high"]) / 2
             stop = zone["low"] if side == "bullish" else zone["high"]
@@ -716,7 +721,7 @@ def backtest_order_block_retests(
                 continue
             target = entry + risk * rr if side == "bullish" else entry - risk * rr
             outcome, exit_price, exit_index = "open", None, None
-            start_index = zone["break_index"] + 1
+            start_index = max(signal_index + 1, zone["break_index"] + 1)
             entry_index = None
             for index in range(start_index, min(len(rows), start_index + hold)):
                 candle = rows[index]
@@ -766,6 +771,8 @@ def backtest_order_block_retests(
                 "outcome": outcome, "r_multiple": gross_r,
                 "gross_r_multiple": round(gross_r, 4) if gross_r is not None else None,
                 "net_r_multiple": round(net_r, 4) if net_r is not None else None,
+                "signal_index": signal_index,
+                "signal_time": rows[signal_index]["time"],
                 "entry_index": entry_index, "exit_index": exit_index,
                 "quantity_units": quantity_units, "position_size_status": size_status,
                 "gross_pnl": round(gross_pnl, 2) if gross_pnl is not None else None,
@@ -779,6 +786,15 @@ def backtest_order_block_retests(
     gross_expectancy = sum(trade["gross_r_multiple"] for trade in closed) / len(closed) if closed else None
     net_expectancy = sum(trade["net_r_multiple"] for trade in closed) / len(closed) if closed else None
     net_positive = sum(1 for trade in closed if (trade["net_pnl"] or 0) > 0)
+    net_r_values = [trade["net_r_multiple"] for trade in closed]
+    gross_winners = [trade["net_r_multiple"] for trade in closed if trade["net_r_multiple"] > 0]
+    gross_losers = [trade["net_r_multiple"] for trade in closed if trade["net_r_multiple"] < 0]
+    profit_factor = sum(gross_winners) / abs(sum(gross_losers)) if gross_losers else (float("inf") if gross_winners else None)
+    running_r = peak_r = max_drawdown_r = 0.0
+    for value in net_r_values:
+        running_r += value
+        peak_r = max(peak_r, running_r)
+        max_drawdown_r = max(max_drawdown_r, peak_r - running_r)
     return {
         "trades": trades[-200:],
         "summary": {
@@ -790,6 +806,8 @@ def backtest_order_block_retests(
             "expectancy_r": round(net_expectancy, 3) if net_expectancy is not None else None,
             "net_positive_trades": net_positive,
             "net_win_rate": round(net_positive / len(closed) * 100, 2) if closed else None,
+            "profit_factor": round(profit_factor, 3) if profit_factor is not None and isfinite(profit_factor) else ("infinite" if profit_factor == float("inf") else None),
+            "max_drawdown_r": round(max_drawdown_r, 3) if closed else None,
             "total_gross_pnl": round(sum(trade["gross_pnl"] or 0 for trade in closed), 2),
             "total_estimated_costs": round(sum(trade["estimated_costs"] or 0 for trade in closed), 2),
             "total_net_pnl": round(sum(trade["net_pnl"] or 0 for trade in closed), 2),
