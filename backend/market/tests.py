@@ -33,6 +33,31 @@ class UpstoxMarketDataTests(SimpleTestCase):
             with self.assertRaisesMessage(MarketDataError, 'UPSTOX_ACCESS_TOKEN is not configured.'):
                 provider._request('https://api.upstox.com/v2/market-quote/quotes')
 
+    def test_nifty50_candles_use_canonical_upstox_index_key_when_master_alias_is_missing(self):
+        provider = UpstoxMarketDataProvider()
+        provider.access_token = 'test-token'
+        provider._instruments = lambda: {'BANK NIFTY': 'NSE_INDEX|Nifty Bank'}
+        requested = {}
+        provider._request = lambda url, *args, **kwargs: requested.update({'url': url}) or {
+            'candles': [['2026-12-18T09:15:00+05:30', 25000, 25010, 24990, 25005, 1000]]
+        }
+
+        candles = provider.candles('NIFTY 50', interval='15min', outputsize=10)
+
+        self.assertIn('NSE_INDEX%7CNifty%2050', requested['url'])
+        self.assertEqual(candles[0]['close'], 25005.0)
+
+    def test_nifty50_candles_still_prefer_provider_master_key_when_present(self):
+        provider = UpstoxMarketDataProvider()
+        provider.access_token = 'test-token'
+        provider._instruments = lambda: {'NIFTY 50': 'NSE_INDEX|Nifty 50 custom'}
+        requested = {}
+        provider._request = lambda url, *args, **kwargs: requested.update({'url': url}) or {'candles': []}
+
+        provider.candles('NIFTY 50', interval='15min', outputsize=10)
+
+        self.assertIn('NSE_INDEX%7CNifty%2050%20custom', requested['url'])
+
     def test_overview_uses_provider_quotes_instead_of_sample_prices(self):
         provider = UpstoxMarketDataProvider()
         instrument_keys = {
