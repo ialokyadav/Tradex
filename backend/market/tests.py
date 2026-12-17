@@ -1562,3 +1562,84 @@ class CorporateActionsAPITests(SimpleTestCase):
         )
         self.assertEqual(response.status_code, 400)
         get_provider_mock.assert_not_called()
+
+
+class AdjustedCandleTests(SimpleTestCase):
+    def setUp(self):
+        cache.clear()
+
+    def tearDown(self):
+        cache.clear()
+
+    def test_upstox_adjusts_pre_ex_date_split_bonus_and_dividend_candles(self):
+        provider = UpstoxMarketDataProvider()
+        provider.access_token = 'test-token'
+        raw = [
+            {'time': '2025-01-01T09:15:00+05:30', 'open': 100.0, 'high': 101.0, 'low': 99.0, 'close': 100.0, 'volume': 10},
+            {'time': '2025-02-01T09:15:00+05:30', 'open': 50.0, 'high': 51.0, 'low': 49.0, 'close': 50.0, 'volume': 20},
+            {'time': '2025-03-01T09:15:00+05:30', 'open': 25.0, 'high': 26.0, 'low': 24.0, 'close': 25.0, 'volume': 40},
+            {'time': '2025-04-01T09:15:00+05:30', 'open': 24.5, 'high': 25.0, 'low': 24.0, 'close': 24.5, 'volume': 80},
+        ]
+        provider.candles = lambda *args, **kwargs: raw
+        provider.corporate_actions = lambda symbol: {'events': [
+            {'event_type': 'SPLIT', 'name': 'Split', 'date': '2025-02-01', 'ratio': '2:1', 'amount': None},
+            {'event_type': 'BONUS', 'name': 'Bonus', 'date': '2025-03-01', 'ratio': '1:1', 'amount': None},
+            {'event_type': 'DIVIDEND', 'name': 'Dividend', 'date': '2025-04-01', 'ratio': None, 'amount': 1.0},
+            {'event_type': 'RIGHTS', 'name': 'Rights issue', 'date': '2025-03-15', 'ratio': '1:5', 'amount': None},
+        ]}
+        provider._daily_close_before = lambda symbol, ex_date: 50.0
+
+        result = provider.adjusted_candles('SBIN', '1day', 10)
+
+        self.assertAlmostEqual(result['candles'][0]['close'], 24.5)
+        self.assertEqual(result['candles'][0]['volume'], 40)
+        self.assertAlmostEqual(result['candles'][1]['close'], 24.5)
+        self.assertEqual(result['candles'][1]['volume'], 40)
+        self.assertAlmostEqual(result['candles'][2]['close'], 24.5)
+        self.assertEqual(result['candles'][2]['volume'], 40)
+        self.assertAlmostEqual(result['candles'][3]['close'], 24.5)
+        self.assertEqual(result['candles'][3]['volume'], 80)
+        self.assertEqual(len(result['adjustment']['applied_events']), 3)
+        self.assertEqual(len(result['adjustment']['skipped_events']), 1)
+
+    def test_yahoo_adjusted_candles_request_provider_auto_adjustment(self):
+        provider = YahooFinanceProvider()
+        frame = pd.DataFrame({
+            'Open': [98.0], 'High': [101.0], 'Low': [97.0], 'Close': [100.0], 'Volume': [1000],
+        }, index=pd.to_datetime(['2025-01-01']))
+        history = Mock(return_value=(Mock(), frame))
+        provider._history = history
+
+        candles = provider.candles('ADJUSTTEST', '1day', 10, adjustment='adjusted')
+
+        self.assertEqual(len(candles), 1)
+        self.assertTrue(history.call_args.kwargs['auto_adjust'])
+
+    @patch('market.views.get_provider')
+    def test_candle_endpoint_returns_adjustment_policy(self, get_provider_mock):
+        provider = get_provider_mock.return_value
+        provider.name = 'upstox'
+        provider.adjusted_candles.return_value = {
+            'candles': [{
+                'time': '2025-01-01T09:15:00+05:30',
+                'open': 10.0, 'high': 11.0, 'low': 9.0, 'close': 10.0, 'volume': 100,
+            }],
+            'adjustment': {
+                'mode': 'UPSTOX_SPLIT_BONUS_DIVIDEND_ADJUSTED',
+                'applied_events': [{'date': '2025-02-01', 'type': 'SPLIT'}],
+                'skipped_events': [],
+                'note': 'test adjustment',
+            },
+        }
+
+        response = APIClient().get('/api/market/candles/SBIN/?provider=upstox&adjustment=adjusted')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['adjustment_policy']['mode'], 'UPSTOX_SPLIT_BONUS_DIVIDEND_ADJUSTED')
+        provider.adjusted_candles.assert_called_once_with('SBIN', '15min', 180, before=None)
+
+    @patch('market.views.get_provider')
+    def test_candle_endpoint_rejects_unknown_adjustment_mode(self, get_provider_mock):
+        response = APIClient().get('/api/market/candles/SBIN/?adjustment=total_return')
+        self.assertEqual(response.status_code, 400)
+        get_provider_mock.assert_not_called()
