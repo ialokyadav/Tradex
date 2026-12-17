@@ -405,7 +405,7 @@ Backups include the Django database fixture, `MEDIA_ROOT` and local `ai_options/
 
 ## Local AI Agent
 
-See [Local AI Agent setup and execution safety](docs/LOCAL_AI_AGENT.md) to install Ollama, pull the lightweight local model, and enable the private TradeX assistant. The agent uses the existing Upstox/Yahoo data adapters and remains paper-only until a separate, tested broker execution layer is enabled.
+See [Local AI Agent setup and execution safety](docs/LOCAL_AI_AGENT.md) to install Ollama, pull the lightweight local model, and enable the private TradeX assistant. The agent uses the existing Upstox/Yahoo data adapters, private persistent Ollama chat, and opt-in equity paper execution. Live broker orders remain disabled.
 
 
 ## Automatic paper trading
