@@ -60,3 +60,22 @@ The optional automatic paper executor is disabled by default and requires an exp
 The requested operating mode is automatic, but this foundation is deliberately **paper-only**. It does not submit broker orders. The existing Upstox Analytics Token is read-only. Real execution requires a separate order-enabled OAuth credential, an audited broker order adapter, instrument-master validation, live quote and market-session checks, idempotent order handling, position reconciliation, a persistent kill switch, loss/exposure/trade-count caps, and end-to-end tests against the broker's supported sandbox or a controlled test account.
 
 Do not expose the Ollama port or Django API to the public internet. Keep broker credentials in the root `.env` file, never in React or committed source. Ollama is local inference; market data still requires the selected provider's network connection.
+
+
+## Scheduled watchlist monitoring
+
+Monitoring is disabled by default. Enable **Scheduled AI watchlist scans** in the Local AI risk/settings panel, choose Upstox or Yahoo Finance, select a candle timeframe, and set a minimum setup score. Save the settings.
+
+The Django management command can be run manually from the backend directory:
+
+```bash
+python manage.py scan_ai_watchlists
+```
+
+To run it every five minutes on a private Mac, add a cron entry (replace the repository and virtual-environment paths):
+
+```cron
+*/5 * * * * cd /path/to/Tradex/backend && /path/to/Tradex/backend/.venv/bin/python manage.py scan_ai_watchlists
+```
+
+The cron cadence controls how often scans are run; the selected timeframe controls which candle interval is analyzed. The command only processes users who enabled monitoring and have saved watchlist symbols. It persists each report in private scan history. It does not require Ollama to be online. Simulated entries are created only if the separate automatic paper-trading setting is enabled and all paper-risk gates pass. Live broker orders are never submitted.
