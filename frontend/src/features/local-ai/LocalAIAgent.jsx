@@ -22,6 +22,9 @@ export default function LocalAIAgent({ apiBase = '', provider = 'upstox', user, 
   const [modelInstalled, setModelInstalled] = useState(false);
   const [scanHistory, setScanHistory] = useState([]);
   const [scanHistoryBusy, setScanHistoryBusy] = useState(false);
+  const [optionRecommendation, setOptionRecommendation] = useState(null);
+  const [optionsBusy, setOptionsBusy] = useState(false);
+  const [optionsError, setOptionsError] = useState('');
 
   const token = useMemo(() => localStorage.getItem('tradex_token') || '', [user]);
   const headers = { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Token ' + token } : {}) };
@@ -168,6 +171,21 @@ export default function LocalAIAgent({ apiBase = '', provider = 'upstox', user, 
   useEffect(() => { refreshStatus(); }, []);
   useEffect(() => { loadPaperState(); }, [user, token]);
 
+  async function runOptionsIntelligence() {
+    setOptionsBusy(true);
+    setOptionsError('');
+    try {
+      const query = '?provider=' + encodeURIComponent(provider) + '&interval=' + encodeURIComponent(scanInterval);
+      const response = await fetch(apiBase + '/api/options/ai/recommendation/' + query, { cache: 'no-store' });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok && data.signal !== 'NO TRADE') throw new Error(data.detail || 'Options intelligence is unavailable.');
+      setOptionRecommendation(data);
+    } catch (err) {
+      setOptionRecommendation(null);
+      setOptionsError(err.message);
+    } finally { setOptionsBusy(false); }
+  }
+
   async function runAgent() {
     if (!user || !token) { onLogin?.(); return; }
     setBusy(true); setError('');
@@ -204,7 +222,7 @@ export default function LocalAIAgent({ apiBase = '', provider = 'upstox', user, 
       const data = await request('/api/local-ai/chat/', {
         message,
         conversation_id: conversationId,
-        context: { provider: report?.provider || provider, scan_scope: report?.scan_scope || 'MARKET_SCAN', symbols_scanned: report?.symbols_scanned || [], candidates: report?.equity_candidates || [], option_contracts: report?.option_contracts || [], paper_positions: positions },
+        context: { provider: report?.provider || provider, scan_scope: report?.scan_scope || 'MARKET_SCAN', symbols_scanned: report?.symbols_scanned || [], candidates: report?.equity_candidates || [], option_contracts: report?.option_contracts || [], paper_positions: positions, option_recommendation: optionRecommendation },
       });
       setConversationId(data.conversation_id);
       setMessages(items => [...items, (data.messages || []).slice(-1)[0] || { role: 'assistant', content: data.answer, model: data.model }]);
@@ -320,11 +338,40 @@ export default function LocalAIAgent({ apiBase = '', provider = 'upstox', user, 
         <div className="local-ai-quick-prompts">
           <button type="button" onClick={() => setPrompt('Explain the strongest setups in my latest scan, including evidence, invalidation and reasons to avoid a trade.')}>Explain scan</button>
           <button type="button" onClick={() => setPrompt('Review my current paper positions, unrealized risk and exposure. Flag any risk-limit concerns.')}>Review paper risk</button>
-          <button type="button" onClick={() => setPrompt('Explain what additional confirmation is needed before taking a NIFTY options trade. Do not invent live option data.')}>Options checklist</button>
+          <button type="button" onClick={() => setPrompt('Explain my latest CE/PE/NO TRADE recommendation, its contract-quality evidence, invalidation and reasons to abstain.')}>Options checklist</button>
         </div>
         <form className="local-ai-chat-form" onSubmit={sendMessage}><input value={prompt} onChange={event => setPrompt(event.target.value)} placeholder="Ask TradeX AI…" maxLength={2000} disabled={!modelInstalled}/><button className="primary-btn" disabled={busy || !prompt.trim() || !modelInstalled}><Send size={15}/></button></form>
       </section>
     </div>
+    <section className="panel local-ai-options-intelligence">
+      <div className="panel-heading"><div><h3><BrainCircuit size={15}/> NIFTY Options Intelligence</h3><p>Directional model + live contract quality gates · recommendation only</p></div><span className="side-pill neutral">{provider.toUpperCase()}</span></div>
+      <div className="local-ai-options-intelligence-body">
+        <div className="local-ai-options-intelligence-actions">
+          <small>Uses the selected provider and timeframe ({scanInterval}). Yahoo mode returns NO TRADE when no supported live NSE option chain is available.</small>
+          <button className="primary-btn" onClick={runOptionsIntelligence} disabled={optionsBusy}>{optionsBusy ? <RefreshCw size={14} className="spin"/> : <Activity size={14}/>} {optionsBusy ? 'Evaluating…' : 'Evaluate NIFTY options'}</button>
+        </div>
+        {optionsError && <div className="local-ai-error"><CircleAlert size={14}/>{optionsError}</div>}
+        {optionRecommendation && <div className="local-ai-option-recommendation">
+          <div className="local-ai-option-signal-head"><div><b>{optionRecommendation.signal || 'NO TRADE'}</b><small>{optionRecommendation.status || 'UNAVAILABLE'}</small></div><span className="side-pill neutral">{optionRecommendation.execution || 'RECOMMENDATION ONLY'}</span></div>
+          <p>{optionRecommendation.reason || optionRecommendation.detail || 'No valid directional recommendation was returned.'}</p>
+          {optionRecommendation.option && <div className="local-ai-option-contract">
+            <div><small>CONTRACT</small><b>{optionRecommendation.option.strike} {optionRecommendation.option.type} · {optionRecommendation.option.expiry || 'Expiry unavailable'}</b></div>
+            <div><small>INSTRUMENT</small><b>{optionRecommendation.option.instrument_key}</b></div>
+            <div><small>ENTRY · ASK</small><b>{money(optionRecommendation.entry)}</b></div>
+            <div><small>STOP LOSS</small><b>{money(optionRecommendation.stop_loss)}</b></div>
+            <div><small>RISK / UNIT</small><b>{money(optionRecommendation.risk_per_unit)}</b></div>
+            <div><small>QUOTE AGE</small><b>{optionRecommendation.option.quote_age_seconds == null ? '—' : Number(optionRecommendation.option.quote_age_seconds).toFixed(1) + 's'}</b></div>
+          </div>}
+          {optionRecommendation.targets?.length > 0 && <div className="local-ai-option-targets">{optionRecommendation.targets.map((target, index) => <div key={index}><small>TARGET {index + 1} · {index + 1}R</small><b>{money(target)}</b></div>)}</div>}
+          {optionRecommendation.model && <div className="local-ai-option-model"><b>Directional model scores (not calibrated probabilities)</b><span>Bullish {optionRecommendation.model.bullish_score == null ? '—' : (Number(optionRecommendation.model.bullish_score) * 100).toFixed(1) + '%'}</span><span>Bearish {optionRecommendation.model.bearish_score == null ? '—' : (Number(optionRecommendation.model.bearish_score) * 100).toFixed(1) + '%'}</span><span>Neutral {optionRecommendation.model.neutral_score == null ? '—' : (Number(optionRecommendation.model.neutral_score) * 100).toFixed(1) + '%'}</span></div>}
+          {optionRecommendation.explanations?.length > 0 && <ul className="local-ai-option-explanations">{optionRecommendation.explanations.slice(0, 8).map((item, index) => <li key={index}>{item}</li>)}</ul>}
+          {optionRecommendation.liquidity && <small className="local-ai-option-liquidity">Liquidity gate: {optionRecommendation.liquidity.eligible_contracts || 0} eligible · {optionRecommendation.liquidity.rejected_contracts || 0} rejected. Spread, quote age, displayed depth, OI and Greeks are checked.</small>}
+        </div>}
+        {!optionRecommendation && !optionsError && <div className="empty-state">No options recommendation loaded. Run the evaluator to request fresh provider data.</div>}
+        <div className="local-ai-execution-lock"><ShieldCheck size={14}/><span>CE/PE/NO TRADE is research output only. No option order is submitted, and missing/stale quotes or incomplete Greeks must result in NO TRADE.</span></div>
+      </div>
+    </section>
+
     <div className="local-ai-safety"><ShieldCheck size={16}/><div><b>Execution safety lock is active</b><p>This build scans and explains real provider data but does not place broker orders. Upstox Analytics Tokens are read-only; live execution needs a separately authorized order credential, an order adapter, verified instrument mapping, exchange-compliant controls and end-to-end broker tests. No order has been placed.</p></div></div>
   </div>;
 }
