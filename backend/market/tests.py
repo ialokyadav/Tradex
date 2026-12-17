@@ -7,7 +7,8 @@ from unittest.mock import Mock, patch
 from requests import RequestException
 
 from django.core.cache import cache
-from django.core.management import call_command, CommandError
+from django.core.management import call_command
+from django.core.management.base import CommandError
 from django.test import SimpleTestCase, override_settings
 from rest_framework.test import APIClient
 import pandas as pd
@@ -1705,6 +1706,16 @@ class TradeXSmokeCommandTests(SimpleTestCase):
                 call_command('smoke_test_tradex', '--live', stdout=output)
 
         self.assertIn('UPSTOX_ACCESS_TOKEN is not configured', output.getvalue())
+
+    def test_require_stream_fails_when_stream_prerequisites_are_missing(self):
+        with override_settings(
+            REDIS_URL='',
+            CACHES={'default': {'BACKEND': 'django.core.cache.backends.locmem.LocMemCache'}},
+            CHANNEL_LAYERS={'default': {'BACKEND': 'channels.layers.InMemoryChannelLayer'}},
+            TRADEX_STREAM_INSTRUMENT_KEYS=[],
+        ), patch.dict(os.environ, {'UPSTOX_ACCESS_TOKEN': ''}):
+            with self.assertRaises(CommandError):
+                call_command('smoke_test_tradex', '--require-stream', stdout=StringIO())
 
     @patch('market.management.commands.smoke_test_tradex.get_provider')
     def test_live_mode_checks_provider_quote_and_real_candles(self, get_provider_mock):
