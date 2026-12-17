@@ -19,6 +19,16 @@ class MarketDataError(RuntimeError):
     pass
 
 
+def _parse_action_ratio(value):
+    try:
+        parts = [float(part.strip()) for part in str(value).split(':')]
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if len(parts) != 2 or not all(math.isfinite(part) and part > 0 for part in parts):
+        return None
+    return parts[0], parts[1]
+
+
 def _parse_action_date(value):
     if value in (None, ''):
         return None
@@ -314,6 +324,120 @@ class UpstoxMarketDataProvider:
         events.sort(key=lambda event: event['date'], reverse=True)
         cache.set(cache_key, events, timeout=60 * 60)
         return {'isin': isin, 'events': events}
+
+    def _daily_close_before(self, symbol, ex_date):
+        cursor = f'{ex_date}T00:00:00+05:30'
+        history = self.candles(symbol, '1day', 100, before=cursor)
+        return next(
+            (float(item['close']) for item in reversed(history)
+             if math.isfinite(float(item.get('close', 0))) and float(item.get('close', 0)) > 0),
+            None,
+        )
+
+    def adjusted_candles(self, symbol, interval='15min', outputsize=180, before=None):
+        """Apply supported historical split, bonus and cash-dividend price factors."""
+        candles = self.candles(symbol, interval, outputsize, before=before)
+        if not candles:
+            return {
+                'candles': [],
+                'adjustment': {
+                    'mode': 'UPSTOX_SPLIT_BONUS_DIVIDEND_ADJUSTED',
+                    'applied_events': [],
+                    'skipped_events': [],
+                    'note': 'No candles were returned by Upstox for this page.',
+                },
+            }
+
+        try:
+            actions = self.corporate_actions(symbol).get('events', [])
+        except MarketDataError:
+            if symbol.upper() not in self.index_keys and symbol.upper() != 'GIFT NIFTY':
+                raise
+            actions = []
+
+        last_candle_date = _parse_candle_cursor(candles[-1]['time']).astimezone(ZoneInfo('Asia/Kolkata')).date()
+        applicable = []
+        skipped = []
+        for event in actions:
+            event_date = _parse_action_date(event.get('date'))
+            if not event_date or event_date > last_candle_date:
+                continue
+            event_type = event.get('event_type')
+            price_factor = None
+            volume_factor = 1.0
+            reason = None
+
+            if event_type in {'SPLIT', 'BONUS'}:
+                ratio = _parse_action_ratio(event.get('ratio'))
+                if not ratio:
+                    reason = 'Provider did not supply a usable A:B ratio.'
+                else:
+                    a, b = ratio
+                    share_factor = (a + b) / b if event_type == 'BONUS' else a / b
+                    if not math.isfinite(share_factor) or share_factor <= 0:
+                        reason = 'Corporate-action ratio did not produce a positive adjustment factor.'
+                    elif event_type == 'SPLIT' and share_factor <= 1:
+                        reason = 'Split ratio orientation is ambiguous; this event was not adjusted.'
+                    else:
+                        price_factor = 1.0 / share_factor
+                        volume_factor = share_factor
+            elif event_type == 'DIVIDEND':
+                try:
+                    dividend = float(event.get('amount'))
+                except (TypeError, ValueError, OverflowError):
+                    dividend = 0.0
+                previous_close = self._daily_close_before(symbol, event_date.isoformat()) if dividend > 0 else None
+                if previous_close is None or dividend <= 0 or dividend >= previous_close:
+                    reason = 'A valid previous-session close and dividend amount are required.'
+                else:
+                    price_factor = (previous_close - dividend) / previous_close
+            else:
+                reason = 'This corporate-action type is not included in the current adjustment methodology.'
+
+            if reason:
+                skipped.append({'date': event.get('date'), 'name': event.get('name'), 'reason': reason})
+            else:
+                applicable.append({
+                    'date': event_date,
+                    'name': event.get('name') or event_type,
+                    'event_type': event_type,
+                    'price_factor': price_factor,
+                    'volume_factor': volume_factor,
+                })
+
+        adjusted = []
+        for candle in candles:
+            candle_date = _parse_candle_cursor(candle['time']).astimezone(ZoneInfo('Asia/Kolkata')).date()
+            price_factor = 1.0
+            volume_factor = 1.0
+            for event in applicable:
+                if candle_date < event['date']:
+                    price_factor *= event['price_factor']
+                    volume_factor *= event['volume_factor']
+            adjusted.append({
+                **candle,
+                'open': float(candle['open']) * price_factor,
+                'high': float(candle['high']) * price_factor,
+                'low': float(candle['low']) * price_factor,
+                'close': float(candle['close']) * price_factor,
+                'volume': int(round(float(candle.get('volume') or 0) * volume_factor)),
+            })
+
+        return {
+            'candles': adjusted,
+            'adjustment': {
+                'mode': 'UPSTOX_SPLIT_BONUS_DIVIDEND_ADJUSTED',
+                'applied_events': [
+                    {'date': item['date'].isoformat(), 'name': item['name'], 'type': item['event_type']}
+                    for item in applicable
+                ],
+                'skipped_events': skipped,
+                'note': (
+                    'Pre-ex-date OHLC is adjusted for supported split, bonus and cash-dividend events. '
+                    'Rights, mergers and events with ambiguous ratios remain unadjusted and are listed as skipped.'
+                ),
+            },
+        }
 
     def margin_estimate(self, instruments):
         """Fetch a hypothetical basket margin estimate from the official Upstox API.
@@ -878,7 +1002,7 @@ class YahooFinanceProvider:
             raise MarketDataError('Yahoo Finance provider requires yfinance. Install backend requirements.') from exc
         return yf
 
-    def _history(self, ticker_symbol, period='5d', interval='1d', start=None, end=None, allow_empty=False):
+    def _history(self, ticker_symbol, period='5d', interval='1d', start=None, end=None, allow_empty=False, auto_adjust=False):
         with self._circuit_lock:
             now = time.monotonic()
             remaining = self._circuit_open_until - now
@@ -900,7 +1024,7 @@ class YahooFinanceProvider:
                 ticker = self._yf().Ticker(ticker_symbol)
                 history_args = {
                     'interval': interval,
-                    'auto_adjust': False,
+                    'auto_adjust': bool(auto_adjust),
                     'actions': False,
                     'timeout': self.timeout,
                 }
@@ -1062,9 +1186,11 @@ class YahooFinanceProvider:
         cache.set(cache_key, payload, timeout=30)
         return payload
 
-    def candles(self, symbol, interval='15min', outputsize=60, before=None):
+    def candles(self, symbol, interval='15min', outputsize=60, before=None, adjustment='raw'):
         from django.core.cache import cache
 
+        if adjustment not in {'raw', 'adjusted'}:
+            raise ValueError('Candle adjustment must be raw or adjusted.')
         interval_map = {
             '1min': ('1m', '7d', 1),
             '5min': ('5m', '60d', 6),
@@ -1078,12 +1204,12 @@ class YahooFinanceProvider:
         cursor = _parse_candle_cursor(before)
         cursor_key = cursor.isoformat() if cursor else 'latest'
         page_size = min(max(int(outputsize), 10), 500)
-        cache_key = f'tradex_yahoo_candles_{symbol.upper()}_{interval}_{page_size}_{cursor_key}'
+        cache_key = f'tradex_yahoo_candles_{symbol.upper()}_{interval}_{adjustment}_{page_size}_{cursor_key}'
         cached = cache.get(cache_key)
         if cached is not None:
             return cached
 
-        history_kwargs = {'interval': yahoo_interval}
+        history_kwargs = {'interval': yahoo_interval, 'auto_adjust': adjustment == 'adjusted'}
         if cursor:
             end_date = cursor.astimezone(ZoneInfo('Asia/Kolkata')).date() + timedelta(days=1)
             start_date = end_date - timedelta(days=page_window_days)
@@ -1135,6 +1261,21 @@ class YahooFinanceProvider:
             raise MarketDataError(f'Yahoo Finance returned no candles for {symbol.upper()}.')
         cache.set(cache_key, result, timeout=60)
         return result
+
+    def adjusted_candles(self, symbol, interval='15min', outputsize=180, before=None):
+        candles = self.candles(symbol, interval, outputsize, before=before, adjustment='adjusted')
+        return {
+            'candles': candles,
+            'adjustment': {
+                'mode': 'YAHOO_PROVIDER_AUTO_ADJUSTED',
+                'applied_events': [],
+                'skipped_events': [],
+                'note': (
+                    'OHLC values use Yahoo Finance auto_adjust=True. The provider applies its own dividend/split '
+                    'adjustment methodology; TradeX does not recompute Yahoo adjustment factors.'
+                ),
+            },
+        }
 
     def corporate_actions(self, symbol):
         """Return cached Yahoo Finance dividend and split history when exposed."""
