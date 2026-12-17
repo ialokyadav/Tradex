@@ -1445,3 +1445,120 @@ class EncryptedTradeXBackupTests(SimpleTestCase):
         with patch.dict(os.environ, {'TRADEX_BACKUP_KEY': 'not-a-valid-key'}):
             with self.assertRaisesMessage(RuntimeError, '32 bytes'):
                 _backup_key()
+
+
+class CorporateActionsProviderTests(SimpleTestCase):
+    def setUp(self):
+        cache.clear()
+
+    def tearDown(self):
+        cache.clear()
+
+    def test_upstox_resolves_equity_isin_and_normalizes_dividend_event(self):
+        provider = UpstoxMarketDataProvider()
+        provider.access_token = 'test-token'
+        provider._margin_instrument_master = lambda: [{
+            'trading_symbol': 'SBIN',
+            'segment': 'NSE_EQ',
+            'instrument_type': 'EQ',
+            'isin': 'INE062A01020',
+        }]
+        provider._request = lambda url: {
+            'data': [{
+                'name': 'Dividend',
+                'expiry_date': '14 Aug 2025',
+                'amount': 5.5,
+                'ratio': None,
+                'event_details': [
+                    {'name': 'Ex dividend date', 'value': '14 Aug 2025'},
+                    {'name': 'Dividend type', 'value': 'Final'},
+                ],
+            }],
+        }
+
+        result = provider.corporate_actions('SBIN')
+
+        self.assertEqual(result['isin'], 'INE062A01020')
+        self.assertEqual(result['events'][0]['event_type'], 'DIVIDEND')
+        self.assertEqual(result['events'][0]['date'], '2025-08-14')
+        self.assertEqual(result['events'][0]['amount'], 5.5)
+        self.assertEqual(result['events'][0]['details'][1]['value'], 'Final')
+
+    def test_upstox_requires_a_real_equity_isin(self):
+        provider = UpstoxMarketDataProvider()
+        provider.access_token = 'test-token'
+        provider._margin_instrument_master = lambda: [{
+            'trading_symbol': 'NIFTY 50',
+            'segment': 'NSE_INDEX',
+            'instrument_type': 'INDEX',
+            'isin': '',
+        }]
+        with self.assertRaisesMessage(MarketDataError, 'No equity ISIN'):
+            provider.corporate_actions('NIFTY 50')
+
+    def test_yahoo_normalizes_dividends_and_splits(self):
+        provider = YahooFinanceProvider()
+        actions = pd.DataFrame({
+            'Dividends': [2.5, 0.0],
+            'Stock Splits': [0.0, 2.0],
+        }, index=pd.to_datetime(['2025-06-10', '2024-10-01']))
+        ticker = Mock()
+        ticker.actions = actions
+        provider._history = lambda *args, **kwargs: (ticker, pd.DataFrame())
+
+        result = provider.corporate_actions('SBIN')
+
+        self.assertEqual(
+            [(event['event_type'], event['date']) for event in result['events']],
+            [('DIVIDEND', '2025-06-10'), ('SPLIT', '2024-10-01')],
+        )
+        self.assertEqual(result['events'][0]['amount'], 2.5)
+        self.assertEqual(result['events'][1]['ratio'], '2.0')
+
+    def test_yahoo_corporate_actions_are_cached_per_ticker(self):
+        provider = YahooFinanceProvider()
+        ticker = Mock()
+        ticker.actions = pd.DataFrame({
+            'Dividends': [1.25],
+            'Stock Splits': [0.0],
+        }, index=pd.to_datetime(['2025-03-12']))
+        history = Mock(return_value=(ticker, pd.DataFrame()))
+        provider._history = history
+
+        first = provider.corporate_actions('SBIN')
+        second = provider.corporate_actions('SBIN')
+
+        self.assertEqual(first, second)
+        self.assertEqual(history.call_count, 1)
+        self.assertEqual(first['events'][0]['amount'], 1.25)
+
+
+class CorporateActionsAPITests(SimpleTestCase):
+    @patch('market.views.get_provider')
+    def test_endpoint_filters_provider_events_by_date_range(self, get_provider_mock):
+        provider = get_provider_mock.return_value
+        provider.name = 'upstox'
+        provider.corporate_actions.return_value = {
+            'isin': 'INE062A01020',
+            'events': [
+                {'event_type': 'DIVIDEND', 'name': 'Dividend', 'date': '2025-06-10', 'amount': 2.5, 'ratio': None, 'details': []},
+                {'event_type': 'SPLIT', 'name': 'Stock split', 'date': '2024-10-01', 'amount': None, 'ratio': '2:1', 'details': []},
+            ],
+        }
+
+        response = APIClient().get(
+            '/api/market/corporate-actions/SBIN/?provider=upstox&from_date=2025-01-01&to_date=2025-12-31'
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['isin'], 'INE062A01020')
+        self.assertEqual(response.data['count'], 1)
+        self.assertEqual(response.data['events'][0]['date'], '2025-06-10')
+
+    @patch('market.views.get_provider')
+    def test_endpoint_rejects_reversed_date_range(self, get_provider_mock):
+        response = APIClient().get(
+            '/api/market/corporate-actions/SBIN/?from_date=2025-12-31&to_date=2025-01-01'
+        )
+        self.assertEqual(response.status_code, 400)
+        get_provider_mock.assert_not_called()

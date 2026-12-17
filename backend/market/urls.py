@@ -1,6 +1,6 @@
 from django.urls import path
 from .views import (
-    CandleView, HealthView, ReadinessView, InstitutionalActivityView, JournalDetailView, JournalView,
+    CandleView, CorporateActionsView, HealthView, ReadinessView, InstitutionalActivityView, JournalDetailView, JournalView,
     MarketCalendarView, MarketSessionStatusView,
     MarketStreamStatusView,
     MarketBreadthView, MarketInternalsView, ProviderHealthView, SectorHeatmapView,
@@ -22,6 +22,7 @@ urlpatterns = [
     path('market/institutional/', InstitutionalActivityView.as_view(), name='market-institutional'),
     path('market/stocks/', StockListView.as_view(), name='market-stocks'),
     path('market/candles/<str:symbol>/', CandleView.as_view(), name='market-candles'),
+    path('market/corporate-actions/<str:symbol>/', CorporateActionsView.as_view(), name='market-corporate-actions'),
     path('market/order-blocks/<str:symbol>/', OrderBlockView.as_view(), name='market-order-blocks'),
     path('market/structure/<str:symbol>/', MarketStructureView.as_view(), name='market-structure'),
     path('market/order-flow/<str:symbol>/', MarketOrderFlowView.as_view(), name='market-order-flow'),

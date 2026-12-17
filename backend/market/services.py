@@ -19,6 +19,64 @@ class MarketDataError(RuntimeError):
     pass
 
 
+def _parse_action_date(value):
+    if value in (None, ''):
+        return None
+    raw = str(value).strip()
+    try:
+        return datetime.fromisoformat(raw.replace('Z', '+00:00')).date()
+    except ValueError:
+        for pattern in ('%d %b %Y', '%d-%b-%Y', '%d/%m/%Y'):
+            try:
+                return datetime.strptime(raw, pattern).date()
+            except ValueError:
+                continue
+    return None
+
+
+def _normalize_upstox_corporate_action(row):
+    details = row.get('event_details') if isinstance(row, dict) else []
+    details = details if isinstance(details, list) else []
+    normalized_details = [
+        {'name': str(item.get('name') or ''), 'value': str(item.get('value') or '')}
+        for item in details if isinstance(item, dict)
+    ]
+    detail_map = {item['name'].strip().lower(): item['value'].strip() for item in normalized_details}
+    event_name = str(row.get('name') or 'Corporate action').strip()
+    kind = event_name.upper()
+    if 'DIVIDEND' in kind:
+        event_type = 'DIVIDEND'
+    elif 'SPLIT' in kind:
+        event_type = 'SPLIT'
+    elif 'BONUS' in kind:
+        event_type = 'BONUS'
+    elif 'RIGHT' in kind:
+        event_type = 'RIGHTS'
+    else:
+        event_type = 'OTHER'
+    event_date = (
+        detail_map.get('ex dividend date')
+        or detail_map.get('ex-date')
+        or detail_map.get('ex date')
+        or detail_map.get('effective date')
+        or row.get('expiry_date')
+    )
+    parsed_date = _parse_action_date(event_date)
+    amount = row.get('amount')
+    try:
+        amount = float(amount) if amount not in (None, '') else None
+    except (TypeError, ValueError, OverflowError):
+        amount = None
+    return {
+        'event_type': event_type,
+        'name': event_name,
+        'date': parsed_date.isoformat() if parsed_date else None,
+        'amount': amount,
+        'ratio': str(row.get('ratio')) if row.get('ratio') not in (None, '') else None,
+        'details': normalized_details,
+    }
+
+
 def _parse_candle_cursor(value):
     """Parse an ISO-8601 candle timestamp and normalize it to UTC."""
     if value in (None, ''):
@@ -116,7 +174,7 @@ class UpstoxMarketDataProvider:
         """Load broker instruments usable by the official margin calculator."""
         from django.core.cache import cache
 
-        cache_key = 'tradex_upstox_margin_instrument_master_v1'
+        cache_key = 'tradex_upstox_margin_instrument_master_v2'
         cached = cache.get(cache_key)
         if cached is not None:
             return cached
@@ -170,6 +228,7 @@ class UpstoxMarketDataProvider:
                 'segment': str(row.get('segment') or ''),
                 'exchange': str(row.get('exchange') or ''),
                 'instrument_type': instrument_type,
+                'isin': str(row.get('isin') or '').strip().upper(),
                 'underlying_symbol': str(row.get('underlying_symbol') or ''),
                 'underlying_type': {
                     'COM': 'COMMODITY',
@@ -221,6 +280,40 @@ class UpstoxMarketDataProvider:
             for item in self._margin_instrument_master()
             if item['instrument_key'] in requested
         }
+
+    def corporate_actions(self, symbol):
+        """Fetch official Upstox corporate actions using the equity instrument ISIN."""
+        self._require_token()
+        matches = [
+            item for item in self._margin_instrument_master()
+            if item.get('trading_symbol', '').upper() == str(symbol).upper()
+            and item.get('segment') in {'NSE_EQ', 'BSE_EQ'}
+            and item.get('instrument_type') == 'EQ'
+            and len(item.get('isin') or '') == 12
+        ]
+        if not matches:
+            raise MarketDataError(
+                f'No equity ISIN is available for {str(symbol).upper()} in the current Upstox instrument master.'
+            )
+        isin = matches[0]['isin']
+        cache_key = f'tradex_upstox_corporate_actions_v1_{isin}'
+        from django.core.cache import cache
+        cached = cache.get(cache_key)
+        if cached is not None:
+            return {'isin': isin, 'events': cached}
+        payload = self._request(
+            f'{self.base_url}/v2/fundamentals/{requests.utils.quote(isin, safe="")}/corporate-actions'
+        )
+        rows = payload.get('data', []) if isinstance(payload, dict) else payload
+        rows = rows if isinstance(rows, list) else []
+        events = [
+            _normalize_upstox_corporate_action(row)
+            for row in rows if isinstance(row, dict)
+        ]
+        events = [event for event in events if event['date']]
+        events.sort(key=lambda event: event['date'], reverse=True)
+        cache.set(cache_key, events, timeout=60 * 60)
+        return {'isin': isin, 'events': events}
 
     def margin_estimate(self, instruments):
         """Fetch a hypothetical basket margin estimate from the official Upstox API.
@@ -1042,6 +1135,54 @@ class YahooFinanceProvider:
             raise MarketDataError(f'Yahoo Finance returned no candles for {symbol.upper()}.')
         cache.set(cache_key, result, timeout=60)
         return result
+
+    def corporate_actions(self, symbol):
+        """Return cached Yahoo Finance dividend and split history when exposed."""
+        from django.core.cache import cache
+
+        ticker_symbol = self._ticker_symbol(symbol)
+        cache_key = f'tradex_yahoo_corporate_actions_v1_{ticker_symbol}'
+        cached = cache.get(cache_key)
+        if cached is not None:
+            return {'isin': None, 'events': cached}
+
+        ticker, _ = self._history(ticker_symbol, period='1mo', interval='1d')
+        try:
+            actions = ticker.actions
+        except Exception as exc:
+            raise MarketDataError(f'Yahoo Finance corporate actions are unavailable for {symbol.upper()}.') from exc
+        if actions is None or getattr(actions, 'empty', True):
+            cache.set(cache_key, [], timeout=60 * 60)
+            return {'isin': None, 'events': []}
+        events = []
+        for timestamp, row in actions.iterrows():
+            try:
+                action_date = timestamp.date().isoformat() if hasattr(timestamp, 'date') else str(timestamp)[:10]
+                dividend = self._number(row.get('Dividends'), 0.0) or 0.0
+                split = self._number(row.get('Stock Splits'), 0.0) or 0.0
+            except (AttributeError, TypeError, ValueError):
+                continue
+            if dividend > 0:
+                events.append({
+                    'event_type': 'DIVIDEND',
+                    'name': 'Cash dividend',
+                    'date': action_date,
+                    'amount': dividend,
+                    'ratio': None,
+                    'details': [{'name': 'Dividend per share', 'value': str(dividend)}],
+                })
+            if split > 0:
+                events.append({
+                    'event_type': 'SPLIT',
+                    'name': 'Stock split',
+                    'date': action_date,
+                    'amount': None,
+                    'ratio': str(split),
+                    'details': [{'name': 'Yahoo Finance split factor', 'value': str(split)}],
+                })
+        events.sort(key=lambda event: event['date'], reverse=True)
+        cache.set(cache_key, events, timeout=60 * 60)
+        return {'isin': None, 'events': events}
 
 
 @lru_cache(maxsize=2)
