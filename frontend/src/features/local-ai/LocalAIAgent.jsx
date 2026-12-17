@@ -13,6 +13,7 @@ export default function LocalAIAgent({ apiBase = '', provider = 'upstox', user, 
   const [positions, setPositions] = useState([]);
   const [settingsBusy, setSettingsBusy] = useState(false);
   const [conversationId, setConversationId] = useState(null);
+  const [conversations, setConversations] = useState([]);
   const [chatHistoryBusy, setChatHistoryBusy] = useState(false);
 
   const token = useMemo(() => localStorage.getItem('tradex_token') || '', [user]);
@@ -62,15 +63,27 @@ export default function LocalAIAgent({ apiBase = '', provider = 'upstox', user, 
   }
 
 
-  async function loadChatHistory() {
+  async function loadChatHistory(selectedId = null) {
     if (!user || !token) { setMessages([]); setConversationId(null); return; }
     setChatHistoryBusy(true);
     try {
-      const data = await privateRequest('/api/local-ai/chat/history/');
+      const suffix = selectedId ? '?conversation_id=' + selectedId : '';
+      const data = await privateRequest('/api/local-ai/chat/history/' + suffix);
       setConversationId(data.conversation?.id || null);
+      setConversations(data.conversations || []);
       setMessages(data.messages || []);
     } catch (err) { setError(err.message); }
     finally { setChatHistoryBusy(false); }
+  }
+
+  function startNewChat() {
+    setConversationId(null);
+    setMessages([]);
+    setError('');
+  }
+
+  async function selectConversation(id) {
+    if (id) await loadChatHistory(id);
   }
 
   async function clearChat() {
@@ -135,6 +148,7 @@ export default function LocalAIAgent({ apiBase = '', provider = 'upstox', user, 
       });
       setConversationId(data.conversation_id);
       setMessages(items => [...items, (data.messages || []).slice(-1)[0] || { role: 'assistant', content: data.answer, model: data.model }]);
+      setConversations(items => [{ id: data.conversation_id, title: message.slice(0, 117) }, ...items.filter(item => item.id !== data.conversation_id)].slice(0, 30));
     } catch (err) {
       setError(err.message);
       setMessages(items => [...items, { role: 'assistant', content: 'I could not reach your local Ollama model. Check that Ollama is running and the model is installed.' }]);
@@ -216,7 +230,7 @@ export default function LocalAIAgent({ apiBase = '', provider = 'upstox', user, 
       </section>
 
       <section className="panel local-ai-chat-panel">
-        <div className="panel-heading"><div><h3><Bot size={15}/> Local AI assistant</h3><p>Private conversation history · Ollama on this Mac</p></div><div className="local-ai-chat-tools"><span className="side-pill neutral">{ollama?.configured_model || 'LOCAL MODEL'}</span><button type="button" className="local-ai-clear-chat" onClick={clearChat} disabled={!messages.length || chatHistoryBusy} title="Clear this conversation"><Trash2 size={13}/> Clear</button></div></div>
+        <div className="panel-heading"><div><h3><Bot size={15}/> Local AI assistant</h3><p>Private conversation history · Ollama on this Mac</p></div><div className="local-ai-chat-tools"><select className="local-ai-conversation-select" value={conversationId || ''} onChange={event => selectConversation(event.target.value)} aria-label="Conversation history"><option value="">New conversation</option>{conversations.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}</select><button type="button" className="local-ai-clear-chat" onClick={startNewChat} title="Start a new conversation">New</button><button type="button" className="local-ai-clear-chat" onClick={clearChat} disabled={!conversationId || chatHistoryBusy} title="Delete this conversation"><Trash2 size={13}/> Delete</button></div></div>
         <div className="local-ai-chat-log">
           {!messages.length && <div className="local-ai-chat-empty">{chatHistoryBusy ? <small>Loading your private conversation…</small> : null}<BrainCircuit size={25}/><b>Ask your market assistant</b><p>Try: “Explain the strongest setups in my latest scan and list their invalidation risks.”</p></div>}
           {messages.map((item, index) => <div key={index} className={'local-ai-message ' + item.role}><span>{item.role === 'user' ? 'YOU' : 'TRADEX AI'}</span><p>{item.content}</p>{item.model && <small>{item.model} · local inference</small>}</div>)}
