@@ -8,9 +8,9 @@ from django.core.serializers.json import DjangoJSONEncoder
 
 from market.models import WatchlistItem
 from market.services import MarketDataError
-from .models import AgentRiskSettings, AgentScanRun
-from .execution import run_paper_cycle
-from .services import scan_provider_market, build_agent_run_report
+from local_ai.models import AgentRiskSettings, AgentScanRun
+from local_ai.execution import run_paper_cycle
+from local_ai.services import scan_provider_market, build_agent_run_report
 
 
 class Command(BaseCommand):
