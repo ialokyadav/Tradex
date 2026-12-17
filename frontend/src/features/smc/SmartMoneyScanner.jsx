@@ -543,7 +543,12 @@ export default function SmartMoneyScanner({ provider, stocks = [], onOpenChart }
       {analysis && <>
         {multiTimeframe && <section className="smc-mtf-panel">
           <div className="smc-mtf-heading"><b>MULTI-TIMEFRAME AGREEMENT</b><span className={'side-pill ' + (multiTimeframe.overall_bias === 'bullish' ? 'bullish' : multiTimeframe.overall_bias === 'bearish' ? 'bearish' : 'neutral')}>{multiTimeframe.overall_bias.toUpperCase()}</span></div>
-          <div className="smc-mtf-grid">{multiTimeframe.timeframes.map(frame => <article key={frame.interval}><small>{frame.interval.toUpperCase()}</small><strong className={frame.bias === 'bullish' ? 'up' : frame.bias === 'bearish' ? 'down' : ''}>{frame.bias.toUpperCase()}</strong><span>Score {frame.score}/100</span><span>Support {money(frame.support)}</span><span>Resistance {money(frame.resistance)}</span></article>)}</div>
+          {multiTimeframe.confluence && <div className="smc-mtf-confluence">
+            <div><small>HORIZON-WEIGHTED AGREEMENT</small><strong>{multiTimeframe.confluence.label.replaceAll('_', ' ')}</strong></div>
+            <div><b>{multiTimeframe.confluence.alignment_score}%</b><span>Directional alignment · not probability</span></div>
+            <div><b>{multiTimeframe.confluence.net_directional_score > 0 ? '+' : ''}{multiTimeframe.confluence.net_directional_score}</b><span>Net directional score</span></div>
+          </div>}
+          <div className="smc-mtf-grid">{multiTimeframe.timeframes.map(frame => <article key={frame.interval}><small>{frame.interval.toUpperCase()}</small><strong className={frame.bias === 'bullish' ? 'up' : frame.bias === 'bearish' ? 'down' : ''}>{frame.bias.toUpperCase()}</strong><span>Score {frame.score}/100</span><span>Watch {String(frame.early_warning || 'WAIT').replaceAll('_', ' ')}</span><span>Support {money(frame.support)}</span><span>Resistance {money(frame.resistance)}</span></article>)}</div>
           {multiTimeframe.errors?.length > 0 && <small className="local-note">{multiTimeframe.errors.length} timeframe(s) unavailable from this provider.</small>}
         </section>}
         <div className="smart-money-grid smc-metrics-grid">
