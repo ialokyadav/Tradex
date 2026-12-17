@@ -158,6 +158,8 @@ def run_paper_cycle(user, scan):
             for p in current_open
         )
         daily_pnl = float(daily_realized) + daily_unrealized
+        reserved_risk = sum(float(p.risk_amount) for p in current_open)
+        daily_risk_used = max(0.0, -daily_pnl) + reserved_risk
         exposure = sum(float(p.entry_price) * p.quantity for p in current_open)
         active_symbols = {p.symbol for p in current_open}
         rows = sorted(
@@ -213,7 +215,7 @@ def run_paper_cycle(user, scan):
                 entry=entry,
                 stop_loss=stop,
                 lot_size=1,
-                daily_pnl=daily_pnl,
+                daily_pnl=-daily_risk_used,
                 max_daily_loss=daily_loss_cap,
                 exposure=exposure,
                 max_exposure=exposure_cap,
@@ -235,6 +237,8 @@ def run_paper_cycle(user, scan):
                 active_symbols.add(symbol)
                 current_open.append(position)
                 exposure += entry * position.quantity
+                reserved_risk += float(position.risk_amount)
+                daily_risk_used += float(position.risk_amount)
                 trades_today += 1
             except IntegrityError:
                 skipped.append(f"{symbol}: duplicate signal prevented by idempotency constraint.")
