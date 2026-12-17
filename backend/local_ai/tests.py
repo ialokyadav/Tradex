@@ -302,3 +302,39 @@ class LocalAgentRunValidationTests(TestCase):
     def test_agent_run_rejects_blank_custom_symbols(self):
         response = self.client.post("/api/local-ai/agent/run/", {"symbols": ["NIFTY", " "]}, format="json")
         self.assertEqual(response.status_code, 400)
+
+
+class LocalAIModelPreferenceTests(TestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(username="model-preference-test", password="test-password")
+        self.client = APIClient()
+        self.client.force_authenticate(user=self.user)
+
+    @patch("local_ai.views.ollama_status")
+    def test_model_list_is_scoped_to_installed_ollama_models(self, status_mock):
+        status_mock.return_value = {
+            "available": True, "configured_model": "qwen2.5:3b",
+            "installed_models": ["qwen2.5:3b", "gemma3:1b"],
+        }
+        response = self.client.get("/api/local-ai/model/")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["installed_models"], ["qwen2.5:3b", "gemma3:1b"])
+
+    @patch("local_ai.views.ollama_status")
+    def test_user_can_select_only_an_installed_model(self, status_mock):
+        status_mock.return_value = {
+            "available": True, "configured_model": "qwen2.5:3b",
+            "installed_models": ["qwen2.5:3b", "gemma3:1b"],
+        }
+        response = self.client.post("/api/local-ai/model/", {"model": "gemma3:1b"}, format="json")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(AgentRiskSettings.objects.get(user=self.user).ollama_model, "gemma3:1b")
+
+    @patch("local_ai.views.ollama_status")
+    def test_uninstalled_model_cannot_be_selected(self, status_mock):
+        status_mock.return_value = {
+            "available": True, "configured_model": "qwen2.5:3b",
+            "installed_models": ["qwen2.5:3b"],
+        }
+        response = self.client.post("/api/local-ai/model/", {"model": "not-installed:latest"}, format="json")
+        self.assertEqual(response.status_code, 400)
