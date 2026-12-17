@@ -43,14 +43,14 @@ def _age_seconds(timestamp):
         return None
 
 
-def _pressure_row(instrument, history):
+def _pressure_row(instrument, history, symbol=None):
     if not history:
         return None
     latest = history[-1]
     age = _age_seconds(latest.get('received_at'))
     if age is None or age > STALE_AFTER_SECONDS:
         return {
-            'instrument_key': instrument, 'symbol': instrument.split('|')[-1],
+            'instrument_key': instrument, 'symbol': symbol or instrument.split('|')[-1],
             'status': 'STALE', 'last_tick_age_seconds': round(age, 1) if age is not None else None,
             'ltp': latest.get('ltp'), 'pressure_score': None,
             'reason': 'No fresh Upstox tick received within the freshness window.',
@@ -111,9 +111,11 @@ def get_live_pressure_snapshot():
     worker = cache.get(STREAM_STATUS_CACHE_KEY) or {}
     instruments = worker.get('instruments') or []
     rows = []
+    # The Upstox instrument master is cached by the market-data provider as symbol -> key.
+    symbol_by_key = {key: symbol for symbol, key in (cache.get('tradex_upstox_instrument_keys_v3') or {}).items()}
     for instrument in instruments:
         history = cache.get(HISTORY_PREFIX + instrument) or []
-        row = _pressure_row(instrument, history)
+        row = _pressure_row(instrument, history, symbol_by_key.get(instrument))
         if row:
             rows.append(row)
     rows.sort(key=lambda row: abs(row.get('pressure_score') or 0), reverse=True)
