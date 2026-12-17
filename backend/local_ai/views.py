@@ -55,7 +55,8 @@ class LocalAIChatView(APIView):
         history = list(conversation.messages.order_by("-created_at").values("role", "content")[:12])
         history.reverse()
         try:
-            result = ask_ollama(message, context, history=history)
+            agent_settings, _ = AgentRiskSettings.objects.get_or_create(user=request.user)
+            result = ask_ollama(message, context, history=history, model=agent_settings.ollama_model or None)
         except MarketDataError as exc:
             if not conversation.messages.exists():
                 conversation.delete()
@@ -104,6 +105,36 @@ class LocalAIChatHistoryView(APIView):
         else:
             queryset.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class LocalAIModelPreferenceView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        settings_item, _ = AgentRiskSettings.objects.get_or_create(user=request.user)
+        status_data = ollama_status()
+        selected = settings_item.ollama_model or status_data["configured_model"]
+        return Response({
+            "available": status_data["available"],
+            "configured_model": status_data["configured_model"],
+            "installed_models": status_data["installed_models"],
+            "selected_model": selected,
+            "model_installed": selected in status_data["installed_models"],
+        })
+
+    def post(self, request):
+        model = str(request.data.get("model", "")).strip()
+        if not model or len(model) > 80:
+            return Response({"detail": "model must be a non-empty installed Ollama model name."}, status=status.HTTP_400_BAD_REQUEST)
+        status_data = ollama_status()
+        if not status_data["available"]:
+            return Response({"detail": "Ollama is not reachable on the configured local endpoint."}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+        if model not in status_data["installed_models"]:
+            return Response({"detail": "Choose a model that is already installed in Ollama. Pull it locally before selecting it."}, status=status.HTTP_400_BAD_REQUEST)
+        settings_item, _ = AgentRiskSettings.objects.get_or_create(user=request.user)
+        settings_item.ollama_model = model
+        settings_item.save(update_fields=["ollama_model", "updated_at"])
+        return Response({"selected_model": model, "model_installed": True})
 
 
 class LocalMarketScanView(APIView):
