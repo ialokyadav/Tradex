@@ -76,6 +76,7 @@ export default function LocalAIAgent({ apiBase = '', provider = 'upstox', user, 
       const [settingsData, positionsData, modelData] = await Promise.all([
         privateRequest('/api/local-ai/risk/settings/'),
         privateRequest('/api/local-ai/paper/positions/'),
+        privateRequest('/api/local-ai/model/'),
       ]);
       setRiskSettings({ ...settingsData, paper_capital: settingsData.paper_capital ?? '' });
       setPositions(positionsData.results || []);
