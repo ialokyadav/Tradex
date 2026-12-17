@@ -50,7 +50,7 @@ Legend:
 - [~] Raw/adjusted OHLC chart modes are implemented: Yahoo uses its provider auto-adjusted OHLC; Upstox applies supported split, bonus and cash-dividend factors to pre-ex-date candles. Rights, mergers, missing ratios and unavailable dividend reference closes are reported as skipped; these adjustments require live-account verification and further event-type coverage.
 - [x] Add optional Upstox V3 Protobuf streaming worker, Redis Channels fanout, exponential jittered reconnect backoff that resets only after a stable connection, heartbeat/tick/error counters, auth-failure stop behavior, authenticated ASGI browser subscriptions and a server-side instrument allowlist.
 - [x] Overview stream panel shows only received ticks, last-tick freshness, worker heartbeat age, stale/degraded/auth-error states, reconnect delay and decode/publish error counters; browser reconnects use bounded backoff and stop retrying rejected credentials.
-- [~] Live Upstox credential/entitlement/Redis smoke test, option-contract subscriptions, connection orchestration across multiple workers, and load/backpressure testing remain pending; Yahoo remains REST-only.
+- [~] Read-only local smoke command now checks Upstox REST quote/candle access on demand, Redis cache and Channels round-trips, and stream prerequisites; the owner's live credential run, sustained WebSocket observation, option-contract subscriptions, multi-worker orchestration and load/backpressure testing remain pending; Yahoo remains REST-only.
 
 ## 4. Smart Money Concepts (SMC)
 - [x] Modular SMC engine with validated OHLCV, confirmed pivots, ATR displacement, order-block lifecycle, BOS/CHoCH, FVG and liquidity sweeps.
@@ -183,14 +183,15 @@ Legend:
 - [x] Deterministic tests cover provider behavior, SMC analytics, options analytics/risk, journal/alerts, market internals calculations and Upstox retry policy.
 - [x] Latest-head backend/frontend CI and security workflows pass, including the private journal screenshot evidence changes.
 - [ ] Add frontend component/integration tests and browser-based end-to-end workflows.
-- [ ] Add opt-in live Upstox smoke tests that never store credentials in CI.
+- [x] Add local opt-in `smoke_test_tradex` command for read-only Upstox quote/candle checks, Redis cache/Channels round-trips and stream prerequisites; no credentials are stored in CI.
+- [~] Run the command with the owner's actual Upstox token and Redis instance, then validate sustained WebSocket delivery.
 - [~] Unit tests cover bounded reconnect backoff and stale-heartbeat classification. Full live Upstox/Redis smoke, network fault injection, concurrent worker orchestration, load/backpressure and browser E2E remain pending.
 - [ ] Complete manual QA for Upstox and Yahoo modes, including market-hours and closed-market behavior.
 - [ ] Complete local security review, personal Upstox entitlement verification and performance testing on the target MacBook.
 
 ## Next implementation priorities
 
-1. Run live Upstox + Redis smoke tests, then add browser E2E, load/backpressure and reconnect tests for the streaming gateway.
+1. Run `python manage.py smoke_test_tradex --live --require-redis --require-stream` with the owner's local credentials; then add browser E2E, load/backpressure and reconnect tests for the streaming gateway.
 2. Extend calendar support when new official NSE circulars are published; add full-universe market breadth using an entitled source.
 3. Validate MCX/currency futures quotes and historical candles with the owner's Upstox entitlements; add debt derivatives only when supported broker metadata/Greeks are available; extend option stress with validated gamma/vega repricing and investigate a true broker margin/liquidation feed.
 4. SMC screenshot evidence, chart annotations and automated post-event review outcomes; extend execution realism only when historical quote data is available.
