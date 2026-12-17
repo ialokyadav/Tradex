@@ -15,6 +15,8 @@ export default function LocalAIAgent({ apiBase = '', provider = 'upstox', user, 
   const [conversationId, setConversationId] = useState(null);
   const [conversations, setConversations] = useState([]);
   const [chatHistoryBusy, setChatHistoryBusy] = useState(false);
+  const [scanInterval, setScanInterval] = useState('15min');
+  const [scanSymbols, setScanSymbols] = useState('');
 
   const token = useMemo(() => localStorage.getItem('tradex_token') || '', [user]);
   const headers = { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Token ' + token } : {}) };
@@ -126,7 +128,8 @@ export default function LocalAIAgent({ apiBase = '', provider = 'upstox', user, 
     if (!user || !token) { onLogin?.(); return; }
     setBusy(true); setError('');
     try {
-      const data = await request('/api/local-ai/agent/run/', { provider, interval: '15min', limit: 25 });
+      const symbols = scanSymbols.split(',').map(value => value.trim().toUpperCase()).filter(Boolean).slice(0, 50);
+      const data = await request('/api/local-ai/agent/run/', { provider, interval: scanInterval, limit: 25, ...(symbols.length ? { symbols } : {}) });
       setReport(data);
       await loadPaperState();
     } catch (err) { setError(err.message); }
@@ -201,9 +204,13 @@ export default function LocalAIAgent({ apiBase = '', provider = 'upstox', user, 
     </section>
     <div className="local-ai-grid">
       <section className="panel local-ai-scan-panel">
-        <div className="panel-heading"><div><h3>Autonomous market scan</h3><p>Equities plus available options contracts · 15-minute scan</p></div><span className="side-pill neutral">SCAN</span></div>
+        <div className="panel-heading"><div><h3>Autonomous market scan</h3><p>Equities plus available options contracts · {scanInterval} scan</p></div><span className="side-pill neutral">SCAN</span></div>
         <div className="local-ai-scan-body">
           <div className="local-ai-scan-summary"><div><small>ACTIVE SOURCE</small><b>{provider.toUpperCase()}</b></div><div><small>INSTRUMENTS</small><b>Stocks + Upstox options</b></div><div><small>LIVE ORDERS</small><b>Disabled</b></div></div>
+          <div className="local-ai-scan-controls">
+            <label>Timeframe<select value={scanInterval} onChange={event => setScanInterval(event.target.value)}><option value="5min">5 minutes</option><option value="15min">15 minutes</option><option value="30min">30 minutes</option><option value="1h">1 hour</option><option value="4h">4 hours</option><option value="1day">1 day</option></select></label>
+            <label>Symbols (optional)<input value={scanSymbols} onChange={event => setScanSymbols(event.target.value)} placeholder="RELIANCE, TCS, INFY"/></label>
+          </div>
           <button className="primary-btn local-ai-run" onClick={runAgent} disabled={busy}>
             {busy ? <RefreshCw size={15} className="spin"/> : <Play size={15}/>} {busy ? 'Scanning…' : 'Run market scan'}
           </button>
