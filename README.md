@@ -11,6 +11,7 @@ TradeX is a personal market-analysis workspace for Indian equities. It combines 
 - OHLC chart with order-block, BOS/CHoCH, fair-value-gap and liquidity-sweep overlays.
 - Smart Money Map and (when Upstox is selected) displayed bid/ask depth ladder.
 - NSE-published institutional cash flows, participant positioning, and bulk/block deal disclosures.
+- Upstox live pressure scanner with bounded tick history, visible-depth imbalance and explicit estimated-signal labels.
 - Authenticated watchlist and trading journal, with local browser storage for offline personal notes.
 
 ### Backend (`backend/`)
@@ -98,7 +99,13 @@ Use the **Data Source** selector in the dashboard header to choose:
 
 TradeX does not automatically switch providers behind your back. If the selected source fails, it clears that source's market snapshot and displays the error. Choose the other provider in the selector to retry with it. This avoids mixing stale or invented prices with real data.
 
-The Institutional Flow page is a separate feed of exchange-published NSE daily FII/DII cash flows, participant-wise F&O open interest and disclosed bulk/block deals. Those values are not a real-time record of every institution's individual trades and are independent of the selected quote provider.
+The Institutional Flow page combines confirmed exchange disclosures with a separate Upstox-only live pressure estimate. NSE daily FII/DII cash flows, participant-wise F&O open interest and bulk/block deals are exchange-published data—not a real-time record of every institution's individual trades. The live scanner estimates short-term pressure from recent price movement and visible top-five bid/ask depth; it cannot identify the investor behind an order, and displayed depth can be cancelled. Yahoo mode is deliberately not presented as a live institutional scanner.
+
+### Live smart-money pressure scanner setup
+
+The scanner only covers instruments actually subscribed by the Upstox V3 worker. Add valid equity instrument keys from the Upstox instrument master to the root .env TRADEX_STREAM_INSTRUMENT_KEYS allowlist (for example, the exact NSE_EQ|... key, not just a ticker symbol). Keep NIFTY/index keys if desired. Start Redis, Django ASGI and the worker using the streaming steps below. The Institutional Flow page refreshes the pressure snapshot every five seconds. A symbol with no fresh ticks is marked stale/unavailable; no price or institutional flow is invented.
+
+The pressure score is a heuristic, not a trade instruction or proof of institutional accumulation/distribution. FII/DII amounts remain the NSE daily cash-market values shown separately.
 
 ## API routes
 
@@ -130,6 +137,7 @@ Pass `?provider=upstox` or `?provider=yahoo` to market-data endpoints. If omitte
 | GET/POST | `/api/smc/review-journal/{id}/evidence/` | List or upload private review screenshots (PNG/JPEG/WebP, max 5 MB each; up to five per review) |
 | GET/DELETE | `/api/smc/review-journal/evidence/{id}/` | Download or delete owner-only private review evidence |
 | GET | `/api/market/institutional/` | NSE-published institutional activity |
+| GET | `/api/market/smart-money-pressure/` | Estimated live pressure from the Upstox stream; no investor identity inference |
 | POST | `/api/auth/register/` | Create account |
 | POST | `/api/auth/login/` | Login |
 | POST | `/api/auth/logout/` | Revoke current token |
@@ -352,7 +360,7 @@ npm run dev
 
 Open `http://localhost:5173`, sign in, and view **Overview → Upstox live market stream**. The Vite development proxy forwards `/ws/` to Django ASGI. If the worker is not running, Redis is unreachable, the token/entitlement is invalid, or the instrument is not in the allowlist, the panel reports that state rather than showing placeholder ticks.
 
-The stream worker is separate from the REST market-data provider and requires Redis for cross-process fanout. The current allowlist defaults to NIFTY 50, BANK NIFTY and India VIX; change it only to valid Upstox instrument keys that your account is entitled to receive. Upstox V3 documents binary Protobuf messages, the required `Authorization` and `Accept: */*` headers, connection/subscription limits and heartbeat pings. TradeX enforces its own smaller browser allowlist and does not expose the broker token to the browser. [Official Upstox V3 feed documentation](https://upstox.com/developer/api-documentation/v3/get-market-data-feed/).
+The stream worker is separate from the REST market-data provider and requires Redis for cross-process fanout. The current allowlist defaults to NIFTY 50, BANK NIFTY and India VIX; change it to valid Upstox instrument keys that your account is entitled to receive. To scan individual shares, add their exact NSE_EQ|... instrument keys to TRADEX_STREAM_INSTRUMENT_KEYS in .env; the scanner cannot display shares that are not subscribed. Upstox V3 documents binary Protobuf messages, the required `Authorization` and `Accept: */*` headers, connection/subscription limits and heartbeat pings. TradeX enforces its own smaller browser allowlist and does not expose the broker token to the browser. [Official Upstox V3 feed documentation](https://upstox.com/developer/api-documentation/v3/get-market-data-feed/).
 
 **Validation boundary:** CI can test the ASGI consumer, authentication, allowlist and normalized message helpers, but actual Upstox connectivity, instrument permissions, Redis operation and live tick delivery must be smoke-tested with your own credentials and environment. This worker is market-data-only; it cannot place orders.
 
