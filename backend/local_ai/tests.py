@@ -190,3 +190,15 @@ class AgentRiskSettingsAPITests(TestCase):
         }, format="json")
         self.assertEqual(response.status_code, 200)
         self.assertTrue(response.data["auto_paper_enabled"])
+
+
+    def test_paper_position_closes_when_fresh_mark_crosses_stop(self):
+        run_paper_cycle(self.user, self.scan)
+        self.scan["equities"]["results"][0]["last_price"] = 96
+        self.scan["equities"]["results"][0]["bias"] = "bearish"
+        result = run_paper_cycle(self.user, self.scan)
+        position = PaperPosition.objects.get(user=self.user)
+        self.assertEqual(result["closed"], ["ABC"])
+        self.assertEqual(position.status, "CLOSED")
+        self.assertEqual(position.close_reason, "STOP_LOSS")
+        self.assertLess(position.realized_pnl, 0)
