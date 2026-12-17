@@ -283,3 +283,22 @@ class LocalOllamaHistoryPayloadTests(SimpleTestCase):
         messages = post.call_args.kwargs["json"]["messages"]
         self.assertEqual(len(messages), 14)
         self.assertEqual(messages[1]["content"], "Question 8")
+
+
+class LocalAgentRunValidationTests(TestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(username="agent-run-validation", password="test-password")
+        self.client = APIClient()
+        self.client.force_authenticate(user=self.user)
+
+    def test_agent_run_rejects_unsupported_timeframe(self):
+        response = self.client.post("/api/local-ai/agent/run/", {"interval": "2min"}, format="json")
+        self.assertEqual(response.status_code, 400)
+
+    def test_agent_run_rejects_invalid_custom_symbol_list(self):
+        response = self.client.post("/api/local-ai/agent/run/", {"symbols": "NIFTY"}, format="json")
+        self.assertEqual(response.status_code, 400)
+
+    def test_agent_run_rejects_blank_custom_symbols(self):
+        response = self.client.post("/api/local-ai/agent/run/", {"symbols": ["NIFTY", " "]}, format="json")
+        self.assertEqual(response.status_code, 400)
