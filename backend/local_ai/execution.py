@@ -5,6 +5,7 @@ import math
 from django.db import IntegrityError, transaction
 from django.db.models import Sum
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 
 from ai_options.risk import calculate_position_risk
 from .models import AgentRiskSettings, PaperPosition
@@ -88,10 +89,22 @@ def run_paper_cycle(user, scan):
 
     with transaction.atomic():
         settings = AgentRiskSettings.objects.select_for_update().get(pk=settings.pk)
-        marks = {
-            row["symbol"]: row for row in scan.get("equities", {}).get("results", [])
-            if row.get("last_price") is not None
-        }
+        now = timezone.now()
+        freshness_minutes = {"5min": 15, "15min": 35, "30min": 65, "1h": 130, "4h": 500, "1day": 2880}
+        scan_interval = str(scan.get("equities", {}).get("interval") or "15min")
+        max_age = freshness_minutes.get(scan_interval, 35)
+        marks = {}
+        for row in scan.get("equities", {}).get("results", []):
+            timestamp = parse_datetime(str(row.get("last_candle_time") or ""))
+            if timestamp is None:
+                continue
+            if timezone.is_naive(timestamp):
+                timestamp = timezone.make_aware(timestamp, timezone.get_current_timezone())
+            age_minutes = (now - timestamp).total_seconds() / 60
+            if age_minutes < -2 or age_minutes > max_age:
+                continue
+            if row.get("last_price") is not None:
+                marks[row["symbol"]] = row
         open_positions = list(PaperPosition.objects.select_for_update().filter(user=user, status="OPEN"))
         for position in open_positions:
             mark = marks.get(position.symbol)
@@ -139,6 +152,11 @@ def run_paper_cycle(user, scan):
         ).aggregate(total=Sum("realized_pnl"))["total"] or Decimal("0")
         trades_today = PaperPosition.objects.filter(user=user, opened_at__date=today).count()
         current_open = list(PaperPosition.objects.filter(user=user, status="OPEN"))
+        daily_unrealized = sum(
+            (float(p.current_price) - float(p.entry_price)) * p.quantity * (1 if p.side == "LONG" else -1)
+            for p in current_open
+        )
+        daily_pnl = float(daily_realized) + daily_unrealized
         exposure = sum(float(p.entry_price) * p.quantity for p in current_open)
         active_symbols = {p.symbol for p in current_open}
         rows = sorted(
@@ -162,7 +180,17 @@ def run_paper_cycle(user, scan):
                 skipped.append(f"{symbol}: position already open.")
                 continue
             interval = str(scan.get("equities", {}).get("interval") or "15min")
-            key = f"{today.isoformat()}:{scan['provider']}:{interval}:{symbol}"
+            timestamp = parse_datetime(str(row.get("last_candle_time") or ""))
+            if timestamp is None:
+                skipped.append(f"{symbol}: provider candle timestamp missing; stale data cannot open a paper position.")
+                continue
+            if timezone.is_naive(timestamp):
+                timestamp = timezone.make_aware(timestamp, timezone.get_current_timezone())
+            age_minutes = (timezone.now() - timestamp).total_seconds() / 60
+            if age_minutes < -2 or age_minutes > freshness_minutes.get(interval, 35):
+                skipped.append(f"{symbol}: provider candle is stale or future-dated.")
+                continue
+            key = "{}:{}:{}".format(today.isoformat(), interval, symbol)
             if PaperPosition.objects.filter(user=user, idempotency_key=key).exists():
                 skipped.append(f"{symbol}: already evaluated for paper entry today.")
                 continue
@@ -184,7 +212,7 @@ def run_paper_cycle(user, scan):
                 entry=entry,
                 stop_loss=stop,
                 lot_size=1,
-                daily_pnl=float(daily_realized),
+                daily_pnl=daily_pnl,
                 max_daily_loss=daily_loss_cap,
                 exposure=exposure,
                 max_exposure=exposure_cap,
