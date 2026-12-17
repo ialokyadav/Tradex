@@ -380,10 +380,9 @@ class UpstoxMarketDataProvider:
                     a, b = ratio
                     if event_type == 'BONUS':
                         share_factor = (a + b) / b
-                    elif event_type == 'CONSOLIDATION':
-                        share_factor = min(a, b) / max(a, b)
                     else:
-                        share_factor = max(a, b) / min(a, b)
+                        # NSE/SEBI ratio convention is A/B for splits and consolidations.
+                        share_factor = a / b
                     if not math.isfinite(share_factor) or share_factor <= 0:
                         reason = 'Corporate-action ratio did not produce a positive adjustment factor.'
                     else:
