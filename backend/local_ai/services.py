@@ -44,8 +44,9 @@ def ollama_status():
         }
 
 
-def ask_ollama(message, context=None, history=None):
+def ask_ollama(message, context=None, history=None, model=None):
     config = ollama_config()
+    selected_model = str(model or config["model"]).strip()
     system = (
         "You are TradeX Local AI, a private market research assistant. "
         "Use only the supplied market evidence. Never invent prices, volume, open interest, "
@@ -61,7 +62,7 @@ def ask_ollama(message, context=None, history=None):
         response = requests.post(
             f'{config["base_url"]}/api/chat',
             json={
-                "model": config["model"],
+                "model": selected_model,
                 "stream": False,
                 "messages": [
                     {"role": "system", "content": system},
@@ -87,7 +88,7 @@ def ask_ollama(message, context=None, history=None):
     answer = (payload.get("message") or {}).get("content", "").strip()
     if not answer:
         raise MarketDataError("Ollama returned an empty answer.")
-    return {"model": config["model"], "answer": answer}
+    return {"model": selected_model, "answer": answer}
 
 
 def scan_provider_market(provider_name="upstox", interval="15min", symbols=None, limit=25):
