@@ -346,3 +346,29 @@
 .ai-model-message{margin:10px 0;padding:10px 12px;border:1px solid #315c4b;border-radius:5px;color:#a8e1c5;font-size:10px}.ai-model-message.error{border-color:#754a42;color:#efb4a8}
 @media(max-width:850px){.ai-model-list{grid-template-columns:1fr}}
 @media(max-width:620px){.ai-model-summary{grid-template-columns:1fr 1fr}.ai-model-summary .panel:last-child{grid-column:1/-1}.ai-model-actions{flex-wrap:wrap}.ai-drift-row{grid-template-columns:auto 1fr}.ai-drift-row span:nth-child(3),.ai-drift-row time{grid-column:2;text-align:left}}
+
+
+/* Provider-backed corporate actions timeline */
+.corporate-actions-panel { padding: 16px 18px; }
+.corporate-actions-filters { display: grid; grid-template-columns: minmax(180px, 1.4fr) repeat(2, minmax(145px, 1fr)) auto; align-items: end; gap: 12px; }
+.corporate-actions-filters label { display: grid; gap: 7px; color: var(--muted, #8b93a7); font-size: 11px; }
+.corporate-actions-filters select, .corporate-actions-filters input { min-width: 0; width: 100%; border: 1px solid var(--border, rgba(255,255,255,.14)); border-radius: 7px; padding: 9px 10px; background: var(--surface, #111827); color: var(--text, #e5e7eb); font: inherit; }
+.corporate-actions-meta { display: flex; flex-wrap: wrap; gap: 16px; margin: 18px 0 8px; color: var(--muted, #8b93a7); font: 10px/1.4 'DM Mono', monospace; letter-spacing: .05em; }
+.corporate-actions-list { display: grid; }
+.corporate-action-row { display: grid; grid-template-columns: 130px minmax(150px, 1fr) minmax(120px, .8fr) minmax(100px, auto); gap: 14px; align-items: center; padding: 15px 0; border-top: 1px solid var(--border, rgba(255,255,255,.1)); }
+.corporate-action-date { color: var(--muted, #8b93a7); font: 12px 'DM Mono', monospace; }
+.corporate-action-type { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.corporate-action-type div { display: grid; gap: 4px; }
+.corporate-action-type b { color: var(--text, #e5e7eb); font-size: 13px; }
+.corporate-action-type small { color: var(--muted, #8b93a7); font-size: 11px; }
+.corporate-action-dot { width: 8px; height: 8px; flex: 0 0 auto; border-radius: 50%; background: #8b93a7; }
+.corporate-action-dot.dividend { background: #55b88a; }
+.corporate-action-dot.split, .corporate-action-dot.bonus { background: #d8a44e; }
+.corporate-action-value { color: var(--text, #e5e7eb); font: 12px 'DM Mono', monospace; }
+.corporate-action-row details { color: var(--muted, #8b93a7); font-size: 11px; }
+.corporate-action-row details summary { cursor: pointer; }
+.corporate-action-row details ul { display: grid; gap: 5px; padding-left: 14px; }
+.corporate-action-row details li { display: flex; justify-content: space-between; gap: 10px; }
+.corporate-action-row details li b { color: var(--text, #e5e7eb); text-align: right; }
+@media (max-width: 850px) { .corporate-actions-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); } .corporate-action-row { grid-template-columns: 1fr 1fr; } }
+@media (max-width: 520px) { .corporate-actions-filters { grid-template-columns: 1fr; } .corporate-action-row { grid-template-columns: 1fr; gap: 8px; } }
