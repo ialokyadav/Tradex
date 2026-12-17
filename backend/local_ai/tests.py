@@ -1,4 +1,5 @@
 from unittest.mock import patch
+from decimal import Decimal
 
 from django.test import SimpleTestCase, TestCase
 from rest_framework.test import APIClient
