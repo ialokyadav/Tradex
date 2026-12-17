@@ -64,3 +64,19 @@
 @media(max-width:760px){.smc-review-evidence-upload{grid-template-columns:1fr}.smc-review-evidence-list>div{align-items:flex-start;flex-direction:column}}
 
 .smc-review-evidence-preview{display:block;width:100%;max-width:680px;max-height:420px;object-fit:contain;justify-self:start;padding:8px;border:1px solid #31445b;border-radius:8px;background:#070d15}
+
+
+/* Predictive SMC watch and clustered price zones */
+.smc-prediction-watch{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(180px,1fr);gap:12px;padding:14px;margin:12px 0;background:#101a27;border:1px solid #30435a;border-left:3px solid #64748b;border-radius:9px}
+.smc-prediction-watch.bullish{border-left-color:#20b981}
+.smc-prediction-watch.bearish{border-left-color:#ef6464}
+.smc-prediction-watch>div:first-child{display:grid;gap:6px}
+.smc-prediction-watch>div:first-child small{font-size:9px;letter-spacing:.1em;color:#8292a8}
+.smc-prediction-watch>div:first-child strong{font-size:14px;color:#e5edf7}
+.smc-prediction-watch>div:first-child span,.smc-prediction-watch p{font-size:10px;line-height:1.5;color:#a9b8ca;margin:0}
+.smc-watch-meta{display:grid;align-content:center;gap:5px;padding:9px;background:#0b1420;border:1px solid #263649;border-radius:7px}
+.smc-watch-meta b{font-size:9px;color:#dbe5f2}
+.smc-watch-meta span{font-size:10px;color:#9aabc0}
+.smc-prediction-watch p{grid-column:1/-1;padding-top:9px;border-top:1px solid #263649}
+.smc-zone-grid{margin:10px 0 14px}
+@media(max-width:680px){.smc-prediction-watch{grid-template-columns:1fr}.smc-prediction-watch p{grid-column:auto}}
