@@ -170,6 +170,7 @@ def scan_market(provider_name=None, interval="15min", symbols=None, limit=40, fi
             "default_score": summary["setup_score"],
             "last_price": summary["last_price"],
             "atr": summary.get("atr"),
+            "last_candle_time": summary.get("last_candle_time"),
             "relative_volume": relative_volume,
             "active_order_blocks": active_order_blocks,
             "latest_structure_event": analysis["structure_breaks"][-1] if analysis["structure_breaks"] else None,
