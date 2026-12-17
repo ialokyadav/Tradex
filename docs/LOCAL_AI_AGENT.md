@@ -41,7 +41,7 @@ Authenticated chat sessions are stored in the TradeX database and scoped to the 
 
 - Local Ollama availability and installed-model checks, with per-user selection from already installed local models.
 - Authenticated chat routed to the local Ollama HTTP API, with per-user persistent conversation history.
-- Provider-backed equity scanning through the existing SMC scanner.
+- Provider-backed equity scanning through the existing SMC scanner, including one-click scans of the signed-in user's saved watchlist.
 - Upstox live option-contract screening when a supported option chain and fresh two-sided quotes are available.
 - Yahoo Finance equity scanning; Yahoo mode does not fabricate an option chain.
 - Risk sizing through the existing TradeX risk calculator.

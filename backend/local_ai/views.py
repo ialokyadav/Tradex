@@ -7,6 +7,7 @@ from django.shortcuts import get_object_or_404
 from django.utils import timezone
 
 from market.services import MarketDataError
+from market.models import WatchlistItem
 from ai_options.risk import calculate_position_risk
 from .services import ollama_status, ask_ollama, scan_provider_market, build_agent_run_report
 from .models import AgentRiskSettings, PaperPosition, ChatConversation, ChatMessage
@@ -182,6 +183,33 @@ class LocalAgentRunView(APIView):
             return Response(report)
         except (MarketDataError, ValueError, TypeError) as exc:
             return Response({"status": "UNAVAILABLE", "detail": str(exc)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+
+
+class LocalAIWatchlistRunView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        provider = str(request.data.get("provider", "upstox")).lower()
+        if provider not in ("upstox", "yahoo"):
+            return Response({"detail": "provider must be upstox or yahoo."}, status=status.HTTP_400_BAD_REQUEST)
+        interval = str(request.data.get("interval", "15min"))
+        if interval not in ("5min", "15min", "30min", "1h", "4h", "1day"):
+            return Response({"detail": "Unsupported scan interval."}, status=status.HTTP_400_BAD_REQUEST)
+        symbols = list(
+            WatchlistItem.objects.filter(user=request.user)
+            .order_by("symbol").values_list("symbol", flat=True)[:50]
+        )
+        if not symbols:
+            return Response({"detail": "Your watchlist is empty. Add symbols before running an AI watchlist scan."}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            scan = scan_provider_market(provider, interval, symbols, min(len(symbols), 40))
+            report = build_agent_run_report(scan)
+            report["scan_scope"] = "USER_WATCHLIST"
+            report["symbols_scanned"] = symbols[:40]
+            report["paper_execution"] = run_paper_cycle(request.user, scan)
+            return Response(report)
+        except (MarketDataError, ValueError, TypeError) as exc:
+            return Response({"status": "UNAVAILABLE", "provider": provider, "detail": str(exc)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
 
 
 class LocalRiskCheckView(APIView):
