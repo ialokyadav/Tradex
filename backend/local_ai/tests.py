@@ -451,3 +451,51 @@ class LocalAIScanHistoryTests(TestCase):
         self.assertEqual(response.status_code, 204)
         self.assertFalse(AgentScanRun.objects.filter(pk=own.id).exists())
         self.assertTrue(AgentScanRun.objects.filter(pk=foreign.id).exists())
+
+
+class ScheduledAIWatchlistMonitorTests(TestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(username="scheduled-watchlist-user", password="test-password")
+        self.preference = AgentRiskSettings.objects.create(
+            user=self.user,
+            ai_watchlist_monitor_enabled=True,
+            ai_watchlist_provider="yahoo",
+            ai_watchlist_interval="1h",
+            ai_watchlist_min_score=75,
+        )
+        WatchlistItem.objects.create(user=self.user, symbol="TCS")
+        WatchlistItem.objects.create(user=self.user, symbol="RELIANCE")
+
+    @patch("local_ai.management.commands.scan_ai_watchlists.run_paper_cycle")
+    @patch("local_ai.management.commands.scan_ai_watchlists.scan_provider_market")
+    def test_scheduled_command_scans_and_persists_enabled_user_watchlist(self, scan, paper):
+        scan.return_value = {
+            "provider": "yahoo",
+            "equities": {"interval": "1h", "results": []},
+            "options": {"available": False, "results": []},
+        }
+        paper.return_value = {"mode": "PAPER_ONLY", "opened": [], "closed": [], "skipped": [], "orders_submitted": 0}
+        from django.core.management import call_command
+        call_command("scan_ai_watchlists")
+        scan.assert_called_once_with("yahoo", "1h", ["RELIANCE", "TCS"], 2)
+        run = AgentScanRun.objects.get(user=self.user)
+        self.assertEqual(run.scan_scope, "USER_WATCHLIST")
+        self.assertEqual(run.symbols, ["RELIANCE", "TCS"])
+        self.assertIn("75/100", run.report["candidate_policy"])
+
+    @patch("local_ai.management.commands.scan_ai_watchlists.scan_provider_market")
+    def test_disabled_monitor_does_not_call_provider(self, scan):
+        self.preference.ai_watchlist_monitor_enabled = False
+        self.preference.save()
+        from django.core.management import call_command
+        call_command("scan_ai_watchlists")
+        scan.assert_not_called()
+        self.assertFalse(AgentScanRun.objects.filter(user=self.user).exists())
+
+    def test_watchlist_monitor_settings_default_to_disabled(self):
+        other = get_user_model().objects.create_user(username="watchlist-monitor-default", password="test-password")
+        response = APIClient()
+        response.force_authenticate(user=other)
+        settings_response = response.get("/api/local-ai/risk/settings/")
+        self.assertFalse(settings_response.data["ai_watchlist_monitor_enabled"])
+        self.assertEqual(settings_response.data["ai_watchlist_provider"], "upstox")
