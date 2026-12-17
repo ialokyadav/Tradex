@@ -10,7 +10,7 @@ from market.services import MarketDataError
 from market.models import WatchlistItem
 from ai_options.risk import calculate_position_risk
 from .services import ollama_status, ask_ollama, scan_provider_market, build_agent_run_report
-from .models import AgentRiskSettings, PaperPosition, ChatConversation, ChatMessage
+from .models import AgentRiskSettings, PaperPosition, ChatConversation, ChatMessage, AgentScanRun
 from .execution import risk_settings_payload, position_payload, validate_risk_settings, run_paper_cycle
 
 
@@ -158,6 +158,43 @@ class LocalMarketScanView(APIView):
             return Response({"status": "UNAVAILABLE", "provider": provider, "detail": str(exc)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
 
 
+def persist_agent_scan(user, scan, report, scope="MARKET_SCAN", symbols=None):
+    run = AgentScanRun.objects.create(
+        user=user,
+        provider=scan["provider"],
+        interval=str(scan.get("equities", {}).get("interval") or "15min"),
+        scan_scope=scope,
+        symbols=list(symbols or []),
+        report=report,
+    )
+    report["scan_run_id"] = run.id
+    return report
+
+
+class LocalAIScanHistoryView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        runs = AgentScanRun.objects.filter(user=request.user)[:30]
+        return Response({
+            "count": len(runs),
+            "results": [{
+                "id": item.id,
+                "provider": item.provider,
+                "interval": item.interval,
+                "scan_scope": item.scan_scope,
+                "symbols": item.symbols,
+                "report": item.report,
+                "created_at": item.created_at,
+            } for item in runs],
+        })
+
+    def delete(self, request, run_id):
+        item = get_object_or_404(AgentScanRun, pk=run_id, user=request.user)
+        item.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
 class LocalAgentRunView(APIView):
     permission_classes = [IsAuthenticated]
 
@@ -180,6 +217,7 @@ class LocalAgentRunView(APIView):
             )
             report = build_agent_run_report(scan)
             report['paper_execution'] = run_paper_cycle(request.user, scan)
+            persist_agent_scan(request.user, scan, report, symbols=symbols)
             return Response(report)
         except (MarketDataError, ValueError, TypeError) as exc:
             return Response({"status": "UNAVAILABLE", "detail": str(exc)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
@@ -207,6 +245,7 @@ class LocalAIWatchlistRunView(APIView):
             report["scan_scope"] = "USER_WATCHLIST"
             report["symbols_scanned"] = symbols[:40]
             report["paper_execution"] = run_paper_cycle(request.user, scan)
+            persist_agent_scan(request.user, scan, report, scope="USER_WATCHLIST", symbols=symbols[:40])
             return Response(report)
         except (MarketDataError, ValueError, TypeError) as exc:
             return Response({"status": "UNAVAILABLE", "provider": provider, "detail": str(exc)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
