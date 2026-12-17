@@ -167,6 +167,58 @@ def scan_market(provider_name=None, interval="15min", symbols=None, limit=40, fi
     }
 
 
+def _aggregate_timeframe_confluence(frames):
+    """Combine timeframe direction with explicit horizon weights; this is not a probability."""
+    horizon_weights = {
+        "1min": 0.5, "5min": 1.0, "15min": 1.5, "30min": 2.0,
+        "1h": 3.0, "4h": 4.0, "1day": 5.0,
+    }
+    totals = {"bullish": 0.0, "bearish": 0.0, "neutral": 0.0}
+    used = []
+    for frame in frames:
+        bias = str(frame.get("bias", "unknown")).lower()
+        if bias not in totals:
+            continue
+        weight = horizon_weights.get(frame.get("interval"), 1.0)
+        score = max(0.0, min(100.0, float(frame.get("score", 0) or 0))) / 100.0
+        # Weight directional influence by the frame's rule-based setup score.
+        influence = weight * max(0.25, score)
+        totals[bias] += influence
+        used.append({"interval": frame.get("interval"), "bias": bias, "weight": weight, "influence": round(influence, 4)})
+
+    directional = totals["bullish"] + totals["bearish"]
+    total = directional + totals["neutral"]
+    if directional <= 0:
+        direction = "neutral"
+        alignment = 0.0
+        net = 0.0
+    else:
+        direction = "bullish" if totals["bullish"] > totals["bearish"] else "bearish" if totals["bearish"] > totals["bullish"] else "mixed"
+        alignment = max(totals["bullish"], totals["bearish"]) / directional * 100.0
+        net = (totals["bullish"] - totals["bearish"]) / max(total, 1e-9) * 100.0
+
+    if direction in ("bullish", "bearish") and alignment >= 80 and abs(net) >= 50:
+        label = "STRONG_ALIGNMENT"
+    elif direction in ("bullish", "bearish") and alignment >= 65:
+        label = "PARTIAL_ALIGNMENT"
+    elif direction == "mixed":
+        label = "BALANCED_CONFLICT"
+    else:
+        label = "LOW_CONVICTION"
+
+    return {
+        "direction": direction,
+        "label": label,
+        "alignment_score": round(alignment, 1),
+        "net_directional_score": round(net, 1),
+        "bullish_weight": round(totals["bullish"], 4),
+        "bearish_weight": round(totals["bearish"], 4),
+        "neutral_weight": round(totals["neutral"], 4),
+        "timeframes_used": used,
+        "method": "Horizon-weighted directional agreement scaled by each timeframe's rule-based setup score; not a probability or forecast.",
+    }
+
+
 def analyze_multi_timeframe(symbol, provider_name=None, intervals=None, outputsize=180):
     provider = _provider(provider_name)
     requested = intervals or ["5min", "15min", "1h", "4h"]
@@ -195,6 +247,9 @@ def analyze_multi_timeframe(symbol, provider_name=None, intervals=None, outputsi
                 "last_price": summary.get("last_price"),
                 "support": summary.get("support"),
                 "resistance": summary.get("resistance"),
+                "early_warning": analysis.get("early_warning", {}).get("event", "WAIT"),
+                "nearest_support_zone": summary.get("nearest_support_zone"),
+                "nearest_resistance_zone": summary.get("nearest_resistance_zone"),
                 "valid_candles": summary.get("valid_candles", 0),
             })
         except (MarketDataError, ValueError, TypeError) as exc:
@@ -202,12 +257,16 @@ def analyze_multi_timeframe(symbol, provider_name=None, intervals=None, outputsi
 
     bullish = sum(1 for frame in frames if frame["bias"] == "bullish")
     bearish = sum(1 for frame in frames if frame["bias"] == "bearish")
-    overall = "bullish" if bullish > bearish and bullish else "bearish" if bearish > bullish and bearish else "mixed"
+    neutral = sum(1 for frame in frames if frame["bias"] not in ("bullish", "bearish"))
+    confluence = _aggregate_timeframe_confluence(frames)
+    overall = confluence["direction"]
     payload = {
         "symbol": symbol.upper(), "provider": provider.name,
         "overall_bias": overall, "bullish_timeframes": bullish,
-        "bearish_timeframes": bearish, "timeframes": frames, "errors": errors,
-        "disclaimer": "Multi-timeframe agreement is a rule-based context check, not a forecast or probability of profit.",
+        "bearish_timeframes": bearish, "neutral_timeframes": neutral,
+        "confluence": confluence,
+        "timeframes": frames, "errors": errors,
+        "disclaimer": "Multi-timeframe agreement is a horizon-weighted rule-based context score, not a forecast or probability of profit.",
     }
     cache.set(cache_key, payload, timeout=30)
     return payload

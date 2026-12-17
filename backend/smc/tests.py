@@ -60,6 +60,36 @@ class PredictiveZoneTests(SimpleTestCase):
         self.assertIn("confirmation_required", result)
 
 
+class MultiTimeframeConfluenceTests(SimpleTestCase):
+    def test_higher_timeframes_receive_more_weight_than_intraday_noise(self):
+        from .services import _aggregate_timeframe_confluence
+        result = _aggregate_timeframe_confluence([
+            {"interval": "5min", "bias": "bearish", "score": 100},
+            {"interval": "1day", "bias": "bullish", "score": 80},
+            {"interval": "4h", "bias": "bullish", "score": 80},
+        ])
+        self.assertEqual(result["direction"], "bullish")
+        self.assertGreater(result["bullish_weight"], result["bearish_weight"])
+        self.assertNotIn("probability", result)
+
+    def test_equal_directional_weights_are_reported_as_conflict(self):
+        from .services import _aggregate_timeframe_confluence
+        result = _aggregate_timeframe_confluence([
+            {"interval": "1h", "bias": "bullish", "score": 100},
+            {"interval": "1h", "bias": "bearish", "score": 100},
+        ])
+        self.assertEqual(result["direction"], "mixed")
+        self.assertEqual(result["label"], "BALANCED_CONFLICT")
+
+    def test_neutral_only_frames_do_not_claim_directional_alignment(self):
+        from .services import _aggregate_timeframe_confluence
+        result = _aggregate_timeframe_confluence([
+            {"interval": "15min", "bias": "neutral", "score": 90},
+        ])
+        self.assertEqual(result["direction"], "neutral")
+        self.assertEqual(result["alignment_score"], 0)
+
+
 class CandleValidationTests(SimpleTestCase):
     def test_invalid_and_duplicate_candles_are_rejected_not_filled(self):
         candles = sample_candles()

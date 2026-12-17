@@ -80,3 +80,11 @@
 .smc-prediction-watch p{grid-column:1/-1;padding-top:9px;border-top:1px solid #263649}
 .smc-zone-grid{margin:10px 0 14px}
 @media(max-width:680px){.smc-prediction-watch{grid-template-columns:1fr}.smc-prediction-watch p{grid-column:auto}}
+
+
+.smc-mtf-confluence{display:grid;grid-template-columns:1.4fr 1fr 1fr;gap:9px;margin:10px 0;padding:10px;background:#0d1723;border:1px solid #29394d;border-radius:8px}
+.smc-mtf-confluence>div{display:grid;gap:4px;align-content:center}
+.smc-mtf-confluence small,.smc-mtf-confluence span{font-size:9px;color:#8292a8}
+.smc-mtf-confluence strong{font-size:11px;color:#dce7f5}
+.smc-mtf-confluence b{font:600 15px 'DM Mono',monospace;color:#dce7f5}
+@media(max-width:600px){.smc-mtf-confluence{grid-template-columns:1fr 1fr}.smc-mtf-confluence>div:first-child{grid-column:1/-1}}
