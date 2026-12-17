@@ -66,6 +66,8 @@ def validate_risk_settings(data, existing=None):
     for key in ("auto_paper_enabled", "kill_switch_enabled"):
         if not isinstance(merged[key], bool):
             raise ValueError(f"{key} must be true or false.")
+    if merged["auto_paper_enabled"] and capital is None:
+        raise ValueError("Set paper_capital before enabling automatic paper entries.")
     return {
         "paper_capital": capital,
         "risk_percent": merged["risk_percent"],
