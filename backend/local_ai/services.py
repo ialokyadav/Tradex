@@ -125,11 +125,11 @@ def scan_provider_market(provider_name="upstox", interval="15min", symbols=None,
     return {"provider": provider_name, "equities": equity, "options": options}
 
 
-def build_agent_run_report(scan):
+def build_agent_run_report(scan, min_score=70):
     equity_rows = scan["equities"].get("results", [])
     directional = [
         row for row in equity_rows
-        if row.get("bias") in ("bullish", "bearish") and float(row.get("score") or 0) >= 70
+        if row.get("bias") in ("bullish", "bearish") and float(row.get("score") or 0) >= float(min_score)
     ]
     option_rows = scan["options"].get("results", [])
     return {
@@ -143,7 +143,7 @@ def build_agent_run_report(scan):
             "Live execution is disabled. TradeX currently has no live-order adapter enabled for this local agent. "
             "A read-only Analytics Token cannot place orders. No order was submitted."
         ),
-        "candidate_policy": "Equity candidates require a directional SMC bias and score >= 70/100. This is a screening threshold, not a probability or trade instruction.",
+        "candidate_policy": f"Equity candidates require a directional SMC bias and score >= {float(min_score):g}/100. This is a screening threshold, not a probability or trade instruction.",
         "options_policy": "Option contracts are shown only when the provider returns fresh two-sided quotes and the configured liquidity/spread filters pass. Scanner rank is not a directional signal.",
         "disclaimer": "Research output only. Verify instrument, quote freshness, market session, stop, sizing, costs and risk before any trade.",
     }

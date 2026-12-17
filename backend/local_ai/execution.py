@@ -20,6 +20,10 @@ def risk_settings_payload(item):
         "max_trades_per_day": item.max_trades_per_day,
         "auto_paper_enabled": item.auto_paper_enabled,
         "kill_switch_enabled": item.kill_switch_enabled,
+        "ai_watchlist_monitor_enabled": item.ai_watchlist_monitor_enabled,
+        "ai_watchlist_provider": item.ai_watchlist_provider,
+        "ai_watchlist_interval": item.ai_watchlist_interval,
+        "ai_watchlist_min_score": item.ai_watchlist_min_score,
         "updated_at": item.updated_at,
     }
 
@@ -45,6 +49,8 @@ def validate_risk_settings(data, existing=None):
         "max_daily_loss_percent": 2.0, "max_exposure_percent": 50.0,
         "max_open_positions": 3, "max_trades_per_day": 5,
         "auto_paper_enabled": False, "kill_switch_enabled": False,
+        "ai_watchlist_monitor_enabled": False, "ai_watchlist_provider": "upstox",
+        "ai_watchlist_interval": "15min", "ai_watchlist_min_score": 70,
     }
     merged = {**current, **data}
     if merged["paper_capital"] in (None, ""):
@@ -63,9 +69,16 @@ def validate_risk_settings(data, existing=None):
         if isinstance(raw, bool) or int(raw) != float(raw) or not lower <= int(raw) <= upper:
             raise ValueError(f"{key} must be a whole number between {lower} and {upper}.")
         merged[key] = int(raw)
-    for key in ("auto_paper_enabled", "kill_switch_enabled"):
+    for key in ("auto_paper_enabled", "kill_switch_enabled", "ai_watchlist_monitor_enabled"):
         if not isinstance(merged[key], bool):
             raise ValueError(f"{key} must be true or false.")
+    if merged["ai_watchlist_provider"] not in ("upstox", "yahoo"):
+        raise ValueError("ai_watchlist_provider must be upstox or yahoo.")
+    if merged["ai_watchlist_interval"] not in ("5min", "15min", "30min", "1h", "4h", "1day"):
+        raise ValueError("Unsupported AI watchlist interval.")
+    monitor_score = merged["ai_watchlist_min_score"]
+    if isinstance(monitor_score, bool) or int(monitor_score) != float(monitor_score) or not 50 <= int(monitor_score) <= 95:
+        raise ValueError("ai_watchlist_min_score must be a whole number between 50 and 95.")
     if merged["auto_paper_enabled"] and capital is None:
         raise ValueError("Set paper_capital before enabling automatic paper entries.")
     return {
@@ -77,10 +90,14 @@ def validate_risk_settings(data, existing=None):
         "max_trades_per_day": merged["max_trades_per_day"],
         "auto_paper_enabled": merged["auto_paper_enabled"],
         "kill_switch_enabled": merged["kill_switch_enabled"],
+        "ai_watchlist_monitor_enabled": merged["ai_watchlist_monitor_enabled"],
+        "ai_watchlist_provider": merged["ai_watchlist_provider"],
+        "ai_watchlist_interval": merged["ai_watchlist_interval"],
+        "ai_watchlist_min_score": int(monitor_score),
     }
 
 
-def run_paper_cycle(user, scan):
+def run_paper_cycle(user, scan, min_score=70):
     """Mark existing paper positions and optionally open risk-sized equity paper positions."""
     today = timezone.localdate()
     settings, _ = AgentRiskSettings.objects.get_or_create(user=user)
@@ -177,7 +194,7 @@ def run_paper_cycle(user, scan):
             symbol = str(row.get("symbol") or "").upper().strip()
             bias = str(row.get("bias") or "").lower()
             score = float(row.get("score") or 0)
-            if not symbol or bias not in ("bullish", "bearish") or score < 70:
+            if not symbol or bias not in ("bullish", "bearish") or score < float(min_score):
                 continue
             if symbol in active_symbols:
                 skipped.append(f"{symbol}: position already open.")

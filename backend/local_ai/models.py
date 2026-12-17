@@ -14,6 +14,10 @@ class AgentRiskSettings(models.Model):
     auto_paper_enabled = models.BooleanField(default=False)
     kill_switch_enabled = models.BooleanField(default=False)
     ollama_model = models.CharField(max_length=80, blank=True, default="")
+    ai_watchlist_monitor_enabled = models.BooleanField(default=False)
+    ai_watchlist_provider = models.CharField(max_length=12, choices=[("upstox", "Upstox"), ("yahoo", "Yahoo Finance")], default="upstox")
+    ai_watchlist_interval = models.CharField(max_length=8, default="15min")
+    ai_watchlist_min_score = models.PositiveSmallIntegerField(default=70)
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
