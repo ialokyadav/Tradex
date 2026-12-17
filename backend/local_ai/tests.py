@@ -421,6 +421,22 @@ class LocalAIScanHistoryTests(TestCase):
         self.assertEqual(history.status_code, 200)
         self.assertEqual(history.data["results"][0]["id"], run.id)
 
+    @patch("local_ai.views.run_paper_cycle")
+    @patch("local_ai.views.scan_provider_market")
+    def test_watchlist_scan_is_saved_with_watchlist_scope(self, scan, paper):
+        WatchlistItem.objects.create(user=self.user, symbol="INFY")
+        scan.return_value = {
+            "provider": "upstox",
+            "equities": {"interval": "15min", "results": []},
+            "options": {"results": [], "available": False},
+        }
+        paper.return_value = {"mode": "PAPER_ONLY", "opened": [], "closed": [], "skipped": [], "orders_submitted": 0}
+        response = self.client.post("/api/local-ai/agent/watchlist/", {}, format="json")
+        self.assertEqual(response.status_code, 200)
+        run = AgentScanRun.objects.get(user=self.user)
+        self.assertEqual(run.scan_scope, "USER_WATCHLIST")
+        self.assertEqual(run.symbols, ["INFY"])
+
     def test_scan_history_isolated_between_users(self):
         own = AgentScanRun.objects.create(user=self.user, provider="yahoo", symbols=["TCS"], report={"status": "SCAN_COMPLETE"})
         AgentScanRun.objects.create(user=self.other, provider="upstox", symbols=["INFY"], report={"status": "SCAN_COMPLETE"})
