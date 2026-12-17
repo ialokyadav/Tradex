@@ -20,6 +20,8 @@ export default function LocalAIAgent({ apiBase = '', provider = 'upstox', user, 
   const [selectedModel, setSelectedModel] = useState('');
   const [modelOptions, setModelOptions] = useState([]);
   const [modelInstalled, setModelInstalled] = useState(false);
+  const [scanHistory, setScanHistory] = useState([]);
+  const [scanHistoryBusy, setScanHistoryBusy] = useState(false);
 
   const token = useMemo(() => localStorage.getItem('tradex_token') || '', [user]);
   const headers = { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Token ' + token } : {}) };
@@ -71,8 +73,29 @@ export default function LocalAIAgent({ apiBase = '', provider = 'upstox', user, 
   }
 
 
+  async function loadScanHistory() {
+    if (!user || !token) { setScanHistory([]); return; }
+    setScanHistoryBusy(true);
+    try {
+      const data = await privateRequest('/api/local-ai/history/scans/');
+      setScanHistory(data.results || []);
+    } catch (err) { setError(err.message); }
+    finally { setScanHistoryBusy(false); }
+  }
+
+  function restoreScan(run) {
+    setReport({ ...run.report, scan_run_id: run.id, scan_scope: run.scan_scope, symbols_scanned: run.symbols });
+  }
+
+  async function deleteScan(runId) {
+    try {
+      await privateRequest('/api/local-ai/history/scans/' + runId + '/', 'DELETE');
+      setScanHistory(items => items.filter(item => item.id !== runId));
+    } catch (err) { setError(err.message); }
+  }
+
   async function loadChatHistory(selectedId = null) {
-    if (!user || !token) { setMessages([]); setConversationId(null); setConversations([]); setSelectedModel(''); setModelOptions([]); setModelInstalled(false); return; }
+    if (!user || !token) { setMessages([]); setConversationId(null); setConversations([]); setSelectedModel(''); setModelOptions([]); setModelInstalled(false); setScanHistory([]); return; }
     setChatHistoryBusy(true);
     try {
       const suffix = selectedId ? '?conversation_id=' + selectedId : '';
@@ -105,7 +128,7 @@ export default function LocalAIAgent({ apiBase = '', provider = 'upstox', user, 
     } catch (err) { setError(err.message); }
   }
 
-  useEffect(() => { loadChatHistory(); }, [user, token]);
+  useEffect(() => { loadChatHistory(); loadScanHistory(); }, [user, token]);
 
   async function changeLocalModel(model) {
     const previous = selectedModel;
@@ -136,6 +159,7 @@ export default function LocalAIAgent({ apiBase = '', provider = 'upstox', user, 
       const saved = await privateRequest('/api/local-ai/risk/settings/', 'POST', payload);
       setRiskSettings({ ...saved, paper_capital: saved.paper_capital ?? '' });
       await loadPaperState();
+      await loadScanHistory();
     } catch (err) { setError(err.message); }
     finally { setSettingsBusy(false); }
   }
@@ -162,6 +186,7 @@ export default function LocalAIAgent({ apiBase = '', provider = 'upstox', user, 
       const data = await request('/api/local-ai/agent/watchlist/', { provider, interval: scanInterval });
       setReport(data);
       await loadPaperState();
+      await loadScanHistory();
     } catch (err) { setError(err.message); }
     finally { setBusy(false); }
   }
@@ -250,6 +275,13 @@ export default function LocalAIAgent({ apiBase = '', provider = 'upstox', user, 
             </button>
           </div>
           {!ollama?.available && <small className="local-ai-hint">Start Ollama locally before running the agent. Market scans use TradeX quantitative services; AI chat requires Ollama.</small>}
+          {scanHistory.length > 0 && <div className="local-ai-scan-history">
+            <div className="local-ai-history-heading"><b>Recent AI scans</b><small>{scanHistoryBusy ? 'Refreshing…' : 'Private · last 30 runs'}</small></div>
+            {scanHistory.slice(0, 8).map(item => <div className="local-ai-history-row" key={item.id}>
+              <button type="button" onClick={() => restoreScan(item)}><b>{item.scan_scope === 'USER_WATCHLIST' ? 'Watchlist' : 'Market scan'}</b><small>{item.provider.toUpperCase()} · {item.interval} · {item.symbols?.length || 0} custom symbols</small><small>{new Date(item.created_at).toLocaleString()}</small></button>
+              <button type="button" className="local-ai-history-delete" onClick={() => deleteScan(item.id)} title="Delete scan history"><Trash2 size={12}/></button>
+            </div>)}
+          </div>}
           {report && <>
             <div className="local-ai-report-head"><div><b>Scan completed</b><small>{report.provider?.toUpperCase()} · {report.scan_scope === 'USER_WATCHLIST' ? 'YOUR WATCHLIST' : 'MARKET SCAN'} · {report.status}</small></div><span className="side-pill neutral">NO ORDERS</span></div>
             <div className="local-ai-result-kpis"><div><small>EQUITY SETUPS</small><b>{report.equity_candidates?.length || 0}</b></div><div><small>OPTION CONTRACTS</small><b>{report.option_contracts?.length || 0}</b></div></div>
