@@ -1,9 +1,10 @@
+from django.conf import settings
 from django.db import migrations, models
 import django.db.models.deletion
 
 
 class Migration(migrations.Migration):
-    dependencies = [("local_ai", "0001_initial")]
+    dependencies = [("local_ai", "0001_initial"), migrations.swappable_dependency(settings.AUTH_USER_MODEL)]
 
     operations = [
         migrations.CreateModel(
@@ -13,7 +14,7 @@ class Migration(migrations.Migration):
                 ("title", models.CharField(default="New conversation", max_length=120)),
                 ("created_at", models.DateTimeField(auto_now_add=True)),
                 ("updated_at", models.DateTimeField(auto_now=True)),
-                ("user", models.ForeignKey(on_delete=django.db.models.deletion.CASCADE, related_name="local_ai_conversations", to="auth.user")),
+                ("user", models.ForeignKey(on_delete=django.db.models.deletion.CASCADE, related_name="local_ai_conversations", to=settings.AUTH_USER_MODEL)),
             ],
             options={"ordering": ["-updated_at"]},
         ),
