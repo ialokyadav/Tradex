@@ -252,3 +252,34 @@ class LocalAIConversationTests(TestCase):
         self.assertEqual(response.status_code, 204)
         self.assertFalse(ChatConversation.objects.filter(pk=own.id).exists())
         self.assertTrue(ChatConversation.objects.filter(pk=foreign.id).exists())
+
+
+class LocalOllamaHistoryPayloadTests(SimpleTestCase):
+    @patch("local_ai.services.requests.post")
+    def test_ollama_receives_recent_conversation_history(self, post):
+        response = post.return_value
+        response.json.return_value = {"message": {"content": "A cautious answer."}}
+        response.raise_for_status.return_value = None
+        history = [
+            {"role": "user", "content": "Earlier question"},
+            {"role": "assistant", "content": "Earlier answer"},
+        ]
+        from .services import ask_ollama
+        result = ask_ollama("Current question", {"ticker": "NIFTY"}, history=history)
+        self.assertEqual(result["answer"], "A cautious answer.")
+        messages = post.call_args.kwargs["json"]["messages"]
+        self.assertEqual(messages[1]["content"], "Earlier question")
+        self.assertEqual(messages[2]["content"], "Earlier answer")
+        self.assertIn("Current question", messages[3]["content"])
+
+    @patch("local_ai.services.requests.post")
+    def test_ollama_history_is_bounded_to_twelve_messages(self, post):
+        response = post.return_value
+        response.json.return_value = {"message": {"content": "Answer"}}
+        response.raise_for_status.return_value = None
+        history = [{"role": "user", "content": f"Question {i}"} for i in range(20)]
+        from .services import ask_ollama
+        ask_ollama("Latest", history=history)
+        messages = post.call_args.kwargs["json"]["messages"]
+        self.assertEqual(len(messages), 14)
+        self.assertEqual(messages[1]["content"], "Question 8")
