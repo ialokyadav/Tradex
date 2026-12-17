@@ -63,8 +63,23 @@ function sessionVwapSeries(candles) {
   });
 }
 
-export default function PriceChart({ stock, provider, sharedCrosshairTime = null, onCrosshairTimeChange, lightweight = false }) {
+function readChartTemplates(symbol) {
+  try {
+    const saved = JSON.parse(localStorage.getItem('tradex_chart_templates_' + symbol) || '[]');
+    return Array.isArray(saved) ? saved.filter(item => item && typeof item.id === 'string' && typeof item.name === 'string').slice(0, 20) : [];
+  } catch { return []; }
+}
+
+export default function PriceChart({ stock, provider, sharedCrosshairTime = null, onCrosshairTimeChange, lightweight = false, rangeOverride = null, onRangeChange }) {
   const [range, setRange] = useState('15m');
+  const chartRange = rangeOverride || range;
+  function changeRange(nextRange) {
+    setRange(nextRange);
+    onRangeChange?.(nextRange);
+  }
+  const [savedChartTemplates, setSavedChartTemplates] = useState(() => readChartTemplates(stock.symbol));
+  const [templateName, setTemplateName] = useState('');
+  const [selectedTemplate, setSelectedTemplate] = useState('');
   const [adjustmentMode, setAdjustmentMode] = useState('raw');
   const [adjustmentPolicy, setAdjustmentPolicy] = useState(null);
   const [showZones, setShowZones] = useState(true);
@@ -122,7 +137,7 @@ export default function PriceChart({ stock, provider, sharedCrosshairTime = null
 
   useEffect(() => {
     let alive = true;
-    const interval = ({ '5m': '5min', '15m': '15min', '1H': '1h', '4H': '4h', '1D': '1day' })[range] || '15min';
+    const interval = ({ '5m': '5min', '15m': '15min', '1H': '1h', '4H': '4h', '1D': '1day' })[chartRange] || '15min';
     paginationGenerationRef.current += 1;
     historyExpandedRef.current = false;
     setCandles([]);
@@ -252,12 +267,12 @@ export default function PriceChart({ stock, provider, sharedCrosshairTime = null
       paginationGenerationRef.current += 1;
       clearInterval(timer);
     };
-  }, [stock.symbol, range, provider, API, lightweight, adjustmentMode]);
+  }, [stock.symbol, chartRange, provider, API, lightweight, adjustmentMode]);
 
   async function loadOlderCandles() {
     if (!nextBefore || !hasMoreCandles || isLoadingOlder) return;
     const generation = paginationGenerationRef.current;
-    const interval = ({ '5m': '5min', '15m': '15min', '1H': '1h', '4H': '4h', '1D': '1day' })[range] || '15min';
+    const interval = ({ '5m': '5min', '15m': '15min', '1H': '1h', '4H': '4h', '1D': '1day' })[chartRange] || '15min';
     setIsLoadingOlder(true);
     setOlderCandlesError('');
     try {
@@ -348,6 +363,87 @@ export default function PriceChart({ stock, provider, sharedCrosshairTime = null
       title={'Toggle ' + label}>{label}</button>
   ));
 
+  useEffect(() => {
+    setSavedChartTemplates(readChartTemplates(stock.symbol));
+    setSelectedTemplate('');
+    setTemplateName('');
+  }, [stock.symbol]);
+
+  function saveChartTemplate() {
+    const name = templateName.trim();
+    if (!name) return;
+    const id = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+    if (!id) return;
+    const template = {
+      id,
+      name,
+      range: chartRange,
+      adjustmentMode,
+      indicators: { ...indicators },
+      indicatorSettings: { ...indicatorSettings },
+      showZones,
+    };
+    const next = [...savedChartTemplates.filter(item => item.id !== id), template].slice(-20);
+    setSavedChartTemplates(next);
+    setSelectedTemplate(id);
+    try { localStorage.setItem('tradex_chart_templates_' + stock.symbol, JSON.stringify(next)); }
+    catch { /* Browser storage may be disabled. */ }
+  }
+
+  function applyChartTemplate() {
+    const template = savedChartTemplates.find(item => item.id === selectedTemplate);
+    if (!template) return;
+    const allowedRanges = ['5m', '15m', '1H', '4H', '1D'];
+    changeRange(allowedRanges.includes(template.range) ? template.range : '15m');
+    setAdjustmentMode(template.adjustmentMode === 'adjusted' ? 'adjusted' : 'raw');
+    setIndicators({
+      ema20: Boolean(template.indicators?.ema20),
+      ema50: Boolean(template.indicators?.ema50),
+      vwap: Boolean(template.indicators?.vwap),
+      bollinger: Boolean(template.indicators?.bollinger),
+    });
+    const settings = template.indicatorSettings || {};
+    setIndicatorSettings({
+      emaFastPeriod: Math.min(200, Math.max(2, Number(settings.emaFastPeriod) || 20)),
+      emaSlowPeriod: Math.min(200, Math.max(2, Number(settings.emaSlowPeriod) || 50)),
+      bollingerPeriod: Math.min(100, Math.max(5, Number(settings.bollingerPeriod) || 20)),
+      bollingerDeviations: Math.min(4, Math.max(0.5, Number(settings.bollingerDeviations) || 2)),
+    });
+    setShowZones(template.showZones !== false);
+    setDrawingTool('none');
+    setDrawingAnchor(null);
+  }
+
+  function deleteChartTemplate() {
+    if (!selectedTemplate) return;
+    const next = savedChartTemplates.filter(item => item.id !== selectedTemplate);
+    setSavedChartTemplates(next);
+    setSelectedTemplate('');
+    try { localStorage.setItem('tradex_chart_templates_' + stock.symbol, JSON.stringify(next)); }
+    catch { /* Browser storage may be disabled. */ }
+  }
+
+  const chartTemplatePanel = <details className="chart-template-settings">
+    <summary>Templates</summary>
+    <div className="chart-template-menu">
+      <label>Saved for {stock.symbol}
+        <select aria-label="Saved chart templates" value={selectedTemplate} onChange={event => setSelectedTemplate(event.target.value)}>
+          <option value="">Choose template</option>
+          {savedChartTemplates.map(template => <option value={template.id} key={template.id}>{template.name}</option>)}
+        </select>
+      </label>
+      <div className="chart-template-actions">
+        <input aria-label="Chart template name" maxLength={40} placeholder="New template name" value={templateName} onChange={event => setTemplateName(event.target.value)}/>
+        <button className="icon-tool" onClick={saveChartTemplate} disabled={!templateName.trim()}>Save</button>
+      </div>
+      <div className="chart-template-actions">
+        <button className="icon-tool" onClick={applyChartTemplate} disabled={!selectedTemplate}>Apply</button>
+        <button className="icon-tool" onClick={deleteChartTemplate} disabled={!selectedTemplate}>Delete</button>
+      </div>
+      <small>Stores timeframe, raw/adjusted mode, indicator visibility and EMA/Bollinger parameters on this device.</small>
+    </div>
+  </details>;
+
   const indicatorSettingsPanel = <details className="chart-indicator-settings">
     <summary>Params</summary>
     <div className="chart-indicator-settings-menu">
@@ -367,9 +463,9 @@ export default function PriceChart({ stock, provider, sharedCrosshairTime = null
       <div className="chart-toolbar">
         <div className="symbol-meta"><span className="symbol-mark">{stock.symbol.slice(0, 1)}</span><div><strong>{stock.symbol}</strong><small>{stock.name}</small></div></div>
         <div className="chart-tools">
-          {['5m', '15m', '1H', '4H', '1D'].map(value => <button key={value} onClick={() => setRange(value)} className={'time-btn ' + (range === value ? 'active' : '')}>{value}</button>)}
+          {['5m', '15m', '1H', '4H', '1D'].map(value => <button key={value} onClick={() => changeRange(value)} className={'time-btn ' + (chartRange === value ? 'active' : '')}>{value}</button>)}
           <label className="chart-adjustment-control"><span>Prices</span><select value={adjustmentMode} onChange={event => setAdjustmentMode(event.target.value)} aria-label="Historical price adjustment"><option value="raw">Raw</option><option value="adjusted">Adjusted</option></select></label>
-          {indicatorButtons}{indicatorSettingsPanel}
+          {indicatorButtons}{indicatorSettingsPanel}{chartTemplatePanel}
         </div>
       </div>
       <div className="empty-state">{chartSource === 'loading' ? 'Loading ' + (provider === 'yahoo' ? 'Yahoo Finance' : 'Upstox') + ' candles…' : 'No candle data returned by ' + (provider === 'yahoo' ? 'Yahoo Finance' : 'Upstox') + '. Switch providers or choose another interval. No sample candles are displayed.'}</div>
@@ -389,7 +485,7 @@ export default function PriceChart({ stock, provider, sharedCrosshairTime = null
   ].filter(Number.isFinite) : [];
   const ema20 = emaSeries(candles, indicatorSettings.emaFastPeriod);
   const ema50 = emaSeries(candles, indicatorSettings.emaSlowPeriod);
-  const vwap = range === '1D' ? candles.map(() => null) : sessionVwapSeries(candles);
+  const vwap = chartRange === '1D' ? candles.map(() => null) : sessionVwapSeries(candles);
   const bollinger = bollingerSeries(candles, indicatorSettings.bollingerPeriod, indicatorSettings.bollingerDeviations);
   const visibleIndicatorValues = [
     ...(indicators.ema20 ? ema20 : []),
@@ -487,9 +583,9 @@ export default function PriceChart({ stock, provider, sharedCrosshairTime = null
     <div className="chart-toolbar">
       <div className="symbol-meta"><span className="symbol-mark">{stock.symbol.slice(0, 1)}</span><div><strong>{stock.symbol}</strong><small>{stock.name}</small></div></div>
       <div className="chart-tools">
-        {['5m', '15m', '1H', '4H', '1D'].map(value => <button key={value} onClick={() => setRange(value)} className={'time-btn ' + (range === value ? 'active' : '')}>{value}</button>)}
+        {['5m', '15m', '1H', '4H', '1D'].map(value => <button key={value} onClick={() => changeRange(value)} className={'time-btn ' + (chartRange === value ? 'active' : '')}>{value}</button>)}
         <label className="chart-adjustment-control"><span>Prices</span><select value={adjustmentMode} onChange={event => setAdjustmentMode(event.target.value)} aria-label="Historical price adjustment"><option value="raw">Raw</option><option value="adjusted">Adjusted</option></select></label>
-        {indicatorButtons}{indicatorSettingsPanel}
+        {indicatorButtons}{indicatorSettingsPanel}{chartTemplatePanel}
         {overlaysEnabled && <button className={'icon-tool ' + (showZones ? 'active' : '')} onClick={() => setShowZones(value => !value)} title="Toggle smart money overlays">OB</button>}
         {overlaysEnabled && [
           ['horizontal', 'Level'],
@@ -629,7 +725,7 @@ export default function PriceChart({ stock, provider, sharedCrosshairTime = null
       </>}
     </svg>
     {adjustmentMode === 'adjusted' && <div className="chart-adjustment-notice">Adjusted OHLC is active. Smart Money zones and saved drawings are hidden because they remain in raw-price coordinates.</div>}
-    <div className="chart-foot"><span>{chartSource.toUpperCase()} OHLC DATA · {range} view · {adjustmentPolicy?.mode || 'RAW_PROVIDER_OHLC'} · {structure?.summary?.trend || (overlaysEnabled ? 'structure pending' : 'price overlays hidden')}</span><span>Last close <b>₹{Number(last).toLocaleString('en-IN', { maximumFractionDigits: 2 })}</b></span></div>
+    <div className="chart-foot"><span>{chartSource.toUpperCase()} OHLC DATA · {chartRange} view · {adjustmentPolicy?.mode || 'RAW_PROVIDER_OHLC'} · {structure?.summary?.trend || (overlaysEnabled ? 'structure pending' : 'price overlays hidden')}</span><span>Last close <b>₹{Number(last).toLocaleString('en-IN', { maximumFractionDigits: 2 })}</b></span></div>
     {adjustmentPolicy?.skipped_events?.length > 0 && <p className="chart-pagination-error">{adjustmentPolicy.skipped_events.length} corporate-action event(s) were not adjusted. See the Corporate Actions workspace and adjustment details.</p>}
     {(hasMoreCandles || isLoadingOlder) && <div className="chart-pagination"><button onClick={loadOlderCandles} disabled={isLoadingOlder || !hasMoreCandles}>{isLoadingOlder ? 'Loading older candles…' : 'Load older candles'}</button><span>{candles.length.toLocaleString('en-IN')} candles loaded</span></div>}
     {olderCandlesError && <p className="chart-pagination-error">{olderCandlesError}</p>}
