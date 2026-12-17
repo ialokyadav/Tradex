@@ -176,6 +176,12 @@ export default function LocalAIAgent({ apiBase = '', provider = 'upstox', user, 
               {(report.option_contracts || []).slice(0, 8).map((row, index) => <div key={row.instrument_key || index}><span>{row.strike} {row.option_type}</span><small>Bid {money(row.bid)} · Ask {money(row.ask)} · OI {money(row.open_interest)}</small><strong>{row.score}</strong></div>)}
               {!report.option_contracts?.length && <small>{provider === 'yahoo' ? 'Yahoo Finance mode does not provide a supported live options chain in this scanner.' : 'No contracts passed the live quote and liquidity filters.'}</small>}
             </div>
+            {report.paper_execution && <div className="local-ai-paper-result">
+              <b>Automatic paper cycle · {report.paper_execution.mode}</b>
+              <div><span>Opened: <strong>{report.paper_execution.opened?.length || 0}</strong></span><span>Closed: <strong>{report.paper_execution.closed?.length || 0}</strong></span><span>Blocked/skipped: <strong>{report.paper_execution.skipped?.length || 0}</strong></span></div>
+              {report.paper_execution.skipped?.slice(0, 4).map((item, index) => <small key={index}>{item}</small>)}
+              <small>{report.paper_execution.options_execution}</small>
+            </div>}
             <div className="local-ai-execution-lock"><ShieldCheck size={15}/><span>{report.execution_block}</span></div>
           </>}
         </div>
