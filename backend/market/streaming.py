@@ -442,6 +442,19 @@ def run_upstox_market_stream(instrument_keys=None, mode='full'):
     channel_layer = get_channel_layer()
     if channel_layer is None:
         raise ImproperlyConfigured('Django Channels layer is not configured.')
+    try:
+        publish_queue_size = int(os.getenv('TRADEX_STREAM_PUBLISH_QUEUE_SIZE', '2000'))
+    except (TypeError, ValueError):
+        publish_queue_size = 2000
+    try:
+        publish_enqueue_timeout = float(os.getenv('TRADEX_STREAM_PUBLISH_ENQUEUE_TIMEOUT', '0.25'))
+    except (TypeError, ValueError):
+        publish_enqueue_timeout = 0.25
+    publisher = BoundedTickPublisher(
+        channel_layer,
+        max_queue_size=publish_queue_size,
+        enqueue_timeout=publish_enqueue_timeout,
+    )
 
     reconnect_attempt = 0
     tick_count = 0
@@ -480,8 +493,8 @@ def run_upstox_market_stream(instrument_keys=None, mode='full'):
         tick_count=0,
         message_count=0,
         decode_error_count=0,
-        publish_error_count=0,
         empty_packet_count=0,
+        **publisher.metrics(),
         connection_count=0,
         reconnect_count=0,
         reconnect_attempt=0,
@@ -522,6 +535,7 @@ def run_upstox_market_stream(instrument_keys=None, mode='full'):
                 closed_at=None,
                 close_code=None,
                 last_error=None,
+                **publisher.metrics(),
             )
 
         def on_message(ws, message):
@@ -537,20 +551,17 @@ def run_upstox_market_stream(instrument_keys=None, mode='full'):
                     ticks = decode_upstox_feed(message)
                     if not ticks:
                         empty_packet_count += 1
-                    message_error = None
                     for tick in ticks:
-                        try:
-                            _broadcast_tick(channel_layer, tick)
-                            tick_count += 1
-                            last_tick_at = datetime.now(timezone.utc).isoformat()
-                        except Exception as exc:
-                            publish_error_count += 1
-                            message_error = f'Channel publish failed: {type(exc).__name__}'
-                            logger.exception('Failed to publish Upstox V3 market tick.')
-                    if message_error:
-                        current_error = message_error
-                    elif ticks:
+                        publisher.publish(tick)
+                    metrics = publisher.metrics()
+                    tick_count = metrics['publish_queue_published_count']
+                    publish_error_count = metrics['publish_error_count']
+                    if publish_error_count:
+                        current_error = metrics['publish_queue_last_error']
+                    elif metrics['publish_queue_depth'] < metrics['publish_queue_capacity']:
                         current_error = None
+                    if tick_count and not last_tick_at:
+                        last_tick_at = datetime.now(timezone.utc).isoformat()
                 except Exception as exc:
                     decode_error_count += 1
                     current_error = f'Feed decode failed: {type(exc).__name__}'
@@ -565,10 +576,10 @@ def run_upstox_market_stream(instrument_keys=None, mode='full'):
                     tick_count=tick_count,
                     message_count=message_count,
                     decode_error_count=decode_error_count,
-                    publish_error_count=publish_error_count,
                     empty_packet_count=empty_packet_count,
                     reconnect_attempt=reconnect_attempt,
                     last_error=current_error,
+                    **publisher.metrics(),
                 )
                 last_status_write = now
 
@@ -578,6 +589,7 @@ def run_upstox_market_stream(instrument_keys=None, mode='full'):
                 last_heartbeat_at=datetime.now(timezone.utc).isoformat(),
                 reconnect_attempt=reconnect_attempt,
                 last_error=current_error,
+                **publisher.metrics(),
             )
 
         def on_pong(ws, message):
@@ -586,6 +598,7 @@ def run_upstox_market_stream(instrument_keys=None, mode='full'):
                 last_heartbeat_at=datetime.now(timezone.utc).isoformat(),
                 reconnect_attempt=reconnect_attempt,
                 last_error=current_error,
+                **publisher.metrics(),
             )
 
         def on_error(ws, error):
@@ -598,7 +611,7 @@ def run_upstox_market_stream(instrument_keys=None, mode='full'):
                 logger.error('Upstox WebSocket authentication/permission failure.')
                 return
             logger.warning('Upstox market stream error: %s', message)
-            _set_stream_status(status='RECONNECTING', last_error=current_error)
+            _set_stream_status(status='RECONNECTING', last_error=current_error, **publisher.metrics())
 
         def on_close(ws, close_status_code, close_msg):
             nonlocal current_error
@@ -611,6 +624,7 @@ def run_upstox_market_stream(instrument_keys=None, mode='full'):
                 close_code=close_status_code,
                 last_connection_duration_seconds=round(duration, 2) if duration is not None else None,
                 last_error=fatal_error or current_error,
+                **publisher.metrics(),
             )
 
         app = websocket.WebSocketApp(
@@ -627,15 +641,17 @@ def run_upstox_market_stream(instrument_keys=None, mode='full'):
         try:
             app.run_forever(ping_interval=20, ping_timeout=10)
         except KeyboardInterrupt:
-            _set_stream_status(status='STOPPED', stopped_at=datetime.now(timezone.utc).isoformat())
+            publisher.close()
+            _set_stream_status(status='STOPPED', stopped_at=datetime.now(timezone.utc).isoformat(), **publisher.metrics())
             raise
         except Exception as exc:
             current_error = f'{type(exc).__name__}: {exc}'.replace(token, '[REDACTED]')[:240]
             logger.error('Upstox market stream loop failed: %s', current_error)
-            _set_stream_status(status='RECONNECTING', last_error=current_error)
+            _set_stream_status(status='RECONNECTING', last_error=current_error, **publisher.metrics())
 
         if fatal_error:
-            _set_stream_status(status='AUTH_ERROR', stopped_at=datetime.now(timezone.utc).isoformat(), last_error=fatal_error)
+            publisher.close()
+            _set_stream_status(status='AUTH_ERROR', stopped_at=datetime.now(timezone.utc).isoformat(), last_error=fatal_error, **publisher.metrics())
             raise ImproperlyConfigured(fatal_error)
 
         closed_at = time.monotonic()
@@ -655,5 +671,6 @@ def run_upstox_market_stream(instrument_keys=None, mode='full'):
         try:
             time.sleep(delay)
         except KeyboardInterrupt:
-            _set_stream_status(status='STOPPED', stopped_at=datetime.now(timezone.utc).isoformat())
+            publisher.close()
+            _set_stream_status(status='STOPPED', stopped_at=datetime.now(timezone.utc).isoformat(), **publisher.metrics())
             raise
