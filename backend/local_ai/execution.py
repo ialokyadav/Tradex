@@ -224,6 +224,9 @@ def run_paper_cycle(user, scan):
             if risk["status"] != "WITHIN_CONFIGURED_LIMITS" or risk["quantity_units"] <= 0:
                 skipped.append(f"{symbol}: risk gate blocked entry ({'; '.join(risk['warnings']) or 'zero quantity'}).")
                 continue
+            if daily_risk_used + float(risk["max_loss_at_stop"]) > daily_loss_cap:
+                skipped.append(f"{symbol}: initial stop risk would exceed the remaining daily loss budget.")
+                continue
             try:
                 position = PaperPosition.objects.create(
                     user=user, provider=scan["provider"], symbol=symbol, side=side,
