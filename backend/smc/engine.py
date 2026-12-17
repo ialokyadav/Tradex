@@ -401,6 +401,105 @@ def _dealing_range(rows, swing_highs, swing_lows):
     }
 
 
+
+
+def _cluster_price_zones(pivots, side, current_price, atr):
+    """Cluster confirmed swing pivots into dynamic support/resistance zones."""
+    tolerance = max(atr * 0.22, current_price * 0.0005)
+    clusters = []
+    for pivot in pivots:
+        price = float(pivot["price"])
+        if side == "support" and price > current_price:
+            continue
+        if side == "resistance" and price < current_price:
+            continue
+        match = next(
+            (cluster for cluster in clusters
+             if abs(sum(cluster["prices"]) / len(cluster["prices"]) - price) <= tolerance),
+            None,
+        )
+        if match is None:
+            clusters.append({"prices": [price], "pivots": [pivot]})
+        else:
+            match["prices"].append(price)
+            match["pivots"].append(pivot)
+
+    zones = []
+    for cluster in clusters:
+        center = sum(cluster["prices"]) / len(cluster["prices"])
+        half_width = tolerance
+        distance = abs(current_price - center)
+        zones.append({
+            "side": side,
+            "low": round(center - half_width, 4),
+            "high": round(center + half_width, 4),
+            "midpoint": round(center, 4),
+            "touches": len(cluster["pivots"]),
+            "distance": round(distance, 4),
+            "distance_atr": round(distance / max(atr, 1e-9), 3),
+            "first_seen": cluster["pivots"][0]["time"],
+            "last_seen": cluster["pivots"][-1]["time"],
+            "status": "near" if distance <= atr * 0.6 else "active",
+            "strength": min(100, 35 + (len(cluster["pivots"]) - 1) * 15),
+            "method": "cluster of confirmed swing pivots; tolerance is 0.22 ATR or 0.05% of price",
+        })
+    return sorted(zones, key=lambda zone: zone["distance"])[:8]
+
+
+def _early_warning(rows, trend, bias, support_zones, resistance_zones, atr, true_ranges):
+    """Flag pre-breakout/reversal watch conditions; never emits a probability."""
+    latest = rows[-1]
+    close = latest["close"]
+    body = abs(latest["close"] - latest["open"])
+    lower_wick = min(latest["open"], latest["close"]) - latest["low"]
+    upper_wick = latest["high"] - max(latest["open"], latest["close"])
+    recent_ranges = true_ranges[-5:]
+    compression_ratio = (
+        sum(recent_ranges) / len(recent_ranges) / max(atr, 1e-9)
+        if recent_ranges else None
+    )
+    compression = compression_ratio is not None and compression_ratio < 0.80
+    support = support_zones[0] if support_zones else None
+    resistance = resistance_zones[0] if resistance_zones else None
+    near_support = bool(support and support["distance_atr"] <= 0.60)
+    near_resistance = bool(resistance and resistance["distance_atr"] <= 0.60)
+
+    event = "WAIT"
+    direction = "neutral"
+    reasons = []
+    if near_resistance and bias == "bullish" and compression:
+        event, direction = "BULLISH_BREAKOUT_WATCH", "bullish"
+        reasons = ["price is approaching a confirmed resistance zone", "recent candle ranges are contracting", "market structure bias is bullish"]
+    elif near_support and bias == "bearish" and compression:
+        event, direction = "BEARISH_BREAKDOWN_WATCH", "bearish"
+        reasons = ["price is approaching a confirmed support zone", "recent candle ranges are contracting", "market structure bias is bearish"]
+    elif near_support and latest["close"] > latest["open"] and lower_wick >= max(body * 1.2, atr * 0.08):
+        event, direction = "SUPPORT_REJECTION_WATCH", "bullish"
+        reasons = ["price is near a confirmed support zone", "latest candle shows a lower-wick rejection"]
+    elif near_resistance and latest["close"] < latest["open"] and upper_wick >= max(body * 1.2, atr * 0.08):
+        event, direction = "RESISTANCE_REJECTION_WATCH", "bearish"
+        reasons = ["price is near a confirmed resistance zone", "latest candle shows an upper-wick rejection"]
+    else:
+        reasons = ["no pre-breakout or rejection condition currently meets the configured rules"]
+
+    return {
+        "event": event,
+        "direction": direction,
+        "confirmed": False,
+        "probability": None,
+        "compression": compression,
+        "compression_ratio": round(compression_ratio, 3) if compression_ratio is not None else None,
+        "nearest_support": support,
+        "nearest_resistance": resistance,
+        "reasons": reasons,
+        "confirmation_required": (
+            "Wait for a candle close beyond the relevant zone with displacement and volume confirmation; "
+            "a watch condition is not a trade entry."
+        ),
+        "method": "ATR-normalized proximity + five-bar range compression + existing structure bias or rejection wick",
+    }
+
+
 def analyze_market_structure(candles, swing_window=3, impulse_atr_multiple=1.2):
     rows, rejected = normalize_candles(candles)
     empty = {
@@ -531,14 +630,23 @@ def analyze_market_structure(candles, swing_window=3, impulse_atr_multiple=1.2):
         "indicator_alignment": 20 if ((bias == "bullish" and indicators["ema_9"] > indicators["ema_21"] and indicators["rsi_14"] > 50) or (bias == "bearish" and indicators["ema_9"] < indicators["ema_21"] and indicators["rsi_14"] < 50)) else 0,
     }
     score = min(100, sum(score_parts.values()))
+    support_zones = _cluster_price_zones(swing_lows, "support", latest["close"], atrs[-1])
+    resistance_zones = _cluster_price_zones(swing_highs, "resistance", latest["close"], atrs[-1])
+    early_warning = _early_warning(rows, trend, bias, support_zones, resistance_zones, atrs[-1], tr)
     summary = {
         "trend": trend, "bias": bias, "setup_score": score,
         "score_components": score_parts, "relative_volume": round(relative_volume, 2) if relative_volume is not None else None,
         "atr": round(atrs[-1], 4), "last_price": latest["close"],
         "support": nearest_support, "resistance": nearest_resistance,
+        "nearest_support_zone": support_zones[0] if support_zones else None,
+        "nearest_resistance_zone": resistance_zones[0] if resistance_zones else None,
+        "early_warning": early_warning["event"],
         "valid_candles": len(rows), "rejected_candles": rejected,
     }
     return {
+        "support_zones": support_zones,
+        "resistance_zones": resistance_zones,
+        "early_warning": early_warning,
         "order_blocks": order_blocks[-30:], "structure_breaks": breaks[-40:],
         "fair_value_gaps": gaps[-40:], "liquidity_sweeps": sweeps[-40:],
         "liquidity_levels": levels, "liquidity_pools": liquidity_pools,
