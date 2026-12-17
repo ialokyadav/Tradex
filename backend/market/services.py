@@ -56,6 +56,8 @@ def _normalize_upstox_corporate_action(row):
     kind = event_name.upper()
     if 'DIVIDEND' in kind:
         event_type = 'DIVIDEND'
+    elif 'CONSOLIDATION' in kind:
+        event_type = 'CONSOLIDATION'
     elif 'SPLIT' in kind:
         event_type = 'SPLIT'
     elif 'BONUS' in kind:
@@ -367,17 +369,20 @@ class UpstoxMarketDataProvider:
             volume_factor = 1.0
             reason = None
 
-            if event_type in {'SPLIT', 'BONUS'}:
+            if event_type in {'SPLIT', 'BONUS', 'CONSOLIDATION'}:
                 ratio = _parse_action_ratio(event.get('ratio'))
                 if not ratio:
                     reason = 'Provider did not supply a usable A:B ratio.'
                 else:
                     a, b = ratio
-                    share_factor = (a + b) / b if event_type == 'BONUS' else a / b
+                    if event_type == 'BONUS':
+                        share_factor = (a + b) / b
+                    elif event_type == 'CONSOLIDATION':
+                        share_factor = min(a, b) / max(a, b)
+                    else:
+                        share_factor = max(a, b) / min(a, b)
                     if not math.isfinite(share_factor) or share_factor <= 0:
                         reason = 'Corporate-action ratio did not produce a positive adjustment factor.'
-                    elif event_type == 'SPLIT' and share_factor <= 1:
-                        reason = 'Split ratio orientation is ambiguous; this event was not adjusted.'
                     else:
                         price_factor = 1.0 / share_factor
                         volume_factor = share_factor
@@ -386,7 +391,10 @@ class UpstoxMarketDataProvider:
                     dividend = float(event.get('amount'))
                 except (TypeError, ValueError, OverflowError):
                     dividend = 0.0
-                previous_close = self._daily_close_before(symbol, event_date.isoformat()) if dividend > 0 else None
+                try:
+                    previous_close = self._daily_close_before(symbol, event_date.isoformat()) if dividend > 0 else None
+                except MarketDataError:
+                    previous_close = None
                 if previous_close is None or dividend <= 0 or dividend >= previous_close:
                     reason = 'A valid previous-session close and dividend amount are required.'
                 else:
@@ -434,7 +442,7 @@ class UpstoxMarketDataProvider:
                 'skipped_events': skipped,
                 'note': (
                     'Pre-ex-date OHLC is adjusted for supported split, bonus and cash-dividend events. '
-                    'Rights, mergers and events with ambiguous ratios remain unadjusted and are listed as skipped.'
+                    'Rights, mergers and unsupported events remain unadjusted and are listed as skipped.'
                 ),
             },
         }
