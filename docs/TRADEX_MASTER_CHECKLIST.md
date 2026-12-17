@@ -182,7 +182,7 @@ Legend:
 - [x] Add SMC review-journal API tests for provider snapshot capture, user scoping, manual outcome updates, and bullish/bearish/neutral candle follow-through.
 - [x] Deterministic tests cover provider behavior, SMC analytics, options analytics/risk, journal/alerts, market internals calculations and Upstox retry policy.
 - [x] Latest-head backend/frontend CI and security workflows pass, including the private journal screenshot evidence changes.
-- [ ] Add frontend component/integration tests and browser-based end-to-end workflows.
+- [x] Add Chromium browser E2E workflows for provider outage/no-demo behavior, corporate-actions rendering, four-chart time linking, adjusted OHLC selection and per-symbol chart template save/apply; Playwright is installed as a pinned CI-only test runner.
 - [x] Add local opt-in `smoke_test_tradex` command for read-only Upstox quote/candle checks, Redis cache/Channels round-trips and stream prerequisites; no credentials are stored in CI.
 - [~] Run the command with the owner's actual Upstox token and Redis instance, then validate sustained WebSocket delivery.
 - [~] Unit tests cover bounded reconnect backoff and stale-heartbeat classification. Full live Upstox/Redis smoke, network fault injection, concurrent worker orchestration, load/backpressure and browser E2E remain pending.
