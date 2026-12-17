@@ -657,10 +657,93 @@ def analyze_market_structure(candles, swing_window=3, impulse_atr_multiple=1.2):
     }
 
 
+def rolling_walk_forward_backtest_order_blocks(
+    candles, initial_train_fraction=0.5, folds=3, reward_risk=2.0,
+    max_hold=30, spread_bps=0.0, slippage_bps=0.0,
+    fee_per_unit_round_trip=0.0, risk_budget=None, point_value=1.0,
+    quantity_step=1,
+):
+    """Expanding-window validation with non-overlapping, strictly chronological test folds."""
+    rows, rejected = normalize_candles(candles)
+    if len(rows) < 100:
+        return {
+            "folds": [], "aggregate": None, "initial_train_candles": None,
+            "rejected_candles": rejected,
+            "limitations": "At least 100 valid candles are required for repeated rolling validation.",
+        }
+    fraction = float(initial_train_fraction)
+    if not isfinite(fraction) or not 0.4 <= fraction <= 0.8:
+        raise ValueError("Initial training fraction must be between 0.40 and 0.80.")
+    if isinstance(folds, bool) or int(folds) != float(folds) or not 2 <= int(folds) <= 5:
+        raise ValueError("Folds must be a whole number between 2 and 5.")
+    fold_count = int(folds)
+    initial_train = int(len(rows) * fraction)
+    remaining = len(rows) - initial_train
+    if initial_train < 60 or remaining < fold_count * 10:
+        raise ValueError("The data must leave at least 60 training candles and 10 candles per test fold.")
+
+    options = {
+        "reward_risk": reward_risk, "max_hold": max_hold,
+        "spread_bps": spread_bps, "slippage_bps": slippage_bps,
+        "fee_per_unit_round_trip": fee_per_unit_round_trip,
+        "risk_budget": risk_budget, "point_value": point_value,
+        "quantity_step": quantity_step,
+    }
+    results, all_closed = [], []
+    for fold_index in range(fold_count):
+        start = initial_train + (remaining * fold_index // fold_count)
+        end = initial_train + (remaining * (fold_index + 1) // fold_count)
+        if end - start < 10:
+            continue
+        result = backtest_order_block_retests(
+            rows, signal_start_index=start, signal_end_index=end,
+            evaluation_end_index=end, **options
+        )
+        closed = [trade for trade in result.get("trades", []) if trade.get("outcome") in ("win", "loss")]
+        all_closed.extend(closed)
+        results.append({
+            "fold": fold_index + 1,
+            "train_start_time": rows[0]["time"],
+            "train_end_time": rows[start - 1]["time"],
+            "test_start_time": rows[start]["time"],
+            "test_end_time": rows[end - 1]["time"],
+            "train_candles": start,
+            "test_candles": end - start,
+            "result": result,
+        })
+
+    net_r = [float(trade["net_r_multiple"]) for trade in all_closed if trade.get("net_r_multiple") is not None]
+    wins = sum(1 for value in net_r if value > 0)
+    losses = sum(1 for value in net_r if value <= 0)
+    positive = sum(value for value in net_r if value > 0)
+    negative = abs(sum(value for value in net_r if value < 0))
+    running = peak = drawdown = 0.0
+    for value in net_r:
+        running += value
+        peak = max(peak, running)
+        drawdown = max(drawdown, peak - running)
+    aggregate = {
+        "trades": len(net_r), "wins": wins, "losses": losses,
+        "win_rate": round(wins / len(net_r) * 100, 2) if net_r else None,
+        "net_expectancy_r": round(sum(net_r) / len(net_r), 4) if net_r else None,
+        "profit_factor": round(positive / negative, 4) if negative else (None if not positive else "infinite"),
+        "max_drawdown_r": round(drawdown, 4),
+        "metric_basis": "Closed trades concatenated in chronological fold order; R values are net of configured cost assumptions.",
+    }
+    return {
+        "folds": results, "aggregate": aggregate,
+        "initial_train_candles": initial_train,
+        "test_candles": remaining, "fold_count": len(results),
+        "method": "Expanding-window validation. Each test fold is chronological and non-overlapping; only candles available at a signal timestamp are used to form that signal. Entries and exits are constrained to the same test fold.",
+        "limitations": "Research-only OHLCV simulation. This is not a parameter re-optimization loop and does not model actual fills, queue position, partial fills, market impact, corporate actions or survivorship bias. Results depend on provider history and configured costs.",
+    }
+
+
 def backtest_order_block_retests(
     candles, reward_risk=2.0, max_hold=30, spread_bps=0.0,
     slippage_bps=0.0, fee_per_unit_round_trip=0.0, risk_budget=None,
     point_value=1.0, quantity_step=1, signal_start_index=25, signal_end_index=None,
+    evaluation_end_index=None,
 ):
     """Candle-only OB retest research with explicit user-entered costs and sizing."""
     rows, rejected = normalize_candles(candles)
@@ -702,7 +785,8 @@ def backtest_order_block_retests(
 
     trades, seen = [], set()
     first_signal = max(25, int(signal_start_index))
-    last_signal = min(len(rows) - 2, int(signal_end_index)) if signal_end_index is not None else len(rows) - 2
+    evaluation_end = min(len(rows), int(evaluation_end_index)) if evaluation_end_index is not None else len(rows)
+    last_signal = min(evaluation_end, int(signal_end_index)) if signal_end_index is not None else max(first_signal, evaluation_end - 2)
     for end in range(first_signal, last_signal):
         analysis = analyze_market_structure(rows[:end + 1])
         for zone in analysis["order_blocks"]:
@@ -725,14 +809,14 @@ def backtest_order_block_retests(
             outcome, exit_price, exit_index = "open", None, None
             start_index = max(signal_index + 1, zone["break_index"] + 1)
             entry_index = None
-            for index in range(start_index, min(len(rows), start_index + hold)):
+            for index in range(start_index, min(evaluation_end, start_index + hold)):
                 candle = rows[index]
                 if candle["low"] <= zone["high"] and candle["high"] >= zone["low"]:
                     entry_index = index
                     break
             if entry_index is None:
                 continue
-            for index in range(entry_index, min(len(rows), entry_index + hold)):
+            for index in range(entry_index, min(evaluation_end, entry_index + hold)):
                 bar = rows[index]
                 stop_hit = bar["low"] <= stop if side == "bullish" else bar["high"] >= stop
                 target_hit = bar["high"] >= target if side == "bullish" else bar["low"] <= target

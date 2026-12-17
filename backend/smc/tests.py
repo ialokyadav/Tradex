@@ -12,7 +12,7 @@ from PIL import Image
 
 from .engine import (
     _dealing_range, _equal_liquidity_pools, _session_liquidity, analyze_market_structure,
-    backtest_order_block_retests, walk_forward_backtest_order_blocks, calculate_indicators, normalize_candles,
+    backtest_order_block_retests, walk_forward_backtest_order_blocks, rolling_walk_forward_backtest_order_blocks, calculate_indicators, normalize_candles,
 )
 from .services import scan_market
 from .models import SMCReview, SMCReviewEvidence, SavedSMCScan
@@ -97,6 +97,54 @@ class WalkForwardBacktestTests(SimpleTestCase):
         self.assertEqual(response.data["split_index"], 210)
         self.assertEqual(backtest_mock.call_args.args[0], "SBIN")
         self.assertEqual(backtest_mock.call_args.args[4], 0.7)
+
+
+class RollingWalkForwardBacktestTests(SimpleTestCase):
+    def test_folds_are_chronological_non_overlapping_and_bound_trade_horizons(self):
+        rows = []
+        for index in range(120):
+            close = 100 + index * 0.1
+            rows.append({
+                "time": index, "open": close, "high": close + 1,
+                "low": close - 1, "close": close, "volume": 1000,
+            })
+        with patch("smc.engine.normalize_candles", return_value=(rows, 0)), \
+             patch("smc.engine.backtest_order_block_retests", side_effect=[
+                 {"trades": [{"outcome": "win", "net_r_multiple": 2.0}]},
+                 {"trades": [{"outcome": "loss", "net_r_multiple": -1.0}]},
+                 {"trades": [{"outcome": "win", "net_r_multiple": 2.0}]},
+             ]) as backtest:
+            result = rolling_walk_forward_backtest_order_blocks(rows, initial_train_fraction=0.5, folds=3)
+        self.assertEqual(result["fold_count"], 3)
+        self.assertEqual(result["aggregate"]["trades"], 3)
+        self.assertEqual(result["aggregate"]["net_expectancy_r"], 1.0)
+        calls = backtest.call_args_list
+        self.assertEqual([call.kwargs["signal_start_index"] for call in calls], [60, 80, 100])
+        self.assertEqual([call.kwargs["signal_end_index"] for call in calls], [80, 100, 120])
+        self.assertEqual([call.kwargs["evaluation_end_index"] for call in calls], [80, 100, 120])
+
+    def test_invalid_fold_configuration_is_rejected(self):
+        rows = sample_candles() * 2
+        rows = [dict(row, time=index) for index, row in enumerate(rows)]
+        with patch("smc.engine.normalize_candles", return_value=(rows, 0)):
+            with self.assertRaises(ValueError):
+                rolling_walk_forward_backtest_order_blocks(rows, folds=1)
+
+
+class RollingWalkForwardAPITests(SimpleTestCase):
+    def test_rolling_validation_endpoint_forwards_fold_settings(self):
+        client = APIClient()
+        with patch("smc.views.rolling_walk_forward_backtest_symbol", return_value={
+            "symbol": "NIFTY", "fold_count": 3, "aggregate": {"trades": 5},
+        }) as backtest_mock:
+            response = client.get(
+                "/api/smc/backtest/NIFTY/?rolling_walk_forward=1&initial_train_fraction=0.5&folds=3&provider=yahoo"
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["fold_count"], 3)
+        self.assertEqual(backtest_mock.call_args.args[0], "NIFTY")
+        self.assertEqual(backtest_mock.call_args.args[4], 0.5)
+        self.assertEqual(backtest_mock.call_args.args[5], 3)
 
 
 class MultiTimeframeConfluenceTests(SimpleTestCase):
