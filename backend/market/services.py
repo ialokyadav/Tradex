@@ -1137,14 +1137,22 @@ class YahooFinanceProvider:
         return result
 
     def corporate_actions(self, symbol):
-        """Return Yahoo Finance dividend and split history when the provider exposes it."""
+        """Return cached Yahoo Finance dividend and split history when exposed."""
+        from django.core.cache import cache
+
         ticker_symbol = self._ticker_symbol(symbol)
+        cache_key = f'tradex_yahoo_corporate_actions_v1_{ticker_symbol}'
+        cached = cache.get(cache_key)
+        if cached is not None:
+            return {'isin': None, 'events': cached}
+
         ticker, _ = self._history(ticker_symbol, period='1mo', interval='1d')
         try:
             actions = ticker.actions
         except Exception as exc:
             raise MarketDataError(f'Yahoo Finance corporate actions are unavailable for {symbol.upper()}.') from exc
         if actions is None or getattr(actions, 'empty', True):
+            cache.set(cache_key, [], timeout=60 * 60)
             return {'isin': None, 'events': []}
         events = []
         for timestamp, row in actions.iterrows():
@@ -1173,6 +1181,7 @@ class YahooFinanceProvider:
                     'details': [{'name': 'Yahoo Finance split factor', 'value': str(split)}],
                 })
         events.sort(key=lambda event: event['date'], reverse=True)
+        cache.set(cache_key, events, timeout=60 * 60)
         return {'isin': None, 'events': events}
 
 
