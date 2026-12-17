@@ -330,11 +330,14 @@ class UpstoxMarketDataProvider:
     def _daily_close_before(self, symbol, ex_date):
         cursor = f'{ex_date}T00:00:00+05:30'
         history = self.candles(symbol, '1day', 100, before=cursor)
-        return next(
-            (float(item['close']) for item in reversed(history)
-             if math.isfinite(float(item.get('close', 0))) and float(item.get('close', 0)) > 0),
-            None,
-        )
+        for item in reversed(history):
+            try:
+                close = float(item.get('close'))
+            except (TypeError, ValueError, OverflowError):
+                continue
+            if math.isfinite(close) and close > 0:
+                return close
+        return None
 
     def adjusted_candles(self, symbol, interval='15min', outputsize=180, before=None):
         """Apply supported historical split, bonus and cash-dividend price factors."""
