@@ -3,11 +3,13 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from decimal import InvalidOperation
+from django.shortcuts import get_object_or_404
+from django.utils import timezone
 
 from market.services import MarketDataError
 from ai_options.risk import calculate_position_risk
 from .services import ollama_status, ask_ollama, scan_provider_market, build_agent_run_report
-from .models import AgentRiskSettings, PaperPosition
+from .models import AgentRiskSettings, PaperPosition, ChatConversation, ChatMessage
 from .execution import risk_settings_payload, position_payload, validate_risk_settings, run_paper_cycle
 
 
@@ -42,10 +44,66 @@ class LocalAIChatView(APIView):
         context = request.data.get("context")
         if context is not None and not isinstance(context, (dict, list, str)):
             return Response({"detail": "context must be an object, array or string."}, status=status.HTTP_400_BAD_REQUEST)
+        conversation_id = request.data.get("conversation_id")
+        if conversation_id is not None:
+            conversation = get_object_or_404(ChatConversation, pk=conversation_id, user=request.user)
+        else:
+            conversation = ChatConversation.objects.create(
+                user=request.user,
+                title=message[:117] + ("..." if len(message) > 117 else ""),
+            )
+        history = list(conversation.messages.order_by("-created_at").values("role", "content")[:12])
+        history.reverse()
         try:
-            return Response(ask_ollama(message, context))
+            result = ask_ollama(message, context, history=history)
         except MarketDataError as exc:
+            if not conversation.messages.exists():
+                conversation.delete()
             return Response({"detail": str(exc)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+        user_message = ChatMessage.objects.create(conversation=conversation, role="user", content=message)
+        assistant_message = ChatMessage.objects.create(
+            conversation=conversation, role="assistant",
+            content=result["answer"], model=result["model"],
+        )
+        conversation.updated_at = timezone.now()
+        conversation.save(update_fields=["updated_at"])
+        return Response({
+            **result,
+            "conversation_id": conversation.id,
+            "messages": [
+                {"id": user_message.id, "role": user_message.role, "content": user_message.content, "created_at": user_message.created_at},
+                {"id": assistant_message.id, "role": assistant_message.role, "content": assistant_message.content, "model": assistant_message.model, "created_at": assistant_message.created_at},
+            ],
+        })
+
+
+class LocalAIChatHistoryView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        conversation_id = request.query_params.get("conversation_id")
+        if conversation_id:
+            conversation = get_object_or_404(ChatConversation, pk=conversation_id, user=request.user)
+        else:
+            conversation = ChatConversation.objects.filter(user=request.user).first()
+        if conversation is None:
+            return Response({"conversation": None, "conversations": [], "messages": []})
+        conversations = ChatConversation.objects.filter(user=request.user)[:30]
+        messages = conversation.messages.order_by("created_at")[:100]
+        return Response({
+            "conversation": {"id": conversation.id, "title": conversation.title, "updated_at": conversation.updated_at},
+            "conversations": [{"id": item.id, "title": item.title, "updated_at": item.updated_at} for item in conversations],
+            "messages": [{"id": item.id, "role": item.role, "content": item.content, "model": item.model, "created_at": item.created_at} for item in messages],
+        })
+
+    def delete(self, request):
+        conversation_id = request.query_params.get("conversation_id")
+        queryset = ChatConversation.objects.filter(user=request.user)
+        if conversation_id:
+            get_object_or_404(queryset, pk=conversation_id).delete()
+        else:
+            queryset.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 class LocalMarketScanView(APIView):
