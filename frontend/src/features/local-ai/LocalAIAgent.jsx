@@ -25,6 +25,11 @@ export default function LocalAIAgent({ apiBase = '', provider = 'upstox', user, 
   const [optionRecommendation, setOptionRecommendation] = useState(null);
   const [optionsBusy, setOptionsBusy] = useState(false);
   const [optionsError, setOptionsError] = useState('');
+  const [optionsCapital, setOptionsCapital] = useState('');
+  const [currentOptionsExposure, setCurrentOptionsExposure] = useState('');
+  const [optionRisk, setOptionRisk] = useState(null);
+  const [optionRiskBusy, setOptionRiskBusy] = useState(false);
+  const [optionRiskError, setOptionRiskError] = useState('');
 
   const token = useMemo(() => localStorage.getItem('tradex_token') || '', [user]);
   const headers = { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Token ' + token } : {}) };
@@ -174,6 +179,8 @@ export default function LocalAIAgent({ apiBase = '', provider = 'upstox', user, 
   async function runOptionsIntelligence() {
     setOptionsBusy(true);
     setOptionsError('');
+    setOptionRisk(null);
+    setOptionRiskError('');
     try {
       const query = '?provider=' + encodeURIComponent(provider) + '&interval=' + encodeURIComponent(scanInterval);
       const response = await fetch(apiBase + '/api/options/ai/recommendation/' + query, { cache: 'no-store' });
@@ -184,6 +191,46 @@ export default function LocalAIAgent({ apiBase = '', provider = 'upstox', user, 
       setOptionRecommendation(null);
       setOptionsError(err.message);
     } finally { setOptionsBusy(false); }
+  }
+
+  async function calculateOptionRiskSize() {
+    if (!user || !token) { onLogin?.(); return; }
+    if (!optionRecommendation?.option || optionRecommendation.signal === 'NO TRADE') return;
+    if (provider !== 'upstox') {
+      setOptionRiskError('A supported Upstox contract master is required for exchange lot-size validation.');
+      return;
+    }
+    const capital = Number(optionsCapital);
+    if (!Number.isFinite(capital) || capital <= 0) {
+      setOptionRiskError('Enter a valid capital amount for risk sizing.');
+      return;
+    }
+    setOptionRiskBusy(true); setOptionRiskError(''); setOptionRisk(null);
+    try {
+      const expiry = optionRecommendation.option.expiry;
+      if (!expiry) throw new Error('Recommendation does not include a verified contract expiry.');
+      const contractResponse = await fetch(apiBase + '/api/options/contracts/?provider=upstox&expiry=' + encodeURIComponent(expiry), { cache: 'no-store' });
+      const contractData = await contractResponse.json().catch(() => ({}));
+      if (!contractResponse.ok) throw new Error(contractData.detail || 'Live option contract master is unavailable.');
+      const contract = (contractData.contracts || []).find(item => item.instrument_key === optionRecommendation.option.instrument_key);
+      if (!contract || !Number.isInteger(Number(contract.lot_size)) || Number(contract.lot_size) <= 0) {
+        throw new Error('The selected instrument is missing a valid exchange lot size. Position sizing was blocked.');
+      }
+      const riskPolicy = await privateRequest('/api/options/risk/settings/');
+      if (riskPolicy.settings?.max_exposure != null && currentOptionsExposure.trim() === '') {
+        throw new Error('Your saved policy has a maximum exposure limit. Enter your current open options exposure so the calculator can apply it.');
+      }
+      const result = await privateRequest('/api/options/risk/calculate/', 'POST', {
+        capital,
+        entry: Number(optionRecommendation.entry),
+        stop_loss: Number(optionRecommendation.stop_loss),
+        lot_size: Number(contract.lot_size),
+        exposure: currentOptionsExposure.trim() === '' ? 0 : Number(currentOptionsExposure),
+        side: 'BUY',
+      });
+      setOptionRisk({ ...result, lot_size: Number(contract.lot_size), freeze_quantity: Number(contract.freeze_quantity || 0) });
+    } catch (err) { setOptionRiskError(err.message); }
+    finally { setOptionRiskBusy(false); }
   }
 
   async function runAgent() {
@@ -222,7 +269,7 @@ export default function LocalAIAgent({ apiBase = '', provider = 'upstox', user, 
       const data = await request('/api/local-ai/chat/', {
         message,
         conversation_id: conversationId,
-        context: { provider: report?.provider || provider, scan_scope: report?.scan_scope || 'MARKET_SCAN', symbols_scanned: report?.symbols_scanned || [], candidates: report?.equity_candidates || [], option_contracts: report?.option_contracts || [], paper_positions: positions, option_recommendation: optionRecommendation },
+        context: { provider: report?.provider || provider, scan_scope: report?.scan_scope || 'MARKET_SCAN', symbols_scanned: report?.symbols_scanned || [], candidates: report?.equity_candidates || [], option_contracts: report?.option_contracts || [], paper_positions: positions, option_recommendation: optionRecommendation, option_risk_sizing: optionRisk },
       });
       setConversationId(data.conversation_id);
       setMessages(items => [...items, (data.messages || []).slice(-1)[0] || { role: 'assistant', content: data.answer, model: data.model }]);
@@ -363,6 +410,24 @@ export default function LocalAIAgent({ apiBase = '', provider = 'upstox', user, 
             <div><small>QUOTE AGE</small><b>{optionRecommendation.option.quote_age_seconds == null ? '—' : Number(optionRecommendation.option.quote_age_seconds).toFixed(1) + 's'}</b></div>
           </div>}
           {optionRecommendation.targets?.length > 0 && <div className="local-ai-option-targets">{optionRecommendation.targets.map((target, index) => <div key={index}><small>TARGET {index + 1} · {index + 1}R</small><b>{money(target)}</b></div>)}</div>}
+          {optionRecommendation.option && <div className="local-ai-option-sizing">
+            <div className="local-ai-option-sizing-controls">
+              <label>Capital for risk sizing (₹)<input type="number" min="1" step="1000" value={optionsCapital} onChange={event => setOptionsCapital(event.target.value)} placeholder="Enter your capital"/></label>
+              <label>Current open options exposure (₹)<input type="number" min="0" step="1000" value={currentOptionsExposure} onChange={event => setCurrentOptionsExposure(event.target.value)} placeholder="Required if exposure cap is set"/></label>
+              <button className="primary-btn" onClick={calculateOptionRiskSize} disabled={optionRiskBusy || !user || !optionsCapital}>{optionRiskBusy ? 'Calculating…' : 'Calculate risk-sized quantity'}</button>
+            </div>
+            <small>Uses the live Upstox contract lot size and your saved options risk policy. Enter existing exposure when you have an exposure cap. Calculation only; no order is placed.</small>
+            {optionRiskError && <div className="local-ai-error"><CircleAlert size={13}/>{optionRiskError}</div>}
+            {optionRisk && <div className="local-ai-option-risk-result">
+              <div><small>QUANTITY</small><b>{optionRisk.quantity_units}</b></div>
+              <div><small>LOTS</small><b>{optionRisk.lots} × {optionRisk.lot_size}</b></div>
+              <div><small>MAX LOSS AT STOP</small><b>{money(optionRisk.max_loss_at_stop)}</b></div>
+              <div><small>RISK BUDGET</small><b>{money(optionRisk.risk_budget)}</b></div>
+              <div><small>POLICY RISK</small><b>{optionRisk.effective_risk_percent}%</b></div>
+              <div><small>STATUS</small><b>{optionRisk.status}</b></div>
+              {optionRisk.warnings?.map((warning, index) => <small className="local-ai-option-risk-warning" key={index}>{warning}</small>)}
+            </div>}
+          </div>}
           {optionRecommendation.model && <div className="local-ai-option-model"><b>Directional model scores (not calibrated probabilities)</b><span>Bullish {optionRecommendation.model.bullish_score == null ? '—' : (Number(optionRecommendation.model.bullish_score) * 100).toFixed(1) + '%'}</span><span>Bearish {optionRecommendation.model.bearish_score == null ? '—' : (Number(optionRecommendation.model.bearish_score) * 100).toFixed(1) + '%'}</span><span>Neutral {optionRecommendation.model.neutral_score == null ? '—' : (Number(optionRecommendation.model.neutral_score) * 100).toFixed(1) + '%'}</span></div>}
           {optionRecommendation.explanations?.length > 0 && <ul className="local-ai-option-explanations">{optionRecommendation.explanations.slice(0, 8).map((item, index) => <li key={index}>{item}</li>)}</ul>}
           {optionRecommendation.liquidity && <small className="local-ai-option-liquidity">Liquidity gate: {optionRecommendation.liquidity.eligible_contracts || 0} eligible · {optionRecommendation.liquidity.rejected_contracts || 0} rejected. Spread, quote age, displayed depth, OI and Greeks are checked.</small>}

@@ -57,7 +57,7 @@ The optional automatic paper executor is disabled by default and requires an exp
 
 ## NIFTY options intelligence
 
-The Local AI workspace can call the existing NIFTY recommendation endpoint. It combines the directional XGBoost model with PCR/max-pain context and strict contract eligibility checks: timestamped fresh two-sided quotes, spread, displayed bid/ask depth, volume, open interest and complete Greeks. It returns CE, PE or NO TRADE. When eligible, entry uses the provider ask, the mechanical premium stop and 1R/2R/3R targets are displayed with explanations. Model scores are not calibrated probabilities. Missing model output, stale quotes, incomplete Greeks or insufficient liquidity must abstain. This remains recommendation-only and submits no order.
+The Local AI workspace can call the existing NIFTY recommendation endpoint. It combines the directional XGBoost model with PCR/max-pain context and strict contract eligibility checks: timestamped fresh two-sided quotes, spread, displayed bid/ask depth, volume, open interest and complete Greeks. It returns CE, PE or NO TRADE. When eligible, entry uses the provider ask, the mechanical premium stop and 1R/2R/3R targets are displayed with explanations. Model scores are not calibrated probabilities. Missing model output, stale quotes, incomplete Greeks or insufficient liquidity must abstain. An authenticated risk-sizing control can use the live Upstox contract master lot size, user-entered capital, saved risk policy and current exposure when an exposure cap is configured. The result is an estimate for review only and submits no order.
 
 ## Execution safety
 
