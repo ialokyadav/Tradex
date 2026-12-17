@@ -53,3 +53,28 @@ class PaperPosition(models.Model):
             models.Index(fields=["user", "status", "opened_at"], name="local_paper_open_idx"),
             models.Index(fields=["user", "closed_at"], name="local_paper_close_idx"),
         ]
+
+
+class ChatConversation(models.Model):
+    """User-owned local assistant conversation metadata."""
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="local_ai_conversations")
+    title = models.CharField(max_length=120, default="New conversation")
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-updated_at"]
+        indexes = [models.Index(fields=["user", "-updated_at"], name="local_ai_chat_user_idx")]
+
+
+class ChatMessage(models.Model):
+    ROLE_CHOICES = [("user", "User"), ("assistant", "Assistant")]
+    conversation = models.ForeignKey(ChatConversation, on_delete=models.CASCADE, related_name="messages")
+    role = models.CharField(max_length=9, choices=ROLE_CHOICES)
+    content = models.TextField()
+    model = models.CharField(max_length=80, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["created_at"]
+        indexes = [models.Index(fields=["conversation", "created_at"], name="local_ai_msg_time_idx")]
