@@ -710,7 +710,7 @@ def backtest_order_block_retests(
             seen.add(key)
             # A zone is actionable only while it is still fresh at the signal candle.
             # The first retest must occur strictly after this point-in-time observation.
-            if zone.get("status") != "fresh":
+            if zone.get("status", "fresh") != "fresh":
                 continue
             signal_index = end
             side = zone["side"]
