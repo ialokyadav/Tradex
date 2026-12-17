@@ -664,6 +664,8 @@ function App() {
     } catch { return []; }
   });
   const [sharedCrosshairTime, setSharedCrosshairTime] = useState(null);
+  const [linkChartTimeframes, setLinkChartTimeframes] = useState(false);
+  const [linkedChartRange, setLinkedChartRange] = useState('15m');
   const [watchlist, setWatchlist] = useState(() => JSON.parse(localStorage.getItem('tradex_watchlist') || '[]'));
   const [watchlistSort, setWatchlistSort] = useState(() => localStorage.getItem('tradex_watchlist_sort') || 'saved');
   const [watchlistColumns, setWatchlistColumns] = useState(() => {
@@ -978,7 +980,7 @@ function App() {
             <span className="data-stamp">TIME-SYNC ENABLED</span>
           </div>
           <section className="panel multichart-controls">
-            <div className="panel-heading"><div><h3>Chart instruments</h3><p>Choose up to four tracked instruments. Each chart keeps its own timeframe and indicator settings.</p></div><button className="secondary-btn" onClick={() => setSharedCrosshairTime(null)}>Clear crosshair</button></div>
+            <div className="panel-heading"><div><h3>Chart instruments</h3><p>Choose up to four tracked instruments. Each chart keeps its own template and indicators; timeframes can be linked below.</p></div><button className="secondary-btn" onClick={() => setSharedCrosshairTime(null)}>Clear crosshair</button></div>
             <div className="multichart-selectors">
               {Array.from({ length: 4 }, (_, index) => <label key={index}>Chart {index + 1}
                 <select value={multiChartSymbols[index] || ''} onChange={event => {
@@ -995,6 +997,12 @@ function App() {
                 </select>
               </label>)}
             </div>
+            <div className="multichart-link-controls">
+              <label><input type="checkbox" checked={linkChartTimeframes} onChange={event => setLinkChartTimeframes(event.target.checked)}/> Link timeframes across all charts</label>
+              {linkChartTimeframes && <div className="multichart-linked-ranges">
+                {['5m', '15m', '1H', '4H', '1D'].map(value => <button key={value} className={'time-btn ' + (linkedChartRange === value ? 'active' : '')} onClick={() => setLinkedChartRange(value)}>{value}</button>)}
+              </div>}
+            </div>
           </section>
           <div className="multichart-grid">
             {Array.from({ length: 4 }, (_, index) => {
@@ -1002,11 +1010,11 @@ function App() {
               const instrument = stocks.find(stock => stock.symbol === symbol);
               return instrument ? <section className="panel multichart-card" key={symbol}>
                 <div className="panel-heading"><div><h3>{instrument.symbol}</h3><p>{instrument.name}</p></div><span className="data-stamp">CHART {index + 1}</span></div>
-                <PriceChart stock={instrument} provider={provider} lightweight sharedCrosshairTime={sharedCrosshairTime} onCrosshairTimeChange={setSharedCrosshairTime}/>
+                <PriceChart stock={instrument} provider={provider} lightweight sharedCrosshairTime={sharedCrosshairTime} onCrosshairTimeChange={setSharedCrosshairTime} rangeOverride={linkChartTimeframes ? linkedChartRange : null} onRangeChange={linkChartTimeframes ? setLinkedChartRange : undefined}/>
               </section> : <section className="panel multichart-card" key={'empty-' + index}><div className="empty-state">Select a live instrument for chart {index + 1}.</div></section>;
             })}
           </div>
-          <p className="local-note">Move the cursor over any chart to synchronize the candle time across the other charts. Horizontal price levels remain independent because instruments have different price scales. Missing provider candles remain empty; TradeX never substitutes sample data.</p>
+          <p className="local-note">Move the cursor over any chart to synchronize candle time. Enable linked timeframes to change all four charts together; disable it to keep independent intervals. Each chart stores its own named templates by symbol. Missing provider candles remain empty; TradeX never substitutes sample data.</p>
         </>}
         {page === 'overview' && <MarketStreamPanel provider={provider} user={user}/>}
         {page === 'overview' && selected && <>
