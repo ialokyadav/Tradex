@@ -63,7 +63,7 @@ class Command(BaseCommand):
                         )
                         report["scan_scope"] = "USER_WATCHLIST"
                         report["symbols_scanned"] = symbols[:40]
-                        report["paper_execution"] = run_paper_cycle(user, scan)
+                        report["paper_execution"] = run_paper_cycle(user, scan, min_score=preference.ai_watchlist_min_score)
                         snapshot = json.loads(json.dumps(report, cls=DjangoJSONEncoder))
                         AgentScanRun.objects.create(
                             user=user,
