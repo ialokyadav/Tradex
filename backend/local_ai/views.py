@@ -133,11 +133,17 @@ class LocalAgentRunView(APIView):
         provider = str(request.data.get("provider", "upstox")).lower()
         if provider not in ("upstox", "yahoo"):
             return Response({"detail": "provider must be upstox or yahoo."}, status=status.HTTP_400_BAD_REQUEST)
+        interval = str(request.data.get("interval", "15min"))
+        if interval not in ("5min", "15min", "30min", "1h", "4h", "1day"):
+            return Response({"detail": "Unsupported scan interval."}, status=status.HTTP_400_BAD_REQUEST)
+        symbols = request.data.get("symbols")
+        if symbols is not None and (not isinstance(symbols, list) or len(symbols) > 50 or not all(isinstance(item, str) and item.strip() for item in symbols)):
+            return Response({"detail": "symbols must be a list of up to 50 non-empty ticker strings."}, status=status.HTTP_400_BAD_REQUEST)
         try:
             scan = scan_provider_market(
                 provider,
-                str(request.data.get("interval", "15min")),
-                request.data.get("symbols"),
+                interval,
+                symbols,
                 min(max(int(request.data.get("limit", 25)), 1), 40),
             )
             report = build_agent_run_report(scan)
