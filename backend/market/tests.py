@@ -2,11 +2,13 @@ import unittest
 import os
 import gzip
 import json
+from io import StringIO
 from unittest.mock import Mock, patch
 from requests import RequestException
 
 from django.core.cache import cache
-from django.test import SimpleTestCase
+from django.core.management import call_command, CommandError
+from django.test import SimpleTestCase, override_settings
 from rest_framework.test import APIClient
 import pandas as pd
 
@@ -1664,3 +1666,100 @@ class AdjustedCandleTests(SimpleTestCase):
         response = APIClient().get('/api/market/candles/SBIN/?adjustment=total_return')
         self.assertEqual(response.status_code, 400)
         get_provider_mock.assert_not_called()
+
+
+class TradeXSmokeCommandTests(SimpleTestCase):
+    def test_default_preflight_does_not_make_live_requests(self):
+        output = StringIO()
+        with override_settings(
+            REDIS_URL='',
+            CACHES={'default': {'BACKEND': 'django.core.cache.backends.locmem.LocMemCache', 'LOCATION': 'smoke-test'}},
+            CHANNEL_LAYERS={'default': {'BACKEND': 'channels.layers.InMemoryChannelLayer'}},
+            TRADEX_STREAM_INSTRUMENT_KEYS=[],
+        ), patch.dict(os.environ, {'UPSTOX_ACCESS_TOKEN': ''}):
+            call_command('smoke_test_tradex', stdout=output)
+
+        self.assertIn('SKIP: Redis configuration', output.getvalue())
+        self.assertIn('SKIP: Upstox REST smoke test', output.getvalue())
+        self.assertIn('does not start the WebSocket worker', output.getvalue())
+
+    def test_require_redis_fails_when_redis_is_not_configured(self):
+        with override_settings(
+            REDIS_URL='',
+            CACHES={'default': {'BACKEND': 'django.core.cache.backends.locmem.LocMemCache'}},
+            CHANNEL_LAYERS={'default': {'BACKEND': 'channels.layers.InMemoryChannelLayer'}},
+            TRADEX_STREAM_INSTRUMENT_KEYS=[],
+        ):
+            with self.assertRaises(CommandError):
+                call_command('smoke_test_tradex', '--require-redis', stdout=StringIO())
+
+    def test_live_mode_requires_token_without_printing_a_secret(self):
+        output = StringIO()
+        with override_settings(
+            REDIS_URL='',
+            CACHES={'default': {'BACKEND': 'django.core.cache.backends.locmem.LocMemCache'}},
+            CHANNEL_LAYERS={'default': {'BACKEND': 'channels.layers.InMemoryChannelLayer'}},
+            TRADEX_STREAM_INSTRUMENT_KEYS=[],
+        ), patch.dict(os.environ, {'UPSTOX_ACCESS_TOKEN': ''}):
+            with self.assertRaises(CommandError):
+                call_command('smoke_test_tradex', '--live', stdout=output)
+
+        self.assertIn('UPSTOX_ACCESS_TOKEN is not configured', output.getvalue())
+
+    @patch('market.management.commands.smoke_test_tradex.get_provider')
+    def test_live_mode_checks_provider_quote_and_real_candles(self, get_provider_mock):
+        provider = get_provider_mock.return_value
+        provider._instruments.return_value = {'SBIN': 'NSE_EQ|SBIN'}
+        provider._quotes.return_value = {'NSE_EQ:SBIN': {'last_price': 100.0}}
+        provider.candles.return_value = [{
+            'time': '2025-01-01T09:15:00+05:30',
+            'open': 99.0, 'high': 101.0, 'low': 98.0, 'close': 100.0, 'volume': 1000,
+        }]
+        output = StringIO()
+
+        with override_settings(
+            REDIS_URL='',
+            CACHES={'default': {'BACKEND': 'django.core.cache.backends.locmem.LocMemCache'}},
+            CHANNEL_LAYERS={'default': {'BACKEND': 'channels.layers.InMemoryChannelLayer'}},
+            TRADEX_STREAM_INSTRUMENT_KEYS=[],
+        ), patch.dict(os.environ, {'UPSTOX_ACCESS_TOKEN': 'test-token'}):
+            call_command('smoke_test_tradex', '--live', '--symbol', 'SBIN', stdout=output)
+
+        get_provider_mock.assert_called_once_with('upstox')
+        self.assertIn('PASS: Upstox quote', output.getvalue())
+        self.assertIn('PASS: Upstox historical candles', output.getvalue())
+        self.assertNotIn('test-token', output.getvalue())
+
+    def test_redis_cache_and_channel_round_trip_with_configured_backends(self):
+        class FakeChannelLayer:
+            async def new_channel(self, prefix):
+                return prefix + 'test'
+
+            async def send(self, channel, message):
+                self.message = message
+
+            async def receive(self, channel):
+                return self.message
+
+        store = {}
+        fake_cache = Mock()
+        fake_cache.set.side_effect = lambda key, value, timeout: store.__setitem__(key, value)
+        fake_cache.get.side_effect = lambda key: store.get(key)
+        fake_cache.delete.side_effect = lambda key: store.pop(key, None)
+        output = StringIO()
+
+        with override_settings(
+            REDIS_URL='redis://localhost:6379/0',
+            CACHES={'default': {'BACKEND': 'django_redis.cache.RedisCache'}},
+            CHANNEL_LAYERS={'default': {'BACKEND': 'channels_redis.core.RedisChannelLayer'}},
+            TRADEX_STREAM_INSTRUMENT_KEYS=['NSE_INDEX|Nifty 50'],
+        ), patch.dict(os.environ, {'UPSTOX_ACCESS_TOKEN': 'test-token'}), patch(
+            'market.management.commands.smoke_test_tradex.cache', fake_cache
+        ), patch(
+            'market.management.commands.smoke_test_tradex.get_channel_layer', return_value=FakeChannelLayer()
+        ):
+            call_command('smoke_test_tradex', '--require-redis', stdout=output)
+
+        self.assertIn('PASS: Redis cache', output.getvalue())
+        self.assertIn('PASS: Redis Channels', output.getvalue())
+        self.assertIn('PASS: Streaming prerequisites', output.getvalue())
