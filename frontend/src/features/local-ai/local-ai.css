@@ -6,3 +6,5 @@
 .local-ai-chat-tools{display:flex;align-items:center;gap:8px}.local-ai-clear-chat{display:inline-flex;align-items:center;gap:5px;border:1px solid #2b3a4b;border-radius:6px;padding:6px 8px;background:#111a26;color:#aebdce;font-size:9px;cursor:pointer}.local-ai-clear-chat:disabled{opacity:.4;cursor:not-allowed}
 
 .local-ai-conversation-select{max-width:145px;min-width:70px;border:1px solid #2b3a4b;border-radius:6px;background:#111a26;color:#b9c8d8;padding:6px 7px;font-size:9px}
+
+.local-ai-quick-prompts{display:flex;flex-wrap:wrap;gap:6px;padding:0 13px 10px}.local-ai-quick-prompts button{border:1px solid #2b3a4b;border-radius:20px;background:#111a26;color:#9eb0c5;padding:6px 9px;font-size:8px;cursor:pointer}.local-ai-quick-prompts button:hover{border-color:#4b8f7c;color:#c4f3df}
