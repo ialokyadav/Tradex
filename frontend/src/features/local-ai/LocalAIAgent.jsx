@@ -175,6 +175,7 @@ export default function LocalAIAgent({ apiBase = '', provider = 'upstox', user, 
       const data = await request('/api/local-ai/agent/run/', { provider, interval: scanInterval, limit: 25, ...(symbols.length ? { symbols } : {}) });
       setReport(data);
       await loadPaperState();
+      await loadScanHistory();
     } catch (err) { setError(err.message); }
     finally { setBusy(false); }
   }
