@@ -214,6 +214,7 @@ const navItems = [
   { id: 'multichart', label: 'Multi-chart workspace', icon: Grid2X2, group: 'WORKSPACE' },
   { id: 'marketbreadth', label: 'Market Breadth', icon: BarChart3, group: 'WORKSPACE' },
   { id: 'marketcalendar', label: 'Market Calendar', icon: CalendarDays, group: 'WORKSPACE' },
+  { id: 'corporateactions', label: 'Corporate Actions', icon: CalendarDays, group: 'WORKSPACE' },
   { id: 'orderblocks', label: 'Order blocks', icon: Crosshair, group: 'WORKSPACE' },
   { id: 'smc', label: 'Smart Money Engine', icon: BrainCircuit, group: 'WORKSPACE' },
   { id: 'options', label: 'Options Terminal', icon: TrendingUp, group: 'WORKSPACE' },
@@ -557,6 +558,97 @@ function LandingPage({ onOpenDashboard, onSignIn, indices, stocks, sectors, prov
     <footer className="landing-footer"><a className="landing-brand" href="#top"><span className="brand-mark">T</span><span>Trade<span>X</span><small>MARKET INTELLIGENCE</small></span></a><p>Market structure, liquidity and sector context in one focused workspace.</p><div><a href="#features">Features</a><a href="#workflow">How it works</a><a href="#pricing">Access</a><button onClick={onOpenDashboard}>Launch dashboard <ArrowUpRight size={13}/></button></div><small>© 2026 TradeX Analytics · Market analytics only. Not investment advice. Trading involves risk.</small></footer>
   </div>;
 }
+
+function CorporateActionsPage({ provider, stocks }) {
+  const [symbol, setSymbol] = useState('');
+  const [fromDate, setFromDate] = useState('');
+  const [toDate, setToDate] = useState('');
+  const [events, setEvents] = useState([]);
+  const [isin, setIsin] = useState(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  const [source, setSource] = useState('');
+
+  useEffect(() => {
+    if (!symbol && stocks.length) setSymbol(stocks[0].symbol);
+  }, [stocks, symbol]);
+
+  useEffect(() => {
+    if (!symbol) return undefined;
+    let active = true;
+    const params = new URLSearchParams({ provider });
+    if (fromDate) params.set('from_date', fromDate);
+    if (toDate) params.set('to_date', toDate);
+    setLoading(true);
+    setError('');
+    fetch(API + '/api/market/corporate-actions/' + encodeURIComponent(symbol) + '/?' + params.toString())
+      .then(async response => {
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.detail || 'Unable to load corporate actions.');
+        return data;
+      })
+      .then(data => {
+        if (!active) return;
+        setEvents(Array.isArray(data.events) ? data.events : []);
+        setIsin(data.isin || null);
+        setSource(data.source || provider);
+      })
+      .catch(err => {
+        if (!active) return;
+        setEvents([]);
+        setIsin(null);
+        setError(err.message || 'Corporate-action feed unavailable.');
+      })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [symbol, provider, fromDate, toDate]);
+
+  const eventLabel = type => ({
+    DIVIDEND: 'Dividend',
+    SPLIT: 'Stock split',
+    BONUS: 'Bonus issue',
+    RIGHTS: 'Rights issue',
+    OTHER: 'Other',
+  }[type] || type || 'Corporate action');
+
+  return <>
+    <div className="section-row">
+      <div className="section-caption"><span className="section-number">01</span><div><h2>Corporate actions timeline</h2><p>Provider-reported dividends, splits, bonus and rights events</p></div></div>
+      <span className="data-stamp">{provider === 'upstox' ? 'UPSTOX FUNDAMENTALS' : 'YAHOO FINANCE ACTIONS'}</span>
+    </div>
+    <section className="panel corporate-actions-panel">
+      <div className="corporate-actions-filters">
+        <label>Instrument
+          <select value={symbol} onChange={event => setSymbol(event.target.value)}>
+            <option value="">Choose symbol</option>
+            {stocks.map(stock => <option value={stock.symbol} key={stock.symbol}>{stock.symbol}</option>)}
+          </select>
+        </label>
+        <label>From date <input type="date" value={fromDate} max={toDate || undefined} onChange={event => setFromDate(event.target.value)}/></label>
+        <label>To date <input type="date" value={toDate} min={fromDate || undefined} onChange={event => setToDate(event.target.value)}/></label>
+        <button className="secondary-btn" onClick={() => { setFromDate(''); setToDate(''); }}>Clear dates</button>
+      </div>
+      <div className="corporate-actions-meta">
+        <span>{source ? source.toUpperCase() + ' SOURCE' : 'SELECTED PROVIDER'}</span>
+        {isin && <span>ISIN · {isin}</span>}
+        <span>{events.length} event{events.length === 1 ? '' : 's'}</span>
+      </div>
+      {loading && <div className="empty-state">Loading corporate actions from {provider === 'upstox' ? 'Upstox' : 'Yahoo Finance'}…</div>}
+      {error && <div className="data-notice sample"><span>PROVIDER RESPONSE</span>{error}</div>}
+      {!loading && !error && events.length === 0 && <div className="empty-state">No corporate actions were returned for {symbol || 'this instrument'} in the selected date range. This does not imply that no events occurred.</div>}
+      {!loading && events.length > 0 && <div className="corporate-actions-list">
+        {events.map((event, index) => <article className="corporate-action-row" key={event.date + '-' + event.event_type + '-' + index}>
+          <div className="corporate-action-date">{event.date || 'Date unavailable'}</div>
+          <div className="corporate-action-type"><span className={'corporate-action-dot ' + String(event.event_type || 'other').toLowerCase()}/><div><b>{eventLabel(event.event_type)}</b><small>{event.name}</small></div></div>
+          <div className="corporate-action-value">{event.amount != null ? '₹' + Number(event.amount).toLocaleString('en-IN', { maximumFractionDigits: 4 }) + ' / share' : event.ratio ? 'Ratio ' + event.ratio : '—'}</div>
+          <details><summary>Details</summary><ul>{(event.details || []).map((detail, detailIndex) => <li key={detailIndex}><span>{detail.name}</span><b>{detail.value}</b></li>)}</ul></details>
+        </article>)}
+      </div>}
+    </section>
+    <p className="local-note">Corporate-action events are provider-reported and may be incomplete or revised. This timeline does not adjust OHLC candles. Historical prices remain provider-native and unadjusted; do not compare across split or dividend dates without accounting for the event.</p>
+  </>;
+}
+
 
 function App() {
   const [page, setPage] = useState('landing');
@@ -938,10 +1030,11 @@ function App() {
 
         {page === 'xray' && sectors.length > 0 && <><div className="section-row"><div className="section-caption"><span className="section-number">01</span><div><h2>Tracked-stock sector averages</h2><p>Daily average price change of tracked stocks in each sector</p></div></div><span className="data-stamp">{marketSource === 'upstox' ? 'UPSTOX QUOTES' : 'YAHOO FINANCE QUOTES'}</span></div><div className="xray-grid">{sectors.map((s,i) => <div className="panel xray-card" key={s.name}><div className="xray-card-top"><span className="xray-index">0{i+1}</span><span className={`sector-change ${s.change >= 0 ? 'up' : 'down'}`}>{signed(s.change)}</span></div><h3>{s.name}</h3><div className="xray-strength"><span>Price-movement score</span><b>{s.strength}<small>/100</small></b></div><div className="sector-track large"><i className={s.change >= 0 ? 'positive' : 'negative'} style={{width:`${s.strength}%`}}/></div><p>Tracked names</p><strong>{s.leaders}</strong></div>)}</div><SectorCards sectors={sectors}/></>}
 
-        {!selected && !['journal', 'institutional', 'marketcalendar', 'landing', 'smc', 'multichart', 'aimodels'].includes(page) && <section className="panel provider-empty"><div className="empty-state"><b>{marketSource === 'loading' ? 'Connecting to your selected provider…' : 'No market data available'}</b><p>{marketSource === 'unavailable' ? marketError : 'Choose Upstox or Yahoo Finance above. TradeX does not fill missing prices with sample data.'}</p></div></section>}
+        {!selected && !['journal', 'institutional', 'marketcalendar', 'corporateactions', 'landing', 'smc', 'multichart', 'aimodels'].includes(page) && <section className="panel provider-empty"><div className="empty-state"><b>{marketSource === 'loading' ? 'Connecting to your selected provider…' : 'No market data available'}</b><p>{marketSource === 'unavailable' ? marketError : 'Choose Upstox or Yahoo Finance above. TradeX does not fill missing prices with sample data.'}</p></div></section>}
 
         {page === 'institutional' && <InstitutionalActivityPage/>}
         {page === 'marketcalendar' && <MarketCalendarPage/>}
+        {page === 'corporateactions' && <CorporateActionsPage provider={provider} stocks={stocks}/>}
 
         {page === 'watchlist' && <>
           <div className="section-row">
