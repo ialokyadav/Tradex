@@ -155,6 +155,14 @@ class PaperExecutionTests(TestCase):
         self.assertEqual(PaperPosition.objects.filter(user=self.user).count(), 0)
 
 
+    def test_open_position_risk_is_reserved_against_daily_loss_cap(self):
+        self.settings.max_daily_loss_percent = "0.1"
+        self.settings.save()
+        result = run_paper_cycle(self.user, self.scan)
+        self.assertEqual(result["opened"], [])
+        self.assertTrue(any("risk gate blocked" in item for item in result["skipped"]))
+        self.assertEqual(PaperPosition.objects.filter(user=self.user).count(), 0)
+
     def test_paper_position_closes_when_fresh_mark_crosses_stop(self):
         run_paper_cycle(self.user, self.scan)
         self.scan["equities"]["results"][0]["last_price"] = 96
