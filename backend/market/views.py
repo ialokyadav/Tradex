@@ -4,6 +4,7 @@ from django.core.exceptions import ValidationError
 from django.db import IntegrityError, connection
 from django.core.cache import cache
 from uuid import uuid4
+from datetime import datetime
 from rest_framework import status
 from rest_framework.authentication import TokenAuthentication
 from rest_framework.authtoken.models import Token
@@ -128,6 +129,43 @@ class CandleView(APIView):
                 ),
             },
         })
+
+class CorporateActionsView(APIView):
+    permission_classes = [AllowAny]
+    authentication_classes = []
+
+    def get(self, request, symbol):
+        from_date = request.query_params.get('from_date') or None
+        to_date = request.query_params.get('to_date') or None
+        try:
+            start = datetime.strptime(from_date, '%Y-%m-%d').date() if from_date else None
+            end = datetime.strptime(to_date, '%Y-%m-%d').date() if to_date else None
+            if start and end and start > end:
+                raise ValueError('from_date must be on or before to_date.')
+            provider = get_provider(request.query_params.get('provider'))
+            result = provider.corporate_actions(symbol)
+        except ValueError as exc:
+            return Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        except MarketDataError as exc:
+            return Response({'detail': str(exc), 'source': request.query_params.get('provider')}, status=status.HTTP_502_BAD_GATEWAY)
+
+        events = result.get('events', [])
+        if start:
+            events = [event for event in events if event.get('date') and event['date'] >= start.isoformat()]
+        if end:
+            events = [event for event in events if event.get('date') and event['date'] <= end.isoformat()]
+        return Response({
+            'symbol': symbol.upper(),
+            'source': provider.name,
+            'isin': result.get('isin'),
+            'count': len(events),
+            'events': events,
+            'disclaimer': (
+                'Corporate-action records are supplied by the selected provider and may be incomplete or revised. '
+                'TradeX displays event data only; candle prices are not adjusted by this endpoint.'
+            ),
+        })
+
 
 class OrderBlockView(APIView):
     permission_classes = [AllowAny]
