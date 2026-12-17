@@ -333,6 +333,20 @@ function InstitutionalActivityPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [dealType, setDealType] = useState('bulk');
+  const [pressure, setPressure] = useState(null);
+  const [pressureError, setPressureError] = useState('');
+
+  async function loadPressure() {
+    try {
+      const response = await fetch(`${API}/api/market/smart-money-pressure/`);
+      const payload = await response.json();
+      if (!response.ok) throw new Error(payload.detail || 'Live pressure feed unavailable.');
+      setPressure(payload);
+      setPressureError('');
+    } catch (err) {
+      setPressureError(err.message);
+    }
+  }
 
   async function loadActivity() {
     setLoading(true);
@@ -349,7 +363,7 @@ function InstitutionalActivityPage() {
     }
   }
 
-  useEffect(() => { loadActivity(); }, []);
+  useEffect(() => { loadActivity(); loadPressure(); const timer = window.setInterval(loadPressure, 5000); return () => window.clearInterval(timer); }, []);
 
   const flows = data?.flows;
   const positions = data?.participant_positions;
@@ -359,6 +373,12 @@ function InstitutionalActivityPage() {
 
   return <>
     <div className="section-row"><div className="section-caption"><span className="section-number">01</span><div><h2>Exchange-published activity</h2><p>Daily institutional flows, participant positioning and disclosed large deals</p></div></div><button className="refresh-btn" onClick={loadActivity}><Activity size={14}/> Refresh</button></div>
+    <section className="panel institution-panel">
+      <div className="panel-heading"><div><h3>Live smart-money pressure scanner</h3><p>Upstox live ticks · auto-refreshes every 5 seconds · {pressure?.instruments_configured || 0} subscribed instruments</p></div><span className={pressure?.status === 'LIVE' ? 'side-pill bullish' : 'side-pill'}>{pressure?.status || 'CONNECTING'}</span></div>
+      <p className="institution-footnote">Estimated buying/selling pressure only—not confirmed FII, DII, mutual-fund or institutional trades. Uses recent price movement and visible top-five bid/ask depth. Yahoo Finance is not used for this live scanner.</p>
+      {pressureError && <div className="empty-state">{pressureError}</div>}
+      {pressure?.rows?.length ? <div className="table-scroll"><table className="stock-table wide-table"><thead><tr><th>INSTRUMENT</th><th>LIVE PRICE</th><th>PRICE MOVE</th><th>VOLUME Δ</th><th>DEPTH IMBALANCE</th><th>PRESSURE</th><th>TICK AGE</th></tr></thead><tbody>{pressure.rows.map(row => <tr key={row.instrument_key}><td><b>{row.symbol}</b></td><td className="mono">{row.ltp == null ? '—' : '₹' + Number(row.ltp).toLocaleString('en-IN', { maximumFractionDigits: 2 })}</td><td className={row.price_change_pct > 0 ? 'up' : row.price_change_pct < 0 ? 'down' : 'mono'}>{row.price_change_pct == null ? '—' : (row.price_change_pct > 0 ? '+' : '') + row.price_change_pct + '%'}</td><td className="mono">{row.volume_delta == null ? '—' : Number(row.volume_delta).toLocaleString('en-IN')}</td><td className="mono">{row.depth_imbalance_pct == null ? '—' : (row.depth_imbalance_pct > 0 ? '+' : '') + row.depth_imbalance_pct + '%'}</td><td><span className={row.status === 'BUYING_PRESSURE' ? 'side-pill bullish' : row.status === 'SELLING_PRESSURE' ? 'side-pill bearish' : 'side-pill'}>{row.status.replaceAll('_', ' ')}</span></td><td className="mono">{row.last_tick_age_seconds == null ? '—' : row.last_tick_age_seconds + 's'}</td></tr>)}</tbody></table></div> : <div className="empty-state">{pressure?.worker_status === 'CONNECTED' ? 'Waiting for enough live Upstox ticks…' : 'Live scanner unavailable. Start the Upstox stream worker and configure equity instruments in TRADEX_STREAM_INSTRUMENT_KEYS.'}</div>}
+    </section>
     {error && <div className="data-notice sample"><span>FEED ERROR</span>{error}</div>}
     {loading && !data && <div className="empty-state">Loading exchange data…</div>}
     {data && <>
