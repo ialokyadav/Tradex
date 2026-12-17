@@ -124,7 +124,12 @@ class CandleValidationTests(SimpleTestCase):
         result = backtest_order_block_retests(sample_candles(), reward_risk=2, max_hold=10)
         self.assertIn("win_rate", result["summary"])
         self.assertIn("expectancy_r", result["summary"])
+        self.assertIn("profit_factor", result["summary"])
+        self.assertIn("max_drawdown_r", result["summary"])
         self.assertIn("limitations", result)
+        for trade in result["trades"]:
+            self.assertIn("signal_index", trade)
+            self.assertGreater(trade["entry_index"], trade["signal_index"])
 
 
 class ProviderAdapterTests(SimpleTestCase):
