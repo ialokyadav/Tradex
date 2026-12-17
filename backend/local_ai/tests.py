@@ -8,7 +8,7 @@ from django.contrib.auth import get_user_model
 
 from market.services import MarketDataError
 from .services import build_agent_run_report, scan_provider_market
-from .models import AgentRiskSettings, PaperPosition
+from .models import AgentRiskSettings, PaperPosition, ChatConversation, ChatMessage
 from .execution import run_paper_cycle, validate_risk_settings
 
 
@@ -210,3 +210,45 @@ class AgentRiskSettingsAPITests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertTrue(response.data["auto_paper_enabled"])
 
+
+
+class LocalAIConversationTests(TestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(username="chat-owner", password="test-password")
+        self.other = get_user_model().objects.create_user(username="chat-other", password="test-password")
+        self.client = APIClient()
+        self.client.force_authenticate(user=self.user)
+
+    @patch("local_ai.views.ask_ollama")
+    def test_chat_creates_and_persists_user_and_assistant_messages(self, ask):
+        ask.return_value = {"model": "qwen2.5:3b", "answer": "Market is mixed; wait for confirmation."}
+        response = self.client.post("/api/local-ai/chat/", {"message": "Analyse NIFTY"}, format="json")
+        self.assertEqual(response.status_code, 200)
+        conversation = ChatConversation.objects.get(user=self.user)
+        self.assertEqual(conversation.messages.count(), 2)
+        self.assertEqual(response.data["conversation_id"], conversation.id)
+
+    @patch("local_ai.views.ask_ollama")
+    def test_chat_passes_only_same_conversation_history(self, ask):
+        conversation = ChatConversation.objects.create(user=self.user, title="Prior chat")
+        ChatMessage.objects.create(conversation=conversation, role="user", content="Earlier question")
+        ChatMessage.objects.create(conversation=conversation, role="assistant", content="Earlier answer")
+        ask.return_value = {"model": "qwen2.5:3b", "answer": "Follow-up answer"}
+        response = self.client.post("/api/local-ai/chat/", {
+            "message": "Continue", "conversation_id": conversation.id,
+        }, format="json")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(ask.call_args.kwargs["history"][0]["content"], "Earlier question")
+
+    def test_user_cannot_read_another_users_conversation(self):
+        conversation = ChatConversation.objects.create(user=self.other, title="Private")
+        response = self.client.get("/api/local-ai/chat/history/?conversation_id=" + str(conversation.id))
+        self.assertEqual(response.status_code, 404)
+
+    def test_history_can_be_cleared_without_touching_other_users(self):
+        own = ChatConversation.objects.create(user=self.user)
+        foreign = ChatConversation.objects.create(user=self.other)
+        response = self.client.delete("/api/local-ai/chat/history/?conversation_id=" + str(own.id))
+        self.assertEqual(response.status_code, 204)
+        self.assertFalse(ChatConversation.objects.filter(pk=own.id).exists())
+        self.assertTrue(ChatConversation.objects.filter(pk=foreign.id).exists())
