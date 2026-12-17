@@ -1,9 +1,8 @@
 from unittest.mock import patch
 
-from django.test import SimpleTestCase, override_settings
+from django.test import SimpleTestCase
 from rest_framework.test import APIClient
 from django.contrib.auth import get_user_model
-from rest_framework.authtoken.models import Token
 
 from market.services import MarketDataError
 from .services import build_agent_run_report, scan_provider_market
