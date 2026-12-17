@@ -6,8 +6,10 @@ normalized ticks to Django Channels groups; it never synthesizes market values.
 import json
 import logging
 import os
+import queue
 import random
 import re
+import threading
 import time
 import uuid
 from datetime import datetime, timezone
@@ -216,6 +218,190 @@ def connection_was_stable(opened_at, closed_at, stable_seconds=60):
         return max(0.0, float(closed_at) - float(opened_at)) >= max(1.0, float(stable_seconds))
     except (TypeError, ValueError, OverflowError):
         return False
+
+
+
+
+class BoundedTickPublisher:
+    """Publish decoded ticks through a bounded queue without silently dropping them."""
+
+    def __init__(self, channel_layer, max_queue_size=2000, enqueue_timeout=0.25, broadcaster=None):
+        self.max_queue_size = max(1, min(100000, int(max_queue_size)))
+        self.enqueue_timeout = max(0.01, min(5.0, float(enqueue_timeout)))
+        self._queue = queue.Queue(maxsize=self.max_queue_size)
+        self._lock = threading.Lock()
+        self._closed = False
+        self._broadcaster = broadcaster or (lambda payload: _broadcast_tick(channel_layer, payload))
+        self._enqueued_count = 0
+        self._published_count = 0
+        self._publish_error_count = 0
+        self._backpressure_count = 0
+        self._max_depth = 0
+        self._last_error = None
+        self._worker = threading.Thread(target=self._run, name='tradex-tick-publisher', daemon=True)
+        self._worker.start()
+
+    def publish(self, payload):
+        with self._lock:
+            if self._closed:
+                raise RuntimeError('Tick publisher is closed.')
+            try:
+                self._queue.put(payload, timeout=self.enqueue_timeout)
+            except queue.Full:
+                self._backpressure_count += 1
+                # Preserve the tick: wait for the bounded queue to free a slot.
+                # This deliberately backpressures the upstream WebSocket callback.
+                self._queue.put(payload)
+            self._enqueued_count += 1
+            self._max_depth = max(self._max_depth, self._queue.qsize())
+
+    def _run(self):
+        while True:
+            payload = self._queue.get()
+            try:
+                if payload is None:
+                    return
+                try:
+                    self._broadcaster(payload)
+                except Exception as exc:
+                    with self._lock:
+                        self._publish_error_count += 1
+                        self._last_error = f'Channel publish failed: {type(exc).__name__}'
+                    logger.exception('Failed to publish Upstox V3 market tick.')
+                else:
+                    with self._lock:
+                        self._published_count += 1
+            finally:
+                self._queue.task_done()
+
+    def metrics(self):
+        with self._lock:
+            return {
+                'publish_queue_depth': self._queue.qsize(),
+                'publish_queue_capacity': self.max_queue_size,
+                'publish_queue_backpressure_count': self._backpressure_count,
+                'publish_queue_max_depth': self._max_depth,
+                'publish_queue_enqueued_count': self._enqueued_count,
+                'publish_queue_published_count': self._published_count,
+                'publish_queue_dropped_count': 0,
+                'publish_error_count': self._publish_error_count,
+                'publish_queue_last_error': self._last_error,
+            }
+
+    def close(self, timeout=5.0):
+        with self._lock:
+            if self._closed:
+                return not self._worker.is_alive()
+            self._closed = True
+            try:
+                self._queue.put(None, timeout=max(0.1, float(timeout)))
+            except queue.Full:
+                return False
+        self._worker.join(timeout=max(0.1, float(timeout)))
+        return not self._worker.is_alive()
+
+
+def run_upstox_stream_smoke(instrument_key, mode='ltpc', timeout_seconds=20):
+    """Open a bounded read-only V3 socket, publish the first matching tick, then close."""
+    import websocket
+    from channels.layers import get_channel_layer
+    from django.core.exceptions import ImproperlyConfigured
+
+    timeout_seconds = float(timeout_seconds)
+    if not 5 <= timeout_seconds <= 120:
+        raise ValueError('WebSocket smoke timeout must be between 5 and 120 seconds.')
+    if mode not in ('ltpc', 'full'):
+        raise ValueError('mode must be ltpc or full.')
+
+    token = os.getenv('UPSTOX_ACCESS_TOKEN', '').strip()
+    if not token:
+        raise ImproperlyConfigured('UPSTOX_ACCESS_TOKEN is required for the WebSocket smoke test.')
+    redis_url = getattr(settings, 'REDIS_URL', '') or os.getenv('REDIS_URL', '')
+    if not redis_url:
+        raise ImproperlyConfigured('REDIS_URL is required for the WebSocket smoke test.')
+    channel_backend = str(settings.CHANNEL_LAYERS.get('default', {}).get('BACKEND', ''))
+    if not channel_backend.startswith('channels_redis.core.RedisChannelLayer'):
+        raise ImproperlyConfigured('The WebSocket smoke test requires the Redis Channels backend.')
+    allowed = set(getattr(settings, 'TRADEX_STREAM_INSTRUMENT_KEYS', []))
+    instrument_key = str(instrument_key or '').strip()
+    if not instrument_key or instrument_key not in allowed:
+        raise ImproperlyConfigured('The WebSocket smoke instrument must be in TRADEX_STREAM_INSTRUMENT_KEYS.')
+
+    channel_layer = get_channel_layer()
+    if channel_layer is None:
+        raise ImproperlyConfigured('Django Channels layer is not configured.')
+
+    finished = threading.Event()
+    result = {'message_count': 0, 'tick_count': 0, 'error': None}
+
+    def on_open(ws):
+        ws.send(subscription_message([instrument_key], mode), opcode=websocket.ABNF.OPCODE_BINARY)
+
+    def on_message(ws, message):
+        result['message_count'] += 1
+        try:
+            if not isinstance(message, (bytes, bytearray)):
+                raise ValueError('Upstox returned a non-binary V3 feed packet.')
+            ticks = decode_upstox_feed(message)
+            for tick in ticks:
+                if tick.get('instrument_key') == instrument_key:
+                    _broadcast_tick(channel_layer, tick)
+                    result['tick_count'] += 1
+                    finished.set()
+                    ws.close()
+                    return
+        except Exception as exc:
+            result['error'] = f'WebSocket decode/publish failed: {type(exc).__name__}'
+            finished.set()
+            ws.close()
+
+    def on_error(ws, error):
+        message = str(error).replace(token, '[REDACTED]') if token else str(error)
+        result['error'] = message[:240]
+        finished.set()
+
+    def on_close(ws, close_status_code, close_msg):
+        if not result['tick_count'] and not result['error']:
+            result['error'] = 'Upstox WebSocket closed before a matching tick arrived.'
+        finished.set()
+
+    app = websocket.WebSocketApp(
+        'wss://api.upstox.com/v3/feed/market-data-feed',
+        header=upstox_websocket_headers(token),
+        on_open=on_open,
+        on_message=on_message,
+        on_error=on_error,
+        on_close=on_close,
+    )
+
+    def run_socket():
+        try:
+            app.run_forever(ping_interval=20, ping_timeout=10)
+        except Exception as exc:
+            result['error'] = f'WebSocket connection failed: {type(exc).__name__}'
+            finished.set()
+
+    worker = threading.Thread(target=run_socket, name='tradex-websocket-smoke', daemon=True)
+    worker.start()
+    if not finished.wait(timeout_seconds):
+        result['error'] = f'No matching Upstox tick received within {int(timeout_seconds)} seconds.'
+        app.close()
+        worker.join(timeout=5)
+        raise TimeoutError(result['error'])
+    worker.join(timeout=5)
+    if worker.is_alive():
+        app.close()
+        raise TimeoutError('Upstox WebSocket smoke thread did not stop after the first tick.')
+    if result['error']:
+        raise RuntimeError(result['error'])
+    return {
+        'provider': 'upstox',
+        'instrument_key': instrument_key,
+        'mode': mode,
+        'message_count': result['message_count'],
+        'tick_count': result['tick_count'],
+        'published_to_channels': True,
+    }
 
 
 def run_upstox_market_stream(instrument_keys=None, mode='full'):
