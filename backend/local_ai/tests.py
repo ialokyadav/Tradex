@@ -7,6 +7,7 @@ from rest_framework.test import APIClient
 from django.contrib.auth import get_user_model
 
 from market.services import MarketDataError
+from market.models import WatchlistItem
 from .services import build_agent_run_report, scan_provider_market
 from .models import AgentRiskSettings, PaperPosition, ChatConversation, ChatMessage
 from .execution import run_paper_cycle, validate_risk_settings
@@ -349,3 +350,43 @@ class LocalAIModelPreferenceTests(TestCase):
         result = ask_ollama("Hello", model="gemma3:1b")
         self.assertEqual(result["model"], "gemma3:1b")
         self.assertEqual(post.call_args.kwargs["json"]["model"], "gemma3:1b")
+
+
+class LocalAIWatchlistScanTests(TestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(username="ai-watchlist-owner", password="test-password")
+        self.other = get_user_model().objects.create_user(username="ai-watchlist-other", password="test-password")
+        self.client = APIClient()
+        self.client.force_authenticate(user=self.user)
+
+    def test_empty_watchlist_is_rejected(self):
+        response = self.client.post("/api/local-ai/agent/watchlist/", {}, format="json")
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("watchlist is empty", response.data["detail"])
+
+    @patch("local_ai.views.run_paper_cycle")
+    @patch("local_ai.views.scan_provider_market")
+    def test_watchlist_scan_uses_only_authenticated_users_symbols(self, scan, paper):
+        WatchlistItem.objects.create(user=self.user, symbol="TCS")
+        WatchlistItem.objects.create(user=self.user, symbol="RELIANCE")
+        WatchlistItem.objects.create(user=self.other, symbol="INFY")
+        scan.return_value = {
+            "provider": "upstox",
+            "equities": {"results": [], "interval": "1h"},
+            "options": {"results": [], "available": False},
+        }
+        paper.return_value = {"mode": "PAPER_ONLY", "opened": [], "closed": [], "skipped": [], "orders_submitted": 0}
+        response = self.client.post("/api/local-ai/agent/watchlist/", {
+            "provider": "upstox", "interval": "1h",
+        }, format="json")
+        self.assertEqual(response.status_code, 200)
+        scan.assert_called_once_with("upstox", "1h", ["RELIANCE", "TCS"], 2)
+        self.assertEqual(response.data["scan_scope"], "USER_WATCHLIST")
+        self.assertEqual(response.data["symbols_scanned"], ["RELIANCE", "TCS"])
+
+    def test_watchlist_scan_rejects_invalid_interval(self):
+        WatchlistItem.objects.create(user=self.user, symbol="TCS")
+        response = self.client.post("/api/local-ai/agent/watchlist/", {
+            "interval": "2min",
+        }, format="json")
+        self.assertEqual(response.status_code, 400)
