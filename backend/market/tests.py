@@ -1230,7 +1230,7 @@ class CandlePaginationAPITests(SimpleTestCase):
         self.assertEqual(response.status_code, 200)
         self.assertTrue(response.data['has_more'])
         self.assertEqual(response.data['next_before'], response.data['candles'][0]['time'])
-        self.assertEqual(response.data['adjustment_policy']['mode'], 'NO_ADDITIONAL_TRADEX_ADJUSTMENT')
+        self.assertEqual(response.data['adjustment_policy']['mode'], 'RAW_PROVIDER_OHLC')
         provider.candles.assert_called_once_with('SBIN', '15min', 10, before='2026-12-14T12:00:00+05:30')
 
 
