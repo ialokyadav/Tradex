@@ -9,7 +9,7 @@ export default function LocalAIAgent({ apiBase = '', provider = 'upstox', user, 
   const [prompt, setPrompt] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [riskSettings, setRiskSettings] = useState({ paper_capital: '', risk_percent: 0.5, max_daily_loss_percent: 2, max_exposure_percent: 50, max_open_positions: 3, max_trades_per_day: 5, auto_paper_enabled: false, kill_switch_enabled: false });
+  const [riskSettings, setRiskSettings] = useState({ paper_capital: '', risk_percent: 0.5, max_daily_loss_percent: 2, max_exposure_percent: 50, max_open_positions: 3, max_trades_per_day: 5, auto_paper_enabled: false, kill_switch_enabled: false, ai_watchlist_monitor_enabled: false, ai_watchlist_provider: 'upstox', ai_watchlist_interval: '15min', ai_watchlist_min_score: 70 });
   const [positions, setPositions] = useState([]);
   const [settingsBusy, setSettingsBusy] = useState(false);
   const [conversationId, setConversationId] = useState(null);
@@ -155,6 +155,7 @@ export default function LocalAIAgent({ apiBase = '', provider = 'upstox', user, 
         max_exposure_percent: Number(riskSettings.max_exposure_percent),
         max_open_positions: Number(riskSettings.max_open_positions),
         max_trades_per_day: Number(riskSettings.max_trades_per_day),
+        ai_watchlist_min_score: Number(riskSettings.ai_watchlist_min_score),
       };
       const saved = await privateRequest('/api/local-ai/risk/settings/', 'POST', payload);
       setRiskSettings({ ...saved, paper_capital: saved.paper_capital ?? '' });
@@ -248,7 +249,12 @@ export default function LocalAIAgent({ apiBase = '', provider = 'upstox', user, 
         <label>Max entries per day<input type="number" min="1" max="50" step="1" value={riskSettings.max_trades_per_day} onChange={e => setRiskSettings(v => ({...v, max_trades_per_day: e.target.value}))}/></label>
         <label className="local-ai-toggle"><input type="checkbox" checked={riskSettings.auto_paper_enabled} onChange={e => setRiskSettings(v => ({...v, auto_paper_enabled: e.target.checked}))}/> Enable automatic paper entries</label>
         <label className="local-ai-toggle kill"><input type="checkbox" checked={riskSettings.kill_switch_enabled} onChange={e => setRiskSettings(v => ({...v, kill_switch_enabled: e.target.checked}))}/> Emergency kill switch</label>
-        <div className="local-ai-risk-actions"><small>Hard cap: 2% risk per position. No capital is sent to a broker.</small><button className="primary-btn" disabled={settingsBusy || !user}>{settingsBusy ? 'Saving…' : 'Save risk controls'}</button></div>
+        <div className="local-ai-monitor-divider"><b>Scheduled AI watchlist monitoring</b><small>Runs only when the local scan command is scheduled. Disabled by default; does not place broker orders.</small></div>
+        <label className="local-ai-toggle"><input type="checkbox" checked={riskSettings.ai_watchlist_monitor_enabled} onChange={e => setRiskSettings(v => ({...v, ai_watchlist_monitor_enabled: e.target.checked}))}/> Enable scheduled watchlist scans</label>
+        <label>Monitor provider<select value={riskSettings.ai_watchlist_provider} onChange={e => setRiskSettings(v => ({...v, ai_watchlist_provider: e.target.value}))}><option value="upstox">Upstox</option><option value="yahoo">Yahoo Finance</option></select></label>
+        <label>Monitor timeframe<select value={riskSettings.ai_watchlist_interval} onChange={e => setRiskSettings(v => ({...v, ai_watchlist_interval: e.target.value}))}><option value="5min">5 minutes</option><option value="15min">15 minutes</option><option value="30min">30 minutes</option><option value="1h">1 hour</option><option value="4h">4 hours</option><option value="1day">1 day</option></select></label>
+        <label>Minimum setup score<input type="number" min="50" max="95" step="1" value={riskSettings.ai_watchlist_min_score} onChange={e => setRiskSettings(v => ({...v, ai_watchlist_min_score: e.target.value}))}/></label>
+        <div className="local-ai-risk-actions"><small>Hard cap: 2% risk per position. Scheduled scans require a local scheduler; paper entries still need their separate opt-in.</small><button className="primary-btn" disabled={settingsBusy || !user}>{settingsBusy ? 'Saving…' : 'Save risk controls'}</button></div>
       </form>
     </section>
 
