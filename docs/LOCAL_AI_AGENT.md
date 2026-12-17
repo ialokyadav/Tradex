@@ -4,7 +4,9 @@ The local AI workspace uses Ollama on the same Mac as the Django API. Market sca
 
 ## Install Ollama on macOS
 
-1. Install Ollama from the official macOS installer, or use Homebrew:
+1. For a guided setup, run `bash scripts/setup_local_ai_macos.sh` from the repository root. It installs Ollama with Homebrew if needed, starts the local service if it is not already running, and pulls the recommended lightweight model. It does not edit your `.env` file.
+
+   Alternatively, install Ollama manually from the official macOS installer or use Homebrew:
 
    ```bash
    brew install ollama
