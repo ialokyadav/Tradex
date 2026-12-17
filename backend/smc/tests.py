@@ -84,6 +84,21 @@ class WalkForwardBacktestTests(SimpleTestCase):
                 walk_forward_backtest_order_blocks(rows, train_fraction=0.4)
 
 
+    def test_walk_forward_api_mode_is_available_and_forwards_split(self):
+        client = APIClient()
+        with patch("smc.views.walk_forward_backtest_symbol", return_value={
+            "symbol": "SBIN", "train": {"summary": {"trades": 2}},
+            "test": {"summary": {"trades": 1}}, "split_index": 210,
+        }) as backtest_mock:
+            response = client.get(
+                "/api/smc/backtest/SBIN/?walk_forward=1&train_fraction=0.7&provider=yahoo&interval=15min"
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["split_index"], 210)
+        self.assertEqual(backtest_mock.call_args.args[0], "SBIN")
+        self.assertEqual(backtest_mock.call_args.args[4], 0.7)
+
+
 class MultiTimeframeConfluenceTests(SimpleTestCase):
     def test_higher_timeframes_receive_more_weight_than_intraday_noise(self):
         from .services import _aggregate_timeframe_confluence
