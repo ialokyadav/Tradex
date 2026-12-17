@@ -229,8 +229,11 @@ class BoundedTickPublisher:
         self.max_queue_size = max(1, min(100000, int(max_queue_size)))
         self.enqueue_timeout = max(0.01, min(5.0, float(enqueue_timeout)))
         self._queue = queue.Queue(maxsize=self.max_queue_size)
-        self._lock = threading.Lock()
+        self._publish_lock = threading.Lock()
+        self._state_lock = threading.Lock()
+        self._metrics_lock = threading.Lock()
         self._closed = False
+        self._sentinel_sent = False
         self._broadcaster = broadcaster or (lambda payload: _broadcast_tick(channel_layer, payload))
         self._enqueued_count = 0
         self._published_count = 0
@@ -242,18 +245,21 @@ class BoundedTickPublisher:
         self._worker.start()
 
     def publish(self, payload):
-        with self._lock:
-            if self._closed:
-                raise RuntimeError('Tick publisher is closed.')
+        with self._publish_lock:
+            with self._state_lock:
+                if self._closed:
+                    raise RuntimeError('Tick publisher is closed.')
             try:
                 self._queue.put(payload, timeout=self.enqueue_timeout)
             except queue.Full:
-                self._backpressure_count += 1
+                with self._metrics_lock:
+                    self._backpressure_count += 1
                 # Preserve the tick: wait for the bounded queue to free a slot.
                 # This deliberately backpressures the upstream WebSocket callback.
                 self._queue.put(payload)
-            self._enqueued_count += 1
-            self._max_depth = max(self._max_depth, self._queue.qsize())
+            with self._metrics_lock:
+                self._enqueued_count += 1
+                self._max_depth = max(self._max_depth, self._queue.qsize())
 
     def _run(self):
         while True:
@@ -264,18 +270,18 @@ class BoundedTickPublisher:
                 try:
                     self._broadcaster(payload)
                 except Exception as exc:
-                    with self._lock:
+                    with self._metrics_lock:
                         self._publish_error_count += 1
                         self._last_error = f'Channel publish failed: {type(exc).__name__}'
                     logger.exception('Failed to publish Upstox V3 market tick.')
                 else:
-                    with self._lock:
+                    with self._metrics_lock:
                         self._published_count += 1
             finally:
                 self._queue.task_done()
 
     def metrics(self):
-        with self._lock:
+        with self._metrics_lock:
             return {
                 'publish_queue_depth': self._queue.qsize(),
                 'publish_queue_capacity': self.max_queue_size,
@@ -289,14 +295,15 @@ class BoundedTickPublisher:
             }
 
     def close(self, timeout=5.0):
-        with self._lock:
-            if self._closed:
-                return not self._worker.is_alive()
-            self._closed = True
-            try:
-                self._queue.put(None, timeout=max(0.1, float(timeout)))
-            except queue.Full:
-                return False
+        with self._publish_lock:
+            with self._state_lock:
+                self._closed = True
+            if not self._sentinel_sent:
+                try:
+                    self._queue.put(None, timeout=max(0.1, float(timeout)))
+                    self._sentinel_sent = True
+                except queue.Full:
+                    return False
         self._worker.join(timeout=max(0.1, float(timeout)))
         return not self._worker.is_alive()
 
