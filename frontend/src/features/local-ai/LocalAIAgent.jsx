@@ -30,6 +30,11 @@ export default function LocalAIAgent({ apiBase = '', provider = 'upstox', user, 
   const [optionRisk, setOptionRisk] = useState(null);
   const [optionRiskBusy, setOptionRiskBusy] = useState(false);
   const [optionRiskError, setOptionRiskError] = useState('');
+  const [paperSignals, setPaperSignals] = useState([]);
+  const [paperSignalSummary, setPaperSignalSummary] = useState(null);
+  const [paperSignalBusy, setPaperSignalBusy] = useState(false);
+  const [paperSignalError, setPaperSignalError] = useState('');
+  const [paperSignalNotice, setPaperSignalNotice] = useState('');
 
   const token = useMemo(() => localStorage.getItem('tradex_token') || '', [user]);
   const headers = { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Token ' + token } : {}) };
@@ -103,7 +108,7 @@ export default function LocalAIAgent({ apiBase = '', provider = 'upstox', user, 
   }
 
   async function loadChatHistory(selectedId = null) {
-    if (!user || !token) { setMessages([]); setConversationId(null); setConversations([]); setSelectedModel(''); setModelOptions([]); setModelInstalled(false); setScanHistory([]); return; }
+    if (!user || !token) { setMessages([]); setConversationId(null); setConversations([]); setSelectedModel(''); setModelOptions([]); setModelInstalled(false); setScanHistory([]); setPaperSignals([]); setPaperSignalSummary(null); return; }
     setChatHistoryBusy(true);
     try {
       const suffix = selectedId ? '?conversation_id=' + selectedId : '';
@@ -174,7 +179,7 @@ export default function LocalAIAgent({ apiBase = '', provider = 'upstox', user, 
   }
 
   useEffect(() => { refreshStatus(); }, []);
-  useEffect(() => { loadPaperState(); }, [user, token]);
+  useEffect(() => { loadPaperState(); loadPaperSignals(); }, [user, token]);
 
   async function runOptionsIntelligence() {
     setOptionsBusy(true);
@@ -191,6 +196,41 @@ export default function LocalAIAgent({ apiBase = '', provider = 'upstox', user, 
       setOptionRecommendation(null);
       setOptionsError(err.message);
     } finally { setOptionsBusy(false); }
+  }
+
+  async function loadPaperSignals() {
+    if (!user || !token) { setPaperSignals([]); setPaperSignalSummary(null); return; }
+    try {
+      const data = await privateRequest('/api/options/paper-signals/');
+      setPaperSignals(data.results || []);
+      setPaperSignalSummary({ outcome_counts: data.outcome_counts || {}, premium_counts: data.premium_counts || {}, scope_note: data.scope_note });
+    } catch (err) { setPaperSignalError(err.message); }
+  }
+
+  async function saveOptionPaperSignal() {
+    if (!user || !token) { onLogin?.(); return; }
+    setPaperSignalBusy(true); setPaperSignalError(''); setPaperSignalNotice('');
+    try {
+      const data = await privateRequest('/api/options/paper-signals/', 'POST', {
+        provider, interval: scanInterval,
+        expiry: optionRecommendation?.option?.expiry,
+        horizon_bars: 8,
+      });
+      setPaperSignalNotice(data.detail || 'Paper signal saved.');
+      await loadPaperSignals();
+    } catch (err) { setPaperSignalError(err.message); }
+    finally { setPaperSignalBusy(false); }
+  }
+
+  async function evaluatePaperSignals() {
+    if (!user || !token) { onLogin?.(); return; }
+    setPaperSignalBusy(true); setPaperSignalError(''); setPaperSignalNotice('');
+    try {
+      const data = await privateRequest('/api/options/paper-signals/evaluate/', 'POST', {});
+      setPaperSignalNotice(data.detail || ('Evaluated ' + (data.count || 0) + ' pending paper signals.'));
+      await loadPaperSignals();
+    } catch (err) { setPaperSignalError(err.message); }
+    finally { setPaperSignalBusy(false); }
   }
 
   async function calculateOptionRiskSize() {
@@ -433,6 +473,21 @@ export default function LocalAIAgent({ apiBase = '', provider = 'upstox', user, 
           {optionRecommendation.liquidity && <small className="local-ai-option-liquidity">Liquidity gate: {optionRecommendation.liquidity.eligible_contracts || 0} eligible · {optionRecommendation.liquidity.rejected_contracts || 0} rejected. Spread, quote age, displayed depth, OI and Greeks are checked.</small>}
         </div>}
         {!optionRecommendation && !optionsError && <div className="empty-state">No options recommendation loaded. Run the evaluator to request fresh provider data.</div>}
+        <div className="local-ai-paper-signal-tracking">
+          <div className="local-ai-paper-signal-heading"><b>Paper signal journal</b><span>Outcome tracking · no live orders</span></div>
+          <div className="local-ai-paper-signal-actions">
+            <button type="button" onClick={saveOptionPaperSignal} disabled={paperSignalBusy || !optionRecommendation?.option || !user}>Save fresh recommendation</button>
+            <button type="button" onClick={evaluatePaperSignals} disabled={paperSignalBusy || !user || !paperSignals.some(item => item.outcome === 'PENDING' || item.premium_status === 'PENDING')}>Evaluate pending signals</button>
+          </div>
+          {paperSignalError && <div className="local-ai-error"><CircleAlert size={13}/>{paperSignalError}</div>}
+          {paperSignalNotice && <small className="local-ai-paper-signal-notice">{paperSignalNotice}</small>}
+          {paperSignalSummary && <div className="local-ai-paper-signal-counts"><span>Direction: {Object.entries(paperSignalSummary.outcome_counts).map(([key, value]) => key + ' ' + value).join(' · ')}</span><span>Premium: {Object.entries(paperSignalSummary.premium_counts).map(([key, value]) => key + ' ' + value).join(' · ')}</span></div>}
+          {paperSignals.slice(0, 6).map(item => <div className="local-ai-paper-signal-row" key={item.id}>
+            <div><b>{item.signal} {item.strike} · {item.expiry}</b><small>{item.provider.toUpperCase()} · {item.interval} · {new Date(item.created_at).toLocaleString()}</small></div>
+            <div><span>{item.outcome}</span><small>Premium: {item.premium_status}{item.premium_return_percent == null ? '' : ' · ' + Number(item.premium_return_percent).toFixed(2) + '%'}</small></div>
+          </div>)}
+          {paperSignalSummary?.scope_note && <small className="local-ai-paper-signal-scope">{paperSignalSummary.scope_note}</small>}
+        </div>
         <div className="local-ai-execution-lock"><ShieldCheck size={14}/><span>CE/PE/NO TRADE is research output only. No option order is submitted, and missing/stale quotes or incomplete Greeks must result in NO TRADE.</span></div>
       </div>
     </section>
