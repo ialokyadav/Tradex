@@ -2,6 +2,7 @@ from unittest.mock import patch
 from decimal import Decimal
 
 from django.test import SimpleTestCase, TestCase
+from django.utils import timezone
 from rest_framework.test import APIClient
 from django.contrib.auth import get_user_model
 
@@ -101,7 +102,7 @@ class PaperExecutionTests(TestCase):
             "provider": "upstox",
             "equities": {"interval": "15min", "results": [
                 {"symbol": "ABC", "bias": "bullish", "score": 82,
-                 "last_price": 100, "atr": 2},
+                 "last_price": 100, "atr": 2, "last_candle_time": timezone.now().isoformat()},
             ]},
             "options": {"available": True, "results": []},
         }
@@ -137,6 +138,18 @@ class PaperExecutionTests(TestCase):
 
     def test_missing_atr_never_creates_position(self):
         self.scan["equities"]["results"][0].pop("atr")
+        result = run_paper_cycle(self.user, self.scan)
+        self.assertEqual(result["opened"], [])
+        self.assertEqual(PaperPosition.objects.filter(user=self.user).count(), 0)
+
+    def test_stale_provider_candle_cannot_open_position(self):
+        self.scan["equities"]["results"][0]["last_candle_time"] = "2020-01-01T09:15:00+05:30"
+        result = run_paper_cycle(self.user, self.scan)
+        self.assertEqual(result["opened"], [])
+        self.assertEqual(PaperPosition.objects.filter(user=self.user).count(), 0)
+
+    def test_missing_provider_timestamp_cannot_open_position(self):
+        self.scan["equities"]["results"][0].pop("last_candle_time")
         result = run_paper_cycle(self.user, self.scan)
         self.assertEqual(result["opened"], [])
         self.assertEqual(PaperPosition.objects.filter(user=self.user).count(), 0)
