@@ -13,6 +13,7 @@ from rest_framework.views import APIView
 
 from smc.services import analyze_symbol
 from .institutional import get_institutional_activity
+from .smart_money import get_live_pressure_snapshot
 from .models import JournalEntry, WatchlistItem
 from .serializers import JournalEntrySerializer, WatchlistSerializer
 from .services import MarketDataError, get_provider
@@ -178,6 +179,15 @@ class InstitutionalActivityView(APIView):
 
     def get(self, request):
         return Response(get_institutional_activity())
+
+
+class SmartMoneyPressureView(APIView):
+    """Read-only heuristic pressure snapshot from the live Upstox stream."""
+    permission_classes = [AllowAny]
+    authentication_classes = []
+
+    def get(self, request):
+        return Response(get_live_pressure_snapshot())
 
 class RegisterView(APIView):
     permission_classes = [AllowAny]
