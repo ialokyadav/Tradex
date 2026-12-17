@@ -509,3 +509,51 @@ class AIWatchlistMonitorSettingsValidationTests(SimpleTestCase):
     def test_monitor_score_must_be_between_fifty_and_ninety_five(self):
         with self.assertRaises(ValueError):
             validate_risk_settings({"ai_watchlist_min_score": 99})
+
+
+class AIWatchlistMonitorSettingsAPITests(TestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(username="monitor-settings-api", password="test-password")
+        self.client = APIClient()
+        self.client.force_authenticate(user=self.user)
+
+    def test_user_can_enable_and_configure_scheduled_monitor(self):
+        response = self.client.post("/api/local-ai/risk/settings/", {
+            "ai_watchlist_monitor_enabled": True,
+            "ai_watchlist_provider": "yahoo",
+            "ai_watchlist_interval": "1h",
+            "ai_watchlist_min_score": 80,
+        }, format="json")
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.data["ai_watchlist_monitor_enabled"])
+        self.assertEqual(response.data["ai_watchlist_provider"], "yahoo")
+        self.assertEqual(response.data["ai_watchlist_interval"], "1h")
+        self.assertEqual(response.data["ai_watchlist_min_score"], 80)
+
+    def test_monitor_rejects_unsupported_provider(self):
+        response = self.client.post("/api/local-ai/risk/settings/", {
+            "ai_watchlist_provider": "demo",
+        }, format="json")
+        self.assertEqual(response.status_code, 400)
+
+
+class PaperExecutionConfiguredScoreTests(TestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(username="paper-score-threshold", password="test-password")
+        AgentRiskSettings.objects.create(
+            user=self.user, paper_capital="100000", auto_paper_enabled=True,
+            risk_percent="0.5", max_daily_loss_percent="2", max_exposure_percent="50",
+        )
+        self.scan = {
+            "provider": "upstox",
+            "equities": {"interval": "15min", "results": [{
+                "symbol": "ABC", "bias": "bullish", "score": 75,
+                "last_price": 100, "atr": 2, "last_candle_time": timezone.now().isoformat(),
+            }]},
+            "options": {"available": False, "results": []},
+        }
+
+    def test_custom_minimum_score_is_applied_to_paper_entries(self):
+        result = run_paper_cycle(self.user, self.scan, min_score=80)
+        self.assertEqual(result["opened"], [])
+        self.assertEqual(PaperPosition.objects.filter(user=self.user).count(), 0)
