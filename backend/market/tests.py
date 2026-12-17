@@ -1602,6 +1602,27 @@ class AdjustedCandleTests(SimpleTestCase):
         self.assertEqual(len(result['adjustment']['applied_events']), 3)
         self.assertEqual(len(result['adjustment']['skipped_events']), 1)
 
+
+    def test_upstox_consolidation_uses_provider_a_over_b_ratio_direction(self):
+        provider = UpstoxMarketDataProvider()
+        provider.access_token = 'test-token'
+        raw = [
+            {'time': '2025-01-01T09:15:00+05:30', 'open': 100.0, 'high': 101.0, 'low': 99.0, 'close': 100.0, 'volume': 10},
+            {'time': '2025-02-01T09:15:00+05:30', 'open': 500.0, 'high': 501.0, 'low': 499.0, 'close': 500.0, 'volume': 2},
+        ]
+        provider.candles = lambda *args, **kwargs: raw
+        provider.corporate_actions = lambda symbol: {'events': [
+            {'event_type': 'CONSOLIDATION', 'name': 'Share consolidation', 'date': '2025-02-01', 'ratio': '1:5', 'amount': None},
+        ]}
+
+        result = provider.adjusted_candles('SBIN', '1day', 10)
+
+        self.assertAlmostEqual(result['candles'][0]['close'], 500.0)
+        self.assertEqual(result['candles'][0]['volume'], 2)
+        self.assertAlmostEqual(result['candles'][1]['close'], 500.0)
+        self.assertEqual(result['candles'][1]['volume'], 2)
+        self.assertEqual(result['adjustment']['applied_events'][0]['type'], 'CONSOLIDATION')
+
     def test_yahoo_adjusted_candles_request_provider_auto_adjustment(self):
         provider = YahooFinanceProvider()
         frame = pd.DataFrame({
