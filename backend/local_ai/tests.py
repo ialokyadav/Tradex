@@ -153,3 +153,40 @@ class PaperExecutionTests(TestCase):
         result = run_paper_cycle(self.user, self.scan)
         self.assertEqual(result["opened"], [])
         self.assertEqual(PaperPosition.objects.filter(user=self.user).count(), 0)
+
+
+
+class AgentRiskSettingsAPITests(TestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(
+            username="agent-settings-test", password="test-password"
+        )
+        self.client = APIClient()
+        self.client.force_authenticate(user=self.user)
+
+    def test_settings_are_disabled_by_default(self):
+        response = self.client.get("/api/local-ai/risk/settings/")
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(response.data["auto_paper_enabled"])
+        self.assertIsNone(response.data["paper_capital"])
+
+    def test_settings_reject_risk_above_two_percent(self):
+        response = self.client.post("/api/local-ai/risk/settings/", {
+            "paper_capital": 100000,
+            "risk_percent": 3,
+        }, format="json")
+        self.assertEqual(response.status_code, 400)
+
+    def test_settings_can_enable_paper_only_with_explicit_capital(self):
+        response = self.client.post("/api/local-ai/risk/settings/", {
+            "paper_capital": 100000,
+            "risk_percent": 0.5,
+            "max_daily_loss_percent": 2,
+            "max_exposure_percent": 50,
+            "max_open_positions": 3,
+            "max_trades_per_day": 5,
+            "auto_paper_enabled": True,
+            "kill_switch_enabled": False,
+        }, format="json")
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.data["auto_paper_enabled"])
