@@ -1,11 +1,13 @@
 from unittest.mock import patch
 
-from django.test import SimpleTestCase
+from django.test import SimpleTestCase, TestCase
 from rest_framework.test import APIClient
 from django.contrib.auth import get_user_model
 
 from market.services import MarketDataError
 from .services import build_agent_run_report, scan_provider_market
+from .models import AgentRiskSettings, PaperPosition
+from .execution import run_paper_cycle, validate_risk_settings
 
 
 class LocalAgentReportTests(SimpleTestCase):
@@ -60,3 +62,80 @@ class LocalAgentAPITests(SimpleTestCase):
         self.assertEqual(result["equities"]["results"][0]["symbol"], "ABC")
         self.assertFalse(result["options"]["available"])
         self.assertEqual(result["options"]["results"], [])
+
+
+
+class AgentRiskSettingsValidationTests(SimpleTestCase):
+    def test_auto_paper_requires_a_valid_capital_and_limits(self):
+        values = validate_risk_settings({
+            "paper_capital": "100000",
+            "risk_percent": "0.5",
+            "max_daily_loss_percent": "2",
+            "max_exposure_percent": "50",
+            "max_open_positions": 3,
+            "max_trades_per_day": 5,
+            "auto_paper_enabled": True,
+            "kill_switch_enabled": False,
+        })
+        self.assertEqual(str(values["paper_capital"]), "100000")
+        self.assertTrue(values["auto_paper_enabled"])
+
+    def test_risk_percent_above_hard_cap_is_rejected(self):
+        with self.assertRaises(ValueError):
+            validate_risk_settings({"risk_percent": "2.01"})
+
+
+class PaperExecutionTests(TestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(
+            username="paper-agent-test", password="test-password"
+        )
+        self.settings = AgentRiskSettings.objects.create(
+            user=self.user, paper_capital="100000", risk_percent="0.5",
+            max_daily_loss_percent="2", max_exposure_percent="50",
+            max_open_positions=3, max_trades_per_day=5,
+            auto_paper_enabled=True,
+        )
+        self.scan = {
+            "provider": "upstox",
+            "equities": {"interval": "15min", "results": [
+                {"symbol": "ABC", "bias": "bullish", "score": 82,
+                 "last_price": 100, "atr": 2},
+            ]},
+            "options": {"available": True, "results": []},
+        }
+
+    def test_automatic_paper_cycle_opens_risk_sized_position(self):
+        result = run_paper_cycle(self.user, self.scan)
+        position = PaperPosition.objects.get(user=self.user)
+        self.assertEqual(result["opened"], ["ABC"])
+        self.assertEqual(position.side, "LONG")
+        self.assertGreater(position.quantity, 0)
+        self.assertEqual(position.stop_loss, Decimal("97.0000"))
+        self.assertEqual(position.target_price, Decimal("106.0000"))
+        self.assertEqual(result["orders_submitted"], 0)
+
+    def test_idempotency_prevents_repeated_entry_for_same_symbol_day(self):
+        run_paper_cycle(self.user, self.scan)
+        run_paper_cycle(self.user, self.scan)
+        self.assertEqual(PaperPosition.objects.filter(user=self.user).count(), 1)
+
+    def test_kill_switch_blocks_new_paper_positions(self):
+        self.settings.kill_switch_enabled = True
+        self.settings.save()
+        result = run_paper_cycle(self.user, self.scan)
+        self.assertEqual(result["opened"], [])
+        self.assertEqual(PaperPosition.objects.filter(user=self.user).count(), 0)
+
+    def test_auto_paper_disabled_by_default(self):
+        self.settings.auto_paper_enabled = False
+        self.settings.save()
+        result = run_paper_cycle(self.user, self.scan)
+        self.assertEqual(result["opened"], [])
+        self.assertEqual(PaperPosition.objects.filter(user=self.user).count(), 0)
+
+    def test_missing_atr_never_creates_position(self):
+        self.scan["equities"]["results"][0].pop("atr")
+        result = run_paper_cycle(self.user, self.scan)
+        self.assertEqual(result["opened"], [])
+        self.assertEqual(PaperPosition.objects.filter(user=self.user).count(), 0)
