@@ -660,7 +660,7 @@ def analyze_market_structure(candles, swing_window=3, impulse_atr_multiple=1.2):
 def backtest_order_block_retests(
     candles, reward_risk=2.0, max_hold=30, spread_bps=0.0,
     slippage_bps=0.0, fee_per_unit_round_trip=0.0, risk_budget=None,
-    point_value=1.0, quantity_step=1,
+    point_value=1.0, quantity_step=1, signal_start_index=25, signal_end_index=None,
 ):
     """Candle-only OB retest research with explicit user-entered costs and sizing."""
     rows, rejected = normalize_candles(candles)
@@ -701,7 +701,9 @@ def backtest_order_block_retests(
             raise ValueError("Risk budget must be a finite positive currency amount.")
 
     trades, seen = [], set()
-    for end in range(25, len(rows) - 2):
+    first_signal = max(25, int(signal_start_index))
+    last_signal = min(len(rows) - 2, int(signal_end_index)) if signal_end_index is not None else len(rows) - 2
+    for end in range(first_signal, last_signal):
         analysis = analyze_market_structure(rows[:end + 1])
         for zone in analysis["order_blocks"]:
             key = (zone["side"], zone["break_index"], zone["index"])
@@ -826,4 +828,48 @@ def backtest_order_block_retests(
             "the engine does not observe historical bid/ask, queue position or actual fills. Entry remains the order-block midpoint, "
             "stop-first handling is used for same-bar stop/target ties, and liquidity, partial fills, corporate actions and survivorship bias are excluded."
         ),
+    }
+
+
+
+def walk_forward_backtest_order_blocks(
+    candles, train_fraction=0.7, reward_risk=2.0, max_hold=30,
+    spread_bps=0.0, slippage_bps=0.0, fee_per_unit_round_trip=0.0,
+    risk_budget=None, point_value=1.0, quantity_step=1,
+):
+    """Chronological holdout evaluation; test signals use only history available at each signal."""
+    rows, rejected = normalize_candles(candles)
+    if len(rows) < 80:
+        return {
+            "train": None, "test": None, "split_index": None,
+            "rejected_candles": rejected,
+            "limitations": "At least 80 valid candles are required for a chronological train/test evaluation.",
+        }
+    fraction = float(train_fraction)
+    if not isfinite(fraction) or not 0.5 <= fraction <= 0.85:
+        raise ValueError("Train fraction must be between 0.50 and 0.85.")
+    split_index = int(len(rows) * fraction)
+    if split_index < 40 or len(rows) - split_index < 20:
+        raise ValueError("The chronological split must leave at least 40 training and 20 test candles.")
+
+    options = {
+        "reward_risk": reward_risk, "max_hold": max_hold,
+        "spread_bps": spread_bps, "slippage_bps": slippage_bps,
+        "fee_per_unit_round_trip": fee_per_unit_round_trip,
+        "risk_budget": risk_budget, "point_value": point_value,
+        "quantity_step": quantity_step,
+    }
+    train = backtest_order_block_retests(rows[:split_index], **options)
+    test = backtest_order_block_retests(
+        rows, signal_start_index=split_index, **options
+    )
+    return {
+        "train": train,
+        "test": test,
+        "split_index": split_index,
+        "split_time": rows[split_index]["time"],
+        "train_candles": split_index,
+        "test_candles": len(rows) - split_index,
+        "method": "Single chronological holdout. Test signals are generated only from data available at each signal candle; the training segment is not shuffled.",
+        "limitations": "Research-only OHLCV simulation. The test segment reuses earlier candles solely as indicator/structure warm-up; no test-period candle is used to generate a signal before its timestamp. This is a single holdout, not repeated rolling walk-forward validation.",
     }
