@@ -1,5 +1,5 @@
 from django.urls import path
-from .views import LocalAIStatusView, LocalAIChatView, LocalMarketScanView, LocalAgentRunView, LocalRiskCheckView
+from .views import LocalAIStatusView, LocalAIChatView, LocalMarketScanView, LocalAgentRunView, LocalRiskCheckView, LocalAgentRiskSettingsView, LocalPaperPositionsView
 
 urlpatterns = [
     path('status/', LocalAIStatusView.as_view(), name='local-ai-status'),
@@ -7,4 +7,6 @@ urlpatterns = [
     path('scan/', LocalMarketScanView.as_view(), name='local-ai-scan'),
     path('agent/run/', LocalAgentRunView.as_view(), name='local-ai-agent-run'),
     path('risk/check/', LocalRiskCheckView.as_view(), name='local-ai-risk-check'),
+    path('risk/settings/', LocalAgentRiskSettingsView.as_view(), name='local-ai-risk-settings'),
+    path('paper/positions/', LocalPaperPositionsView.as_view(), name='local-ai-paper-positions'),
 ]
