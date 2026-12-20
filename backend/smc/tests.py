@@ -317,7 +317,7 @@ class ConfigurableScannerTests(SimpleTestCase):
                     'last_price': 100 if bullish else 90,
                     'relative_volume': 2 if bullish else 0.5,
                 },
-                'order_blocks': [{'status': 'fresh'}] if bullish else [],
+                'order_blocks': [{'status': 'fresh', 'side': 'bullish', 'low': 98.5, 'high': 100.5, 'index': 12}] if bullish else [],
                 'structure_breaks': [],
             }
 
@@ -333,8 +333,30 @@ class ConfigurableScannerTests(SimpleTestCase):
         self.assertEqual(result['universe_count'], 2)
         self.assertEqual(result['count'], 1)
         self.assertEqual(result['results'][0]['symbol'], 'AAA')
+        self.assertEqual(result['results'][0]['active_order_blocks'], 1)
+        self.assertEqual(result['results'][0]['latest_order_block']['low'], 98.5)
+        self.assertEqual(len(result['results'][0]['order_blocks']), 1)
         self.assertEqual(result['weights']['structure'], 50)
         self.assertEqual(result['filters']['bias'], 'bullish')
+
+    @patch('smc.services.get_provider')
+    @patch('smc.services.analyze_symbol')
+    def test_scan_supports_full_market_universe_above_legacy_fifty_symbol_cap(self, analyze, get_provider_mock):
+        get_provider_mock.return_value = self.Provider()
+        analyze.return_value = {
+            'interval': '15min',
+            'summary': {
+                'bias': 'neutral', 'trend': 'range', 'setup_score': 40,
+                'score_components': {'structure': 10, 'momentum': 10, 'volume': 10, 'indicator_alignment': 10},
+                'last_price': 100, 'relative_volume': 1,
+            },
+            'order_blocks': [], 'structure_breaks': [],
+        }
+        symbols = ','.join(f'SYM{index}' for index in range(1, 219))
+        result = scan_market('yahoo', '15min', symbols, 250)
+        self.assertEqual(result['universe_count'], 218)
+        self.assertEqual(result['count'], 218)
+        self.assertEqual(analyze.call_count, 218)
 
     @patch('smc.services.get_provider')
     def test_scan_rejects_negative_weights_and_invalid_bias(self, get_provider_mock):
