@@ -119,7 +119,7 @@ def scan_market(provider_name=None, interval="15min", symbols=None, limit=40, fi
     else:
         overview = provider.overview()
         universe = [item.get("symbol", "").upper() for item in overview.get("stocks", []) if item.get("symbol")]
-    universe = list(dict.fromkeys(universe))[:min(max(int(limit), 1), 50)]
+    universe = list(dict.fromkeys(universe))[:min(max(int(limit), 1), 250)]
 
     filters = filters or {}
     bias_filter = str(filters.get("bias", "any")).lower()
@@ -155,9 +155,11 @@ def scan_market(provider_name=None, interval="15min", symbols=None, limit=40, fi
             (float(components.get(key, 0)) / component_max[key]) * active_weights[key]
             for key in active_weights
         ) / total_weight * 100
-        active_order_blocks = sum(
-            1 for zone in analysis["order_blocks"] if zone["status"] == "fresh"
-        )
+        fresh_order_blocks = [
+            zone for zone in analysis["order_blocks"]
+            if zone.get("status") == "fresh"
+        ]
+        active_order_blocks = len(fresh_order_blocks)
         relative_volume = summary.get("relative_volume")
         item_bias = summary["bias"]
         item = {
@@ -173,6 +175,8 @@ def scan_market(provider_name=None, interval="15min", symbols=None, limit=40, fi
             "last_candle_time": summary.get("last_candle_time"),
             "relative_volume": relative_volume,
             "active_order_blocks": active_order_blocks,
+            "order_blocks": fresh_order_blocks[-5:],
+            "latest_order_block": fresh_order_blocks[-1] if fresh_order_blocks else None,
             "latest_structure_event": analysis["structure_breaks"][-1] if analysis["structure_breaks"] else None,
         }
         return item
