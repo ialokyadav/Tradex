@@ -8,6 +8,7 @@ import {
 import PriceChart from './components/PriceChart';
 import StockTable from './components/StockTable';
 import SmartMoneyScanner from './features/smc/SmartMoneyScanner';
+import OrderBlockDashboard from './features/smc/OrderBlockDashboard';
 import OptionsTerminal from './features/options/OptionsTerminal';
 import AIModelRegistry from './features/options/AIModelRegistry';
 import MarketBreadth from './features/market/MarketBreadth';
@@ -1027,7 +1028,7 @@ function App() {
           <SectorCards sectors={sectors}/>
         </>}
 
-        {page === 'orderblocks' && selected && <><div className="section-row"><div className="section-caption"><span className="section-number">01</span><div><h2>Order-block scanner</h2><p>Candidate zones inferred from the selected candle feed</p></div></div><div className="filter-pills"><button className={filter === 'all' ? 'active' : ''} onClick={() => setFilter('all')}>All</button><button className={filter === 'bullish' ? 'active' : ''} onClick={() => setFilter('bullish')}>Bullish</button><button className={filter === 'bearish' ? 'active' : ''} onClick={() => setFilter('bearish')}>Bearish</button></div></div><div className="analysis-grid full-analysis"><section className="panel chart-panel"><div className="panel-heading"><div><h3>Market structure chart</h3><p>{selected.symbol} · Price zones overlay</p></div><select className="select-dark" value={selected.symbol} onChange={e => setSelected(stocks.find(s => s.symbol === e.target.value) || selected)}>{stocks.map(s => <option value={s.symbol} key={s.symbol}>{s.symbol}</option>)}</select></div><PriceChart stock={selected} provider={provider}/></section><ZoneCard stock={selected}/></div><SmartMoneyPanel stock={selected} provider={provider}/><div className="zone-list">{stocks.filter(s => filter === 'all' || s.side === filter).sort((a,b) => b.strength-a.strength).map(s => <button key={s.symbol} onClick={() => setSelected(s)} className={`zone-row ${selected.symbol === s.symbol ? 'chosen' : ''}`}><span className={`zone-dot ${s.side}`}/><b>{s.symbol}</b><span>{s.signal}</span><span className={s.change >= 0 ? 'up' : 'down'}>{signed(s.change)}</span><strong>{s.strength}/100</strong></button>)}</div></>}
+        {page === 'orderblocks' && <OrderBlockDashboard provider={provider} stocks={stocks} onOpenChart={symbol => { setSelected(stocks.find(item => item.symbol === symbol) || selected); setPage('overview'); }}/>}
 
         {page === 'options' && <OptionsTerminal provider={provider}/>}
         {page === 'aimodels' && <AIModelRegistry apiBase={API} provider={provider} user={user} onLogin={() => setShowLogin(true)}/>}
@@ -1041,7 +1042,7 @@ function App() {
 
         {page === 'xray' && sectors.length > 0 && <><div className="section-row"><div className="section-caption"><span className="section-number">01</span><div><h2>Tracked-stock sector averages</h2><p>Daily average price change of tracked stocks in each sector</p></div></div><span className="data-stamp">{marketSource === 'upstox' ? 'UPSTOX QUOTES' : 'YAHOO FINANCE QUOTES'}</span></div><div className="xray-grid">{sectors.map((s,i) => <div className="panel xray-card" key={s.name}><div className="xray-card-top"><span className="xray-index">0{i+1}</span><span className={`sector-change ${s.change >= 0 ? 'up' : 'down'}`}>{signed(s.change)}</span></div><h3>{s.name}</h3><div className="xray-strength"><span>Price-movement score</span><b>{s.strength}<small>/100</small></b></div><div className="sector-track large"><i className={s.change >= 0 ? 'positive' : 'negative'} style={{width:`${s.strength}%`}}/></div><p>Tracked names</p><strong>{s.leaders}</strong></div>)}</div><SectorCards sectors={sectors}/></>}
 
-        {!selected && !['journal', 'institutional', 'marketcalendar', 'corporateactions', 'landing', 'smc', 'multichart', 'aimodels'].includes(page) && <section className="panel provider-empty"><div className="empty-state"><b>{marketSource === 'loading' ? 'Connecting to your selected provider…' : 'No market data available'}</b><p>{marketSource === 'unavailable' ? marketError : 'Choose Upstox or Yahoo Finance above. TradeX does not fill missing prices with sample data.'}</p></div></section>}
+        {!selected && !['journal', 'institutional', 'marketcalendar', 'corporateactions', 'landing', 'smc', 'orderblocks', 'multichart', 'aimodels'].includes(page) && <section className="panel provider-empty"><div className="empty-state"><b>{marketSource === 'loading' ? 'Connecting to your selected provider…' : 'No market data available'}</b><p>{marketSource === 'unavailable' ? marketError : 'Choose Upstox or Yahoo Finance above. TradeX does not fill missing prices with sample data.'}</p></div></section>}
 
         {page === 'institutional' && <InstitutionalActivityPage/>}
         {page === 'marketcalendar' && <MarketCalendarPage/>}
