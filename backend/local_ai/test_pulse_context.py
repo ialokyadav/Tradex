@@ -1,6 +1,10 @@
 from unittest import TestCase
 from unittest.mock import patch
 
+from django.contrib.auth import get_user_model
+from django.test import TestCase as DjangoTestCase
+from rest_framework.test import APIClient
+
 from market.services import MarketDataError
 from .pulse_context import build_market_pulse_context
 
@@ -53,3 +57,29 @@ class MarketPulseContextTests(TestCase):
         self.assertEqual(result["market"]["error"], "Quote unavailable")
         self.assertEqual(result["institutional"]["flows"], {})
         self.assertFalse(result["derivatives"]["supported"])
+
+
+class LocalAIChatPulseContextAPITests(DjangoTestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(
+            username="logicgrid-pulse-test", password="test-password"
+        )
+        self.client = APIClient()
+        self.client.force_authenticate(user=self.user)
+
+    @patch("local_ai.views.ask_ollama", return_value={"answer": "Evidence reviewed.", "model": "test-model"})
+    @patch("local_ai.views.build_market_pulse_context", return_value={"provider": "upstox", "derivatives": {"supported": True}})
+    def test_chat_attaches_live_pulse_context_when_requested(self, build_context, ask):
+        response = self.client.post("/api/local-ai/chat/", {
+            "message": "Analyze NIFTY with Market Pulse.",
+            "provider": "upstox",
+            "include_market_pulse": True,
+            "pulse_symbol": "NIFTY",
+            "context": {"provider": "upstox"},
+        }, format="json")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.data["market_pulse_attached"])
+        supplied_context = ask.call_args.args[1]
+        self.assertEqual(supplied_context["market_pulse"]["provider"], "upstox")
+        build_context.assert_called_once()
