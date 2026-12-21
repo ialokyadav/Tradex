@@ -23,6 +23,7 @@ export default function MarketPulse({ provider = 'upstox', onOpenChart }) {
   const [derivativeSymbol, setDerivativeSymbol] = useState('NIFTY');
   const [derivativeExpiry, setDerivativeExpiry] = useState('');
   const [derivativeError, setDerivativeError] = useState('');
+  const [refreshVersion, setRefreshVersion] = useState(0);
   const [selectedSector, setSelectedSector] = useState('');
   const [selectedSymbol, setSelectedSymbol] = useState('');
   const [flow, setFlow] = useState(null);
@@ -59,7 +60,7 @@ export default function MarketPulse({ provider = 'upstox', onOpenChart }) {
       .then(data => { if (alive) setInstitutional(data); })
       .catch(() => { if (alive) setInstitutional(null); });
     return () => { alive = false; };
-  }, [API]);
+  }, [API, refreshVersion]);
 
   useEffect(() => {
     let alive = true;
@@ -74,7 +75,7 @@ export default function MarketPulse({ provider = 'upstox', onOpenChart }) {
       })
       .catch(err => { if (alive) { setDerivatives(null); setDerivativeError(err.message); } });
     return () => { alive = false; };
-  }, [API, provider, derivativeSymbol, derivativeExpiry]);
+  }, [API, provider, derivativeSymbol, derivativeExpiry, refreshVersion]);
 
   const stocks = overview?.stocks || [];
   const sectors = sectorData?.sectors || [];
@@ -115,7 +116,7 @@ export default function MarketPulse({ provider = 'upstox', onOpenChart }) {
   return <div className="pulse-workspace">
     <div className="pulse-title-row">
       <div><div className="pulse-kicker"><span/> LIVE MARKET CONTEXT · INDIA</div><h2>Market Pulse</h2><p>Start with the index, confirm breadth, follow sector participation, then inspect F&O order flow.</p></div>
-      <button className="pulse-refresh" onClick={refresh} disabled={loading}><RefreshCw size={14}/>{loading ? 'Refreshing…' : 'Refresh data'}</button>
+      <button className="pulse-refresh" onClick={() => { refresh(); setRefreshVersion(value => value + 1); }} disabled={loading}><RefreshCw size={14}/>{loading ? 'Refreshing…' : 'Refresh data'}</button>
     </div>
     {error && <div className="pulse-alert"><ShieldAlert size={16}/>{error}</div>}
     <div className="pulse-source-line"><span className={health?.status === 'CONNECTED' ? 'pulse-live-dot' : 'pulse-muted-dot'}/><b>{provider.toUpperCase()}</b><span>{health?.status || 'CHECKING'}</span><span>·</span><span>{health?.last_candle_at ? `Last NIFTY candle ${new Date(health.last_candle_at).toLocaleString('en-IN')}` : health?.detail || 'Timestamp unavailable'}</span><span>·</span><span>Quotes updated {overview?.updated_at ? new Date(overview.updated_at).toLocaleTimeString('en-IN') : '—'}</span></div>
