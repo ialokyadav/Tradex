@@ -18,6 +18,11 @@ export default function MarketPulse({ provider = 'upstox', onOpenChart }) {
   const [breadth, setBreadth] = useState(null);
   const [sectorData, setSectorData] = useState(null);
   const [health, setHealth] = useState(null);
+  const [institutional, setInstitutional] = useState(null);
+  const [derivatives, setDerivatives] = useState(null);
+  const [derivativeSymbol, setDerivativeSymbol] = useState('NIFTY');
+  const [derivativeExpiry, setDerivativeExpiry] = useState('');
+  const [derivativeError, setDerivativeError] = useState('');
   const [selectedSector, setSelectedSector] = useState('');
   const [selectedSymbol, setSelectedSymbol] = useState('');
   const [flow, setFlow] = useState(null);
@@ -47,6 +52,29 @@ export default function MarketPulse({ provider = 'upstox', onOpenChart }) {
   }, [API, provider]);
 
   useEffect(() => { refresh(); }, [refresh]);
+
+  useEffect(() => {
+    let alive = true;
+    read(`${API}/api/market/institutional/`)
+      .then(data => { if (alive) setInstitutional(data); })
+      .catch(() => { if (alive) setInstitutional(null); });
+    return () => { alive = false; };
+  }, [API]);
+
+  useEffect(() => {
+    let alive = true;
+    setDerivativeError('');
+    const params = new URLSearchParams({ provider, symbol: derivativeSymbol });
+    if (derivativeExpiry) params.set('expiry', derivativeExpiry);
+    read(`${API}/api/market/pulse/derivatives/?${params.toString()}`)
+      .then(data => {
+        if (!alive) return;
+        setDerivatives(data);
+        if (!derivativeExpiry && data.expiry) setDerivativeExpiry(data.expiry);
+      })
+      .catch(err => { if (alive) { setDerivatives(null); setDerivativeError(err.message); } });
+    return () => { alive = false; };
+  }, [API, provider, derivativeSymbol, derivativeExpiry]);
 
   const stocks = overview?.stocks || [];
   const sectors = sectorData?.sectors || [];
@@ -115,6 +143,48 @@ export default function MarketPulse({ provider = 'upstox', onOpenChart }) {
         <span>{row.sector}</span><b className={tone(row.average_change_percent)}>{pct(row.average_change_percent)}</b><div className="pulse-sector-track"><i className={tone(row.average_change_percent)} style={{width:`${Math.min(100,Math.abs(Number(row.average_change_percent))*14)}%`}}/></div><small>{row.advancers} up · {row.decliners} down · {row.constituent_count} tracked</small><small>Leaders: {(row.leaders || []).slice(0,2).map(x=>x.symbol).join(', ') || '—'}</small>
       </button>)}</div>
       <p className="pulse-scope-note">{sectorData?.scope_note || 'Sector data unavailable from selected provider.'}</p>
+    </section>
+
+    <section className="pulse-advanced-grid">
+      <article className="panel pulse-institutional-panel">
+        <div className="pulse-section-head"><div><small>EXCHANGE-PUBLISHED CASH MARKET FLOWS</small><h3>FII / DII activity</h3><p>Daily reported cash-market buy, sell and net values.</p></div><span className="pulse-provider-tag">NSE</span></div>
+        {institutional?.flows?.rows?.length ? <div className="pulse-institutional-table">
+          <div className="pulse-table-head"><span>PARTICIPANT</span><span>BUY</span><span>SELL</span><span>NET</span></div>
+          {institutional.flows.rows.map((row,i)=><div className="pulse-table-row" key={row.category || i}><b>{row.category}</b><span>{fmt(row.buy_value)}</span><span>{fmt(row.sell_value)}</span><strong className={tone(row.net_value)}>{row.net_value == null ? '—' : fmt(row.net_value)}</strong></div>)}
+          <small className="pulse-asof">As of {institutional.flows.as_of || 'date unavailable'} · Values as published by NSE.</small>
+        </div> : <div className="pulse-empty">{institutional?.flows?.error || 'NSE FII/DII report is not currently available.'}</div>}
+        <div className="pulse-section-head pulse-participant-heading"><div><small>F&O PARTICIPANT POSITIONING</small><h3>Participant-wise open interest</h3></div><span className="pulse-provider-tag">NSE DAILY FILE</span></div>
+        {institutional?.participant_positions?.rows?.length ? <div className="pulse-institutional-table">
+          <div className="pulse-table-head"><span>PARTICIPANT</span><span>INDEX FUT LONG</span><span>INDEX FUT SHORT</span><span>NET ALL FUT</span></div>
+          {institutional.participant_positions.rows.map((row,i)=><div className="pulse-table-row" key={row.participant || i}><b>{row.participant}</b><span>{fmt(row.futures_index_long)}</span><span>{fmt(row.futures_index_short)}</span><strong className={tone(row.net_position)}>{fmt(row.net_position)}</strong></div>)}
+          <small className="pulse-asof">As of {institutional.participant_positions.as_of || 'date unavailable'}. Aggregate participant categories; not NIFTY-only positions.</small>
+        </div> : <div className="pulse-empty">{institutional?.participant_positions?.error || 'Participant-wise F&O file is not currently available.'}</div>}
+        <p className="pulse-scope-note">FII/DII cash activity and participant-wise F&O open interest are separate NSE reports. They are not intraday live fund flows and do not identify individual institutions or specific stock orders.</p>
+      </article>
+      <article className="panel pulse-options-panel">
+        <div className="pulse-section-head"><div><small>INDEX DERIVATIVES · UPSTOX</small><h3>Options positioning & expected move</h3><p>Exchange option-chain snapshot and derived OI metrics.</p></div><span className="pulse-provider-tag">{derivatives?.source?.toUpperCase() || provider.toUpperCase()}</span></div>
+        <div className="pulse-derivative-controls">
+          <select value={derivativeSymbol} onChange={e=>{setDerivativeSymbol(e.target.value);setDerivativeExpiry('');}}><option value="NIFTY">NIFTY</option><option value="BANKNIFTY">BANK NIFTY</option></select>
+          <select value={derivativeExpiry} onChange={e=>setDerivativeExpiry(e.target.value)}><option value="">Nearest available expiry</option>{(derivatives?.available_expiries || []).map(exp=> <option key={exp} value={exp}>{exp}</option>)}</select>
+        </div>
+        {derivativeError ? <div className="pulse-empty">{derivativeError}</div> : derivatives?.supported === false ? <div className="pulse-empty">{derivatives.detail}</div> : derivatives ? <>
+          <div className="pulse-options-kpis">
+            <div><small>SPOT</small><b>{fmt(derivatives.spot)}</b></div>
+            <div><small>ATM STRIKE</small><b>{fmt(derivatives.atm_strike)}</b></div>
+            <div><small>ATM STRADDLE</small><b>{fmt(derivatives.atm_straddle_premium)}</b></div>
+            <div><small>EXPECTED MOVE*</small><b>{derivatives.implied_move_percent_proxy == null ? '—' : `±${fmt(derivatives.implied_move_percent_proxy)}%`}</b></div>
+            <div><small>OI PCR</small><b>{fmt(derivatives.put_call_ratio_oi)}</b></div>
+            <div><small>MAX PAIN</small><b>{fmt(derivatives.max_pain_strike)}</b></div>
+          </div>
+          <div className="pulse-oi-leaders"><div><small>CALL OI RESISTANCE CANDIDATES</small>{(derivatives.top_call_oi || []).slice(0,3).map(row=><span key={row.strike}>{fmt(row.strike)} <b>{fmt(row.oi)}</b></span>)}</div><div><small>PUT OI SUPPORT CANDIDATES</small>{(derivatives.top_put_oi || []).slice(0,3).map(row=><span key={row.strike}>{fmt(row.strike)} <b>{fmt(row.oi)}</b></span>)}</div></div>
+          <div className="pulse-section-head pulse-chain-heading"><div><small>NEAR-ATM OPTION CHAIN</small><h3>{derivatives.underlying} · {derivatives.expiry}</h3></div><span>{derivatives.chain?.length || 0} strikes</span></div>
+          <div className="pulse-chain-table"><div className="pulse-chain-header"><span>CALL OI</span><span>CALL LTP</span><b>STRIKE</b><span>PUT LTP</span><span>PUT OI</span></div>
+            {(derivatives.chain || []).map(row=><div className={row.strike === derivatives.atm_strike ? 'pulse-chain-row atm' : 'pulse-chain-row'} key={row.strike}><span>{fmt(row.call.oi)}</span><span>{fmt(row.call.ltp)}</span><b>{fmt(row.strike)}</b><span>{fmt(row.put.ltp)}</span><span>{fmt(row.put.oi)}</span></div>)}
+          </div>
+          <div className="pulse-future-card"><div><small>FRONT-MONTH INDEX FUTURE</small><b>{derivatives.front_month_future?.trading_symbol || 'Not available'}</b><span>Expiry {derivatives.front_month_future?.expiry || '—'}</span></div><div><small>FUTURES LTP</small><b>{fmt(derivatives.front_month_future?.last_price)}</b></div><div><small>OPEN INTEREST</small><b>{fmt(derivatives.front_month_future?.open_interest)}</b><span>Change {derivatives.front_month_future?.oi_change == null ? '—' : fmt(derivatives.front_month_future.oi_change)}</span></div></div>
+          <p className="pulse-scope-note">*Expected move is ATM CE + PE premium divided by spot, a rough straddle-implied proxy, not a guaranteed range. OI walls and max pain are descriptive, not guaranteed support/resistance. Data is subject to Upstox API entitlements and timestamps.</p>
+        </> : <div className="pulse-empty">Loading NIFTY option chain and derivatives positioning…</div>}
+      </article>
     </section>
 
     <section className="pulse-drill-grid">
