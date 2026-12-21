@@ -52,11 +52,19 @@ class LocalAIChatView(APIView):
         if not isinstance(include_market_pulse, bool):
             return Response({"detail": "include_market_pulse must be a boolean."}, status=status.HTTP_400_BAD_REQUEST)
         if include_market_pulse:
-            pulse_context = build_market_pulse_context(
-                provider_name=str(request.data.get("provider") or (context or {}).get("provider", "upstox")) if isinstance(context, dict) else str(request.data.get("provider") or "upstox"),
-                symbol=request.data.get("pulse_symbol", "NIFTY"),
-                expiry=request.data.get("pulse_expiry") or None,
-            )
+            try:
+                selected_provider = request.data.get("provider")
+                if not selected_provider and isinstance(context, dict):
+                    selected_provider = context.get("provider")
+                pulse_context = build_market_pulse_context(
+                    provider_name=str(selected_provider or "upstox"),
+                    symbol=request.data.get("pulse_symbol", "NIFTY"),
+                    expiry=request.data.get("pulse_expiry") or None,
+                )
+            except ValueError as exc:
+                return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+            except MarketDataError as exc:
+                return Response({"detail": str(exc)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
             if isinstance(context, dict):
                 context = {**context, "market_pulse": pulse_context}
             else:
