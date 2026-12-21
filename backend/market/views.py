@@ -14,6 +14,7 @@ from rest_framework.views import APIView
 
 from smc.services import analyze_symbol
 from .institutional import get_institutional_activity
+from .pulse_derivatives import get_index_derivatives
 from .models import JournalEntry, WatchlistItem
 from .serializers import JournalEntrySerializer, WatchlistSerializer
 from .services import MarketDataError, get_provider
@@ -244,6 +245,22 @@ class MarketOrderFlowView(APIView):
                 {'detail': str(exc)},
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
             )
+
+
+class MarketPulseDerivativesView(APIView):
+    permission_classes = [AllowAny]
+    authentication_classes = []
+
+    def get(self, request):
+        symbol = request.query_params.get('symbol', 'NIFTY')
+        expiry = request.query_params.get('expiry') or None
+        try:
+            provider = get_provider(request.query_params.get('provider'))
+            return Response(get_index_derivatives(provider, symbol, expiry))
+        except ValueError as exc:
+            return Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        except MarketDataError as exc:
+            return Response({'detail': str(exc), 'source': request.query_params.get('provider')}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
 
 
 class InstitutionalActivityView(APIView):
