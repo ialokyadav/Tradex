@@ -7,6 +7,7 @@ export default function LocalAIAgent({ apiBase = '', provider = 'upstox', user, 
   const [report, setReport] = useState(null);
   const [messages, setMessages] = useState([]);
   const [includeMarketPulse, setIncludeMarketPulse] = useState(false);
+  const [pulseSymbol, setPulseSymbol] = useState('NIFTY');
   const [prompt, setPrompt] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -312,7 +313,7 @@ export default function LocalAIAgent({ apiBase = '', provider = 'upstox', user, 
         conversation_id: conversationId,
         provider,
         include_market_pulse: includeMarketPulse,
-        pulse_symbol: 'NIFTY',
+        pulse_symbol: pulseSymbol,
         context: { provider: report?.provider || provider, scan_scope: report?.scan_scope || 'MARKET_SCAN', symbols_scanned: report?.symbols_scanned || [], candidates: report?.equity_candidates || [], option_contracts: report?.option_contracts || [], paper_positions: positions, option_recommendation: optionRecommendation, option_risk_sizing: optionRisk },
       });
       setConversationId(data.conversation_id);
@@ -429,10 +430,10 @@ export default function LocalAIAgent({ apiBase = '', provider = 'upstox', user, 
         <div className="local-ai-quick-prompts">
           <button type="button" onClick={() => setPrompt('Explain the strongest setups in my latest scan, including evidence, invalidation and reasons to avoid a trade.')}>Explain scan</button>
           <button type="button" onClick={() => setPrompt('Review my current paper positions, unrealized risk and exposure. Flag any risk-limit concerns.')}>Review paper risk</button>
-          <button type="button" onClick={() => { setIncludeMarketPulse(true); setPrompt('Analyze NIFTY using the latest Market Pulse evidence. Separate observed data from interpretation, identify conflicting signals, and state what would invalidate the view. If evidence is stale or incomplete, say NO TRADE.'); }}>NIFTY Pulse analysis</button>
+          <button type="button" onClick={() => { setIncludeMarketPulse(true); setPrompt('Analyze ${pulseSymbol} using the latest Market Pulse evidence. Separate observed data from interpretation, identify conflicting signals, and state what would invalidate the view. If evidence is stale or incomplete, say NO TRADE.'); }}>NIFTY Pulse analysis</button>
           <button type="button" onClick={() => setPrompt('Explain my latest CE/PE/NO TRADE recommendation, its contract-quality evidence, invalidation and reasons to abstain.')}>Options checklist</button>
         </div>
-        <label className="local-ai-pulse-context-toggle"><input type="checkbox" checked={includeMarketPulse} onChange={event => setIncludeMarketPulse(event.target.checked)}/><span>Attach live Market Pulse data (indices, FII/DII, participant OI and NIFTY options)</span></label>
+        <div className="local-ai-pulse-context-row"><label className="local-ai-pulse-context-toggle"><input type="checkbox" checked={includeMarketPulse} onChange={event => setIncludeMarketPulse(event.target.checked)}/><span>Attach live Market Pulse data (indices, FII/DII, participant OI and index options)</span></label><select aria-label="Market Pulse index" value={pulseSymbol} onChange={event => setPulseSymbol(event.target.value)}><option value="NIFTY">NIFTY</option><option value="BANKNIFTY">BANK NIFTY</option></select></div>
         <form className="local-ai-chat-form" onSubmit={sendMessage}><input value={prompt} onChange={event => setPrompt(event.target.value)} placeholder="Ask LogicGrid…" maxLength={2000} disabled={!modelInstalled}/><button className="primary-btn" disabled={busy || !prompt.trim() || !modelInstalled}><Send size={15}/></button></form>
       </section>
     </div>
