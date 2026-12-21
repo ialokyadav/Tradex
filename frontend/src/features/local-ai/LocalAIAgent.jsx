@@ -6,6 +6,8 @@ export default function LocalAIAgent({ apiBase = '', provider = 'upstox', user, 
   const [status, setStatus] = useState(null);
   const [report, setReport] = useState(null);
   const [messages, setMessages] = useState([]);
+  const [includeMarketPulse, setIncludeMarketPulse] = useState(false);
+  const [pulseSymbol, setPulseSymbol] = useState('NIFTY');
   const [prompt, setPrompt] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -309,6 +311,9 @@ export default function LocalAIAgent({ apiBase = '', provider = 'upstox', user, 
       const data = await request('/api/local-ai/chat/', {
         message,
         conversation_id: conversationId,
+        provider,
+        include_market_pulse: includeMarketPulse,
+        pulse_symbol: pulseSymbol,
         context: { provider: report?.provider || provider, scan_scope: report?.scan_scope || 'MARKET_SCAN', symbols_scanned: report?.symbols_scanned || [], candidates: report?.equity_candidates || [], option_contracts: report?.option_contracts || [], paper_positions: positions, option_recommendation: optionRecommendation, option_risk_sizing: optionRisk },
       });
       setConversationId(data.conversation_id);
@@ -416,18 +421,20 @@ export default function LocalAIAgent({ apiBase = '', provider = 'upstox', user, 
       </section>
 
       <section className="panel local-ai-chat-panel">
-        <div className="panel-heading"><div><h3><Bot size={15}/> Local AI assistant</h3><p>Private conversation history · Ollama on this Mac</p></div><div className="local-ai-chat-tools"><select className="local-ai-model-select" value={selectedModel || ollama?.configured_model || ''} onChange={event => changeLocalModel(event.target.value)} disabled={!modelOptions.length} aria-label="Local AI model">{selectedModel && !modelOptions.includes(selectedModel) && <option value={selectedModel}>{selectedModel} · not installed</option>}{(modelOptions.length ? modelOptions : [selectedModel || ollama?.configured_model || 'qwen2.5:3b']).map(model => <option key={model} value={model}>{model}</option>)}</select><select className="local-ai-conversation-select" value={conversationId || ''} onChange={event => selectConversation(event.target.value)} aria-label="Conversation history"><option value="">New conversation</option>{conversations.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}</select><button type="button" className="local-ai-clear-chat" onClick={startNewChat} title="Start a new conversation">New</button><button type="button" className="local-ai-clear-chat" onClick={clearChat} disabled={!conversationId || chatHistoryBusy} title="Delete this conversation"><Trash2 size={13}/> Delete</button></div></div>
+        <div className="panel-heading"><div><h3><Bot size={15}/> LogicGrid · Local market assistant</h3><p>Private conversation history · Ollama on this Mac</p></div><div className="local-ai-chat-tools"><select className="local-ai-model-select" value={selectedModel || ollama?.configured_model || ''} onChange={event => changeLocalModel(event.target.value)} disabled={!modelOptions.length} aria-label="Local AI model">{selectedModel && !modelOptions.includes(selectedModel) && <option value={selectedModel}>{selectedModel} · not installed</option>}{(modelOptions.length ? modelOptions : [selectedModel || ollama?.configured_model || 'qwen2.5:3b']).map(model => <option key={model} value={model}>{model}</option>)}</select><select className="local-ai-conversation-select" value={conversationId || ''} onChange={event => selectConversation(event.target.value)} aria-label="Conversation history"><option value="">New conversation</option>{conversations.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}</select><button type="button" className="local-ai-clear-chat" onClick={startNewChat} title="Start a new conversation">New</button><button type="button" className="local-ai-clear-chat" onClick={clearChat} disabled={!conversationId || chatHistoryBusy} title="Delete this conversation"><Trash2 size={13}/> Delete</button></div></div>
         <div className="local-ai-chat-log">
           {!messages.length && <div className="local-ai-chat-empty">{chatHistoryBusy ? <small>Loading your private conversation…</small> : null}<BrainCircuit size={25}/><b>Ask your market assistant</b><p>Try: “Explain the strongest setups in my latest scan and list their invalidation risks.”</p></div>}
-          {messages.map((item, index) => <div key={index} className={'local-ai-message ' + item.role}><span>{item.role === 'user' ? 'YOU' : 'TRADEX AI'}</span><p>{item.content}</p>{item.model && <small>{item.model} · local inference</small>}</div>)}
+          {messages.map((item, index) => <div key={index} className={'local-ai-message ' + item.role}><span>{item.role === 'user' ? 'YOU' : 'LOGICGRID AI'}</span><p>{item.content}</p>{item.model && <small>{item.model} · local inference</small>}</div>)}
           {busy && <div className="local-ai-thinking"><span/> Thinking locally…</div>}
         </div>
         <div className="local-ai-quick-prompts">
           <button type="button" onClick={() => setPrompt('Explain the strongest setups in my latest scan, including evidence, invalidation and reasons to avoid a trade.')}>Explain scan</button>
           <button type="button" onClick={() => setPrompt('Review my current paper positions, unrealized risk and exposure. Flag any risk-limit concerns.')}>Review paper risk</button>
+          <button type="button" onClick={() => { setIncludeMarketPulse(true); setPrompt(`Analyze ${pulseSymbol} using the latest Market Pulse evidence. Separate observed data from interpretation, identify conflicting signals, and state what would invalidate the view. If evidence is stale or incomplete, say NO TRADE.`); }}>Index Pulse analysis</button>
           <button type="button" onClick={() => setPrompt('Explain my latest CE/PE/NO TRADE recommendation, its contract-quality evidence, invalidation and reasons to abstain.')}>Options checklist</button>
         </div>
-        <form className="local-ai-chat-form" onSubmit={sendMessage}><input value={prompt} onChange={event => setPrompt(event.target.value)} placeholder="Ask TradeX AI…" maxLength={2000} disabled={!modelInstalled}/><button className="primary-btn" disabled={busy || !prompt.trim() || !modelInstalled}><Send size={15}/></button></form>
+        <div className="local-ai-pulse-context-row"><label className="local-ai-pulse-context-toggle"><input type="checkbox" checked={includeMarketPulse} onChange={event => setIncludeMarketPulse(event.target.checked)}/><span>Attach live Market Pulse data (indices, FII/DII, participant OI and index options)</span></label><select aria-label="Market Pulse index" value={pulseSymbol} onChange={event => setPulseSymbol(event.target.value)}><option value="NIFTY">NIFTY</option><option value="BANKNIFTY">BANK NIFTY</option></select></div>
+        <form className="local-ai-chat-form" onSubmit={sendMessage}><input value={prompt} onChange={event => setPrompt(event.target.value)} placeholder="Ask LogicGrid…" maxLength={2000} disabled={!modelInstalled}/><button className="primary-btn" disabled={busy || !prompt.trim() || !modelInstalled}><Send size={15}/></button></form>
       </section>
     </div>
     <section className="panel local-ai-options-intelligence">

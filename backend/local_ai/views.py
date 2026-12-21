@@ -12,6 +12,7 @@ from market.services import MarketDataError
 from market.models import WatchlistItem
 from ai_options.risk import calculate_position_risk
 from .services import ollama_status, ask_ollama, scan_provider_market, build_agent_run_report
+from .pulse_context import build_market_pulse_context
 from .models import AgentRiskSettings, PaperPosition, ChatConversation, ChatMessage, AgentScanRun
 from .execution import risk_settings_payload, position_payload, validate_risk_settings, run_paper_cycle
 
@@ -47,6 +48,27 @@ class LocalAIChatView(APIView):
         context = request.data.get("context")
         if context is not None and not isinstance(context, (dict, list, str)):
             return Response({"detail": "context must be an object, array or string."}, status=status.HTTP_400_BAD_REQUEST)
+        include_market_pulse = request.data.get("include_market_pulse", False)
+        if not isinstance(include_market_pulse, bool):
+            return Response({"detail": "include_market_pulse must be a boolean."}, status=status.HTTP_400_BAD_REQUEST)
+        if include_market_pulse:
+            try:
+                selected_provider = request.data.get("provider")
+                if not selected_provider and isinstance(context, dict):
+                    selected_provider = context.get("provider")
+                pulse_context = build_market_pulse_context(
+                    provider_name=str(selected_provider or "upstox"),
+                    symbol=request.data.get("pulse_symbol", "NIFTY"),
+                    expiry=request.data.get("pulse_expiry") or None,
+                )
+            except ValueError as exc:
+                return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+            except MarketDataError as exc:
+                return Response({"detail": str(exc)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+            if isinstance(context, dict):
+                context = {**context, "market_pulse": pulse_context}
+            else:
+                context = {"existing_context": context, "market_pulse": pulse_context}
         conversation_id = request.data.get("conversation_id")
         if conversation_id is not None:
             conversation = get_object_or_404(ChatConversation, pk=conversation_id, user=request.user)
@@ -74,6 +96,7 @@ class LocalAIChatView(APIView):
         return Response({
             **result,
             "conversation_id": conversation.id,
+            "market_pulse_attached": include_market_pulse,
             "messages": [
                 {"id": user_message.id, "role": user_message.role, "content": user_message.content, "created_at": user_message.created_at},
                 {"id": assistant_message.id, "role": assistant_message.role, "content": assistant_message.content, "model": assistant_message.model, "created_at": assistant_message.created_at},
